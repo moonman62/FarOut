@@ -12,10 +12,10 @@ export function methodologyFor(mode) {
 export const APP_NAME = "FarOut";
 export const APP_TAGLINE = "Who knew before the market did.";
 
-/** `FAROUT_MODE` is `demo` by default; `live` is explicit. */
+/** `FAROUT_MODE` is `live` by default after setup; `demo` selects the fixture desk explicitly. */
 export function modeFromEnv(raw = process.env.FAROUT_MODE) {
   const value = String(raw ?? "").trim().toLowerCase();
-  if (!value) return "demo";
+  if (!value) return "live";
   if (value !== "demo" && value !== "live") {
     throw new Error(`FAROUT_MODE must be "live" or "demo", got "${raw}".`);
   }
@@ -38,6 +38,8 @@ export const CONTACT_FILE_PATH = process.env.FAROUT_CONTACT_FILE
 export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
 export const SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/";
 export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
+// Daily indexes are dated and quarter-foldered; the text index is primary, the JSON one fallback.
+export const SEC_DAILY_INDEX_URL = "https://www.sec.gov/Archives/edgar/daily-index/";
 
 // Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
 // with bounded exponential backoff on 403/429 and 5xx.
@@ -227,18 +229,6 @@ export const LEDGER_SUCCESS = {
     { id: "ic", label: "Information coefficient", unit: "ratio", target: 0.05, comparator: ">=", horizon: 5 },
     { id: "portfolio_excess", label: "Portfolio excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 }
   ]
-};
-
-/**
- * The pre-registered success read and kill clock from ADR-0006. Read at 60 recorded trading
- * sessions against closed 5-day cohorts; at 120 with no positive read, retire AIX.
- */
-export const SUCCESS_READ = {
-  sessions: 60,
-  killSessions: 120,
-  minCohorts: 150,
-  minHit: 0.52,
-  minIc: 0.05
 };
 
 /**

@@ -4,7 +4,7 @@
 
 ```
 pnpm seed         # demo fixtures into data/farout.db
-pnpm start        # http://127.0.0.1:8787 (demo default)
+pnpm start        # http://127.0.0.1:8787 (live default; FAROUT_MODE=demo for fixtures)
 pnpm test
 pnpm smoke
 pnpm contact --email=you@example.com  # the one SEC contact; ingest refuses while unset
@@ -34,9 +34,9 @@ names are walked, pre-2023 filings without a 10b5-1 flag parse, and 403/404 on a
 tolerated deletion. Read `docs/live/backfill.md` before running it; the survivorship and amendment
 biases are written to `data/backfill/notes.md` and `GET /api/v1/calibration`.
 
-Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only. A scheduled ingest exits before any SEC call on a weekend or exchange holiday; `--date=YYYY-MM-DD` pretends it is that New York day.
+Run `pnpm universe` against a live database before the first ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only. A scheduled ingest exits before any SEC call on a weekend or exchange holiday; `--date=YYYY-MM-DD` pretends it is that New York day.
 
-`FAROUT_MODE=live` selects `data/live.db`, the live banner and an empty desk until `pnpm ingest` runs. Live and demo never share rows. `FAROUT_DB` overrides the path when set. Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
+Unset `FAROUT_MODE` selects `data/live.db`, the live banner and an empty desk until `pnpm ingest` runs; `FAROUT_MODE=demo` selects the seeded fixture desk. Live and demo never share rows. `FAROUT_DB` overrides the path when set. Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
 
 ## Layout
 

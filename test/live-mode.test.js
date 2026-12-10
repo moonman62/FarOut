@@ -41,9 +41,9 @@ async function stop(server, db) {
   db.close();
 }
 
-test("source mode defaults to demo, accepts live explicitly, and rejects typos", () => {
-  assert.equal(modeFromEnv(undefined), "demo");
-  assert.equal(modeFromEnv(""), "demo");
+test("source mode defaults to live, accepts demo explicitly, and rejects typos", () => {
+  assert.equal(modeFromEnv(undefined), "live");
+  assert.equal(modeFromEnv(""), "live");
   assert.equal(modeFromEnv("demo"), "demo");
   assert.equal(modeFromEnv("live"), "live");
   assert.equal(modeFromEnv(" LIVE "), "live");
