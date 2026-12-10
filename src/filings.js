@@ -5,11 +5,13 @@
 
 import { ownerActorId, parseForm4 } from "./form4.js";
 import {
-  accessionOwnerCiks, accessionRowContent, amendmentCandidates, inboxRow, ingestSignal,
+  accessionAlertDays, accessionOwnerCiks, accessionRowContent, amendmentCandidates, inboxRow, ingestSignal,
   markAccessionDeleted, rawClose, recentSameDirectionSignals, supersedeAccession, updateSignalDerived
 } from "./repo.js";
+import { recordWatchedAlert, refreshWatchedAlert } from "./alerts.js";
 import { transaction } from "./db.js";
-import { AIX2 } from "./config.js";
+import { AIX2, ALERT_MIN_STRENGTH } from "./config.js";
+import { etDate } from "./market-calendar.js";
 import { deriveStrength, inferCrowding, isPriced } from "./scoring.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
@@ -148,6 +150,7 @@ function applyAmendment(db, { accession, document, signals, filedAt, at }) {
  */
 function applyClusterAndCrowding(db, ticker, group, leadRole) {
   const byDirection = new Map();
+  const refreshedPeers = [];
   for (const signal of group) {
     if (!byDirection.has(signal.direction)) byDirection.set(signal.direction, []);
     byDirection.get(signal.direction).push(signal);
@@ -173,9 +176,12 @@ function applyClusterAndCrowding(db, ticker, group, leadRole) {
         row.title = title;
       } else {
         updateSignalDerived(db, row.row_key, { strength: derived.strength, kind: derived.kind, crowding, title });
+        // A peer raised to qualifying strength by this filing needs its own day's alert too.
+        if (derived.strength >= ALERT_MIN_STRENGTH) refreshedPeers.push(row);
       }
     }
   }
+  return refreshedPeers;
 }
 
 function clusterTitle(title, kind) {
@@ -240,6 +246,11 @@ export function storeFiling(db, filing) {
     for (const signal of signals) {
       signal.superseded_by = superseder;
       signal.withdrawn_at = null;
+      signal.calibration = filing.calibration ? 1 : 0;
+      signal.calibration_run = filing.calibrationRun ?? null;
+      // The lead owner's role at filing time, so calibration keeps the role the filing carried
+      // even after the actor is seen later in another role.
+      signal.actor_role = document.owners[0].role;
     }
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
     ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
@@ -262,8 +273,19 @@ export function storeFiling(db, filing) {
       signal.strength = deriveStrength(signal, { role: leadRole }).strength;
     }
 
-    applyClusterAndCrowding(db, document.ticker, signals, leadRole);
+    const refreshedPeers = applyClusterAndCrowding(db, document.ticker, signals, leadRole);
     for (const signal of signals) ingestSignal(db, signal);
+
+    // Alert after supersession and after the rows exist: the count reads the stored index, so an
+    // amendment replaces its original instead of adding to it, and a rerun updates one row.
+    const amends = supersession?.original ?? null;
+    for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
+      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends });
+    }
+    // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
+    for (const peer of refreshedPeers) {
+      if (peer.observed_at) recordWatchedAlert(db, { ticker: document.ticker, day: etDate(new Date(peer.observed_at)), at: filing.fetchedAt });
+    }
 
     db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
     return {
@@ -291,6 +313,11 @@ export function recordDeletedFiling(db, { accession, cik, ticker, formType, file
       deletedAt: fetchedAt
     });
     const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt });
+    // No new alert for a deletion; an alert already standing for that day is recounted so the
+    // withdrawn rows leave its body too.
+    for (const pair of accessionAlertDays(db, trimmed)) {
+      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt });
+    }
     return { state: "deleted", withdrawn };
   });
 }

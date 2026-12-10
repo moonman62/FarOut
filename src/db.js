@@ -23,7 +23,10 @@ const SIGNAL_COLUMNS = {
   shares: "REAL",
   price_usd: "REAL",
   value_usd: "REAL",
-  price_fallback: "INTEGER NOT NULL DEFAULT 0"
+  price_fallback: "INTEGER NOT NULL DEFAULT 0",
+  calibration: "INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1))",
+  calibration_run: "INTEGER",
+  actor_role: "TEXT"
 };
 
 // Columns added to the inbox after ticket 03 drafted it. The amendment columns let a 4/A be
@@ -34,6 +37,15 @@ const INBOX_COLUMNS = {
   period_of_report: "TEXT",
   original_submission_date: "TEXT",
   deleted_at: "TEXT"
+};
+
+// Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
+// the partial uniqueness guard never collides with the authored fixtures.
+const ALERT_COLUMNS = {
+  day: "TEXT",
+  count: "INTEGER NOT NULL DEFAULT 1",
+  source_url: "TEXT",
+  amends_accession: "TEXT"
 };
 
 // Columns added to the ledger tables after ticket 08 drafted them: the provenance of the source
@@ -99,12 +111,20 @@ function addMissingColumns(db) {
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_signals_calibration ON signals(calibration, observed_at) WHERE calibration = 1");
 
   const inboxHave = new Set(db.prepare("PRAGMA table_info(filings_inbox)").all().map((row) => row.name));
   for (const [column, ddl] of Object.entries(INBOX_COLUMNS)) {
     if (inboxHave.has(column)) continue;
     db.exec(`ALTER TABLE filings_inbox ADD COLUMN ${column} ${ddl}`);
   }
+
+  const alertHave = new Set(db.prepare("PRAGMA table_info(alerts)").all().map((row) => row.name));
+  for (const [column, ddl] of Object.entries(ALERT_COLUMNS)) {
+    if (alertHave.has(column)) continue;
+    db.exec(`ALTER TABLE alerts ADD COLUMN ${column} ${ddl}`);
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_ticker_day ON alerts(ticker, day) WHERE day IS NOT NULL");
 
   addColumns(db, "cohorts", COHORT_COLUMNS);
   addColumns(db, "paper_positions", POSITION_COLUMNS);
@@ -113,6 +133,10 @@ function addMissingColumns(db) {
   db.exec("CREATE INDEX IF NOT EXISTS idx_positions_state ON paper_positions(state, entry_date)");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_cohort ON outcomes(cohort_id, horizon_days) WHERE cohort_id IS NOT NULL");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_position ON outcomes(position_id, horizon_days) WHERE position_id IS NOT NULL");
+
+  // The trigger label landed after the backfill run table itself.
+  const backfillHave = new Set(db.prepare("PRAGMA table_info(backfill_runs)").all().map((row) => row.name));
+  if (!backfillHave.has("trigger")) db.exec("ALTER TABLE backfill_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual'");
 }
 
 // Live mode can watch a resolved universe name before an issuer row exists, so the

@@ -1,0 +1,72 @@
+# Calibration backfill
+
+A one-off, manual job that walks twelve months of Form 4 history for the resolved universe and
+stores the parsed `P`/`S` rows as calibration evidence. It exists so strength, half-lives and role
+priors can be inspected against a year of real filings **before go-live**. It creates no ledger
+pick and no cohort: the forward record must start empty.
+
+The window is the twelve months before the run, not the nightly seven-day floor. The job keeps its
+own progress table, so the nightly cursor is untouched and a completed name is not refetched unless
+`--restart` is given.
+
+## Run
+
+Live desk only; the command refuses the demo database.
+
+```
+$env:FAROUT_MODE="live"
+pnpm backfill:dry      # walk the history pages and count what would be fetched; stores nothing
+pnpm backfill          # fetch, parse and store calibration rows, then price the dates
+pnpm backfill:report   # read the role evidence and biases; no network
+```
+
+`--limit N` narrows the run to the first N universe names; `--months N` changes the window. A run
+that is interrupted resumes at the unfinished page on the next invocation. `--restart` clears
+progress and walks completed names again; stored rows are idempotent, so this does not duplicate.
+
+Politeness is the normal transport: one SEC request per second, a declared contact User-Agent and
+exponential backoff. Price history is requested in explicit chunks under Yahoo's one-year chart
+range and each covered chunk is remembered, so a resume does not spend the rate again.
+
+## What is stored
+
+- Every parsed row is marked `calibration = 1` and linked to the backfill run. `observed_at` is the
+  acceptance timestamp and `informed_at` is the transaction date.
+- A missing reported price falls back to that day's cached close with `price_fallback` set, exactly
+  as the nightly ingest does.
+- A 403/404 on a re-offered accession is a tolerated post-acceptance deletion: the row leaves the
+  index and stays in history.
+- No cohort, pick, position or outcome row is written. The backfill leaves the ledger empty, but
+  the next nightly ledger day will open cohorts for every current backfilled signal (the ledger's
+  designed settlement of a past entry). Run the backfill before go-live so that settlement is
+  deliberate; the picks a later nightly makes are still next-close, never retroactive.
+
+## Biases to hold while reading the calibration
+
+These are reproduced in the generated operator notes (`data/backfill/notes.md`) and in
+`GET /api/v1/calibration` `operator_notes`.
+
+- **Survivorship.** The universe is today's resolved snapshot plus watchlist. Names that left
+  before it was resolved are absent. Delisted names still in `universe` are included, unlike the
+  nightly job, but their price series stop, so late-window returns are measured on short or missing
+  history.
+- **Amendment bias.** EDGAR serves the current document set. A 4/A supersedes its original, so a
+  restated row counts once and a withdrawn row counts zero. A correction accepted after the run is
+  only seen if that accession is fetched again; the nightly re-offers recent accessions, older
+  history does not.
+- **Schema drift.** Filings before the 2023 schema carry no `aff10b5One`, so historical plan exits
+  are undercounted and old sales read slightly stronger than they were.
+- **Price provider.** Yahoo serves at most one year per chart request and is unofficial. Bars older
+  than the cache are only as complete as the provider's history; a missing bar is pending, never
+  filled.
+
+## Reading the report
+
+`pnpm backfill:report` and `GET /api/v1/calibration` show, per role, the ADR-0007 prior, the count
+`n`, the hit count, the empirical rate, the shrunk posterior and whether the evidence is usable at
+`n ≥ 5`. A hit is a backfilled `P`/`S` row whose direction-signed issuer return over 20 trading
+days, entered at the next close and split-adjusted, is positive. A row without an entry or exit bar
+stays pending and is excluded.
+
+Calibration is evidence for tuning priors and half-lives, not a backtest engine: there is no
+transaction cost, benchmark or position sizing here. The forward paper ledger measures those.

@@ -22,6 +22,7 @@ AI agent (JSON + API key) ─┘
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
 - `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
+- `src/alerts.js` — live watchlist rule: one append-only alert per ticker and observed day, recounted from stored rows inside the ingest transaction.
 - `src/market-calendar.js` — pure New York market calendar: weekends and observed exchange holidays.
 - `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
@@ -29,6 +30,9 @@ AI agent (JSON + API key) ─┘
 - `src/ingest-status.js` — health payload: last run, last success, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
+- `src/backfill.js` — pure twelve-month window and submissions-history page selection.
+- `src/run-backfill.js` — the manual calibration backfill: per-issuer page resume, chunked history pricing, no ledger rows.
+- `src/calibration.js` — role evidence, the pre-go-live calibration read and the recorded survivorship/amendment biases.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
 - `src/auth.js` — API key check, loopback bootstrap, rate limit.
 - `src/schema.sql` — DDL, applied idempotently at open.
@@ -58,6 +62,8 @@ Signals older than three half-lives are excluded from the index but remain visib
 Live ingest flow (tickets 03–05): `active universe + watchlist → submissions JSON past the cursor (seven-day floor) → accession raw XML → form4.parse (non-derivative P/S only, all owners) → filings_inbox state + signal rows → cursor advance → supersession → scoring`. A parse failure is an inbox rejection with a reason and still advances the cursor; a 403/404 on a fetched accession is tolerated; a transport failure leaves the issuer's cursor where it was. A weekend or exchange holiday makes no SEC request at all. `--dry-run` lists the window and writes nothing.
 
 Transactions nest through savepoints, so `runDaily` can wrap a cursor advance and `storeFiling` (which opens its own transaction) per filing without a "transaction within a transaction" error.
+
+Calibration backfill flow (ticket 11): `every resolved universe row, delisted included → submissions history pages newest first → window-filtered 4/4/A → chunked Yahoo history around the report dates → accession raw XML → storeFiling with calibration flags → per-page progress → role evidence`. It never calls the ledger. A completed issuer is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact.
 
 ## Failure modes
 
