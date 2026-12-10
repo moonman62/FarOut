@@ -3,17 +3,21 @@
 // One chart file per ticker per requested day, paced and cached in price_bars. Raw open/high/low/
 // close, adjusted close and corporate-action events are persisted with the retrieval timestamp.
 // A failed or absent bar is recorded in price_unpriced_days and never filled with an older close.
+// Historical windows (the calibration backfill) are requested as explicit period chunks under the
+// one-year chart range and their coverage is remembered so a resume does not refetch them.
 // Yahoo is unofficial and keyless: we identify as a browser, pace our own calls and retry 429/5xx
 // with exponential backoff. Tests inject a fake transport, never the network.
 
+import { BACKFILL_PRICE_CHUNK_DAYS, BENCHMARK_SYMBOLS, YAHOO_MAX_RANGE_DAYS } from "./config.js";
 import { transaction } from "./db.js";
-import { BENCHMARK_SYMBOLS } from "./config.js";
 import {
   clearUnpricedDay,
   getPriceBar,
   getUnpricedDay,
   ledgerOpenSymbols,
+  priceRangeCovering,
   rawClose,
+  recordPriceRange,
   recordUnpricedDay,
   splitFactor,
   universeCounts,
@@ -29,12 +33,39 @@ export const PRICE_RANGE = "1y";
 export const PRICE_RETRIES = 3;
 export const PRICE_TIMEOUT_MS = 20_000;
 
+const DAY_MS = 86_400_000;
 const isoDay = (epochSeconds) => new Date(Number(epochSeconds) * 1_000).toISOString().slice(0, 10);
 const finite = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
+const asDay = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
-export function yahooChartUrl(ticker) {
+export const PRICE_HISTORY_CHUNK_DAYS = BACKFILL_PRICE_CHUNK_DAYS;
+
+/**
+ * Split an inclusive day range into consecutive chunks no wider than `chunkDays` (and never wider
+ * than Yahoo's one-year `range` behaviour). Yahoo cannot serve a `range` older than a year, so a
+ * twelve-month backfill always asks with explicit `period1`/`period2` bounds.
+ */
+export function chunkRange(from, to, chunkDays = PRICE_HISTORY_CHUNK_DAYS) {
+  const start = asDay(from);
+  const end = asDay(to);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) return [];
+  const width = Math.max(1, Math.min(Number(chunkDays) || PRICE_HISTORY_CHUNK_DAYS, YAHOO_MAX_RANGE_DAYS));
+  const chunks = [];
+  for (let cursor = start; cursor <= end; cursor = addDays(cursor, width)) {
+    chunks.push({ from: cursor, to: addDays(cursor, width - 1) > end ? end : addDays(cursor, width - 1) });
+  }
+  return chunks;
+}
+
+/** The chart URL: `range=1y` by default, or explicit periods for a historical span. */
+export function yahooChartUrl(ticker, { from, to } = {}) {
   const symbol = encodeURIComponent(String(ticker).toUpperCase());
-  return `${YAHOO_CHART_BASE}/${symbol}?range=${PRICE_RANGE}&interval=1d&events=div,split`;
+  const base = `${YAHOO_CHART_BASE}/${symbol}`;
+  if (!from || !to) return `${base}?range=${PRICE_RANGE}&interval=1d&events=div,split`;
+  const period1 = Math.floor(Date.parse(`${asDay(from)}T00:00:00Z`) / 1_000);
+  const period2 = Math.floor(Date.parse(`${asDay(to)}T00:00:00Z`) / 1_000) + 86_400;
+  return `${base}?period1=${period1}&period2=${period2}&interval=1d&events=div,split`;
 }
 
 /**
@@ -109,13 +140,13 @@ export function createYahooTransport({
   const backoff = (attempt) => sleep(paceMs * 2 ** attempt);
 
   return {
-    async getDailyBars(ticker) {
+    async getDailyBars(ticker, { from, to } = {}) {
       await wait();
       let failure = "fetch_failed";
       for (let attempt = 0; attempt <= retries; attempt++) {
         let res;
         try {
-          res = await fetchImpl(yahooChartUrl(ticker), {
+          res = await fetchImpl(yahooChartUrl(ticker, { from, to }), {
             headers: {
               "User-Agent": userAgent,
               Accept: "application/json,text/plain,*/*",
@@ -213,6 +244,41 @@ export async function fetchDailyPrice(db, ticker, day, { transport, now = new Da
   }
   recordUnpricedDay(db, { ticker: symbol, d: day, reason: "absent_bar", recorded_at: now.toISOString() });
   return { ticker: symbol, d: day, state: "unpriced", reason: "absent_bar" };
+}
+
+/**
+ * Ensure a historical window is cached, in chunks the provider can serve.
+ *
+ * Each chunk is requested with explicit periods and recorded as covered only when it succeeds, so
+ * an interrupted backfill resumes without spending the provider's rate on the windows already
+ * stored. A failed chunk leaves its dates absent rather than filled; the caller decides whether to
+ * retry. Returns a report instead of throwing, like the daily path.
+ */
+export async function ensurePriceHistory(db, ticker, {
+  from, to, transport, now = new Date(), chunkDays = PRICE_HISTORY_CHUNK_DAYS
+} = {}) {
+  if (!transport) throw new Error("ensurePriceHistory needs a price transport.");
+  const symbol = String(ticker).toUpperCase();
+  const report = { ticker: symbol, from: asDay(from), to: asDay(to), chunks: 0, fetched: 0, covered: 0, failed: 0, bars: 0 };
+
+  for (const chunk of chunkRange(from, to, chunkDays)) {
+    if (priceRangeCovering(db, symbol, chunk.from, chunk.to)) { report.covered += 1; continue; }
+    report.chunks += 1;
+    let result;
+    try {
+      result = await transport.getDailyBars(symbol, { from: chunk.from, to: chunk.to });
+    } catch {
+      result = { ok: false, reason: "fetch_failed" };
+    }
+    if (!result?.ok) { report.failed += 1; continue; }
+    persistFile(db, symbol, { ...result, events: result.events ?? [] }, now);
+    recordPriceRange(db, { ticker: symbol, from: chunk.from, to: chunk.to, retrieved_at: now.toISOString() });
+    report.fetched += 1;
+    report.bars += result.bars?.length ?? 0;
+  }
+
+  report.ok = report.failed === 0;
+  return report;
 }
 
 /**

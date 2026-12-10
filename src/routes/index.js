@@ -11,6 +11,7 @@ import * as notes from "./notes.js";
 import * as filings from "./filings.js";
 import * as ingest from "./ingest.js";
 import * as ledger from "./ledger.js";
+import * as calibration from "./calibration.js";
 
 export function buildRouter(publicDir) {
   const router = new Router();
@@ -25,9 +26,11 @@ export function buildRouter(publicDir) {
   filings.register(router);
   ingest.register(router);
   ledger.register(router);
+  calibration.register(router);
 
   const shell = ({ res }) => sendShell(res, publicDir);
-  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/methodology", "/api-docs", "/about"]) {    router.get(path, shell);
+  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/methodology", "/api-docs", "/about"]) {
+    router.get(path, shell);
   }
   return router;
 }
