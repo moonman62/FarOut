@@ -69,25 +69,29 @@ pnpm schedule       # register the nightly task at 23:30 New York, windowless, r
 pnpm schedule:show  # inspect it; pnpm schedule:unregister removes it
 ```
 
-The nightly task logs to a rotating `data/logs/ingest.log`; the desk rail shows the last run's
+The nightly task logs to a rotating `data/logs/ingest.log`; the masthead meta strip shows the last run's
 health. `docs/RUNBOOK.md` covers throttle recovery, rejections, unpriced days, `partial` nights,
 the success verdict and stopping the task.
 
-Live desk from a real three-name acceptance run (2026-12-09):
+The desk is an editorial memo: masthead, dense evidence tables, document dossiers, day default with a
+saved night toggle. The direction is normative in `docs/DESIGN.md`.
 
-![Live opportunities](shots/v02-live-dashboard.png)
+Live desk after the first full 515-name ingest (2026-12-10):
 
-![Live ledger](shots/v02-live-ledger.png)
+![Live opportunities, day](shots/ui/live-front-day.png)
+
+![Live opportunities, night](shots/ui/live-front-night.png)
 
 ## What is here
 
 - **Opportunities** — AIX-ranked issuers, filtered by lens, tier and direction.
-- **Issuer dossier** — score components, evidence with provenance drawer, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
+- **Issuer dossier** — document layout, score components, evidence with margin sources, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
 - **Signals** — the raw sourced feed.
 - **Actors** — insider/fund/politician reliability leaderboard.
 - **Watchlist and alerts** — local tracking; new high-strength signals raise alerts.
 - **Methodology** — the entire formula, half-lives and known limits.
 - **Agent API** — same contract as the UI, OpenAPI schema, `llms.txt`, per-issuer briefs.
+- **Day and night** — day by default, a persisted toggle, no flash of wrong theme.
 
 ## Why asymmetry
 
@@ -115,7 +119,7 @@ curl -s "http://127.0.0.1:8787/api/v1/issuers/VST/brief" -H "X-API-Key: $KEY" | 
 
 Full contract: `docs/API.md`, `/openapi.json`, `/llms.txt`. Auth is the local key; bootstrap is loopback-only. Rate limit 120/min.
 
-![Live issuer dossier](shots/v02-live-issuer.png)
+![Live issuer dossier](shots/ui/live-dossier.png)
 
 ## Layout
 
