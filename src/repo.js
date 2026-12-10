@@ -341,9 +341,88 @@ export function addAlert(db, { ticker, signal_id, level, title, body, created_at
     .run(ticker, signal_id, level, title, body, created_at).lastInsertRowid;
 }
 
+/**
+ * Insert the one alert a (ticker, day) may have, or update that row in place. The partial unique
+ * index is the guard, so a rerun that reaches this again can only ever touch the same row.
+ */
+export function insertAlert(db, alert) {
+  return db.prepare(`
+    INSERT INTO alerts(ticker, signal_id, level, title, body, created_at, day, count, source_url, amends_accession)
+    VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(ticker, day) WHERE day IS NOT NULL DO UPDATE SET
+      signal_id = excluded.signal_id, level = excluded.level, title = excluded.title,
+      body = excluded.body, count = excluded.count, source_url = excluded.source_url,
+      amends_accession = COALESCE(excluded.amends_accession, alerts.amends_accession)`)
+    .run(
+      alert.ticker, alert.signal_id ?? null, alert.level, alert.title, alert.body,
+      alert.created_at, alert.day, alert.count, alert.source_url ?? null, alert.amends_accession ?? null
+    ).lastInsertRowid;
+}
+
+const ALERT_UPDATABLE = new Set([
+  "signal_id", "level", "title", "body", "count", "source_url", "amends_accession", "read_at"
+]);
+
+export function updateAlert(db, id, fields) {
+  const columns = Object.keys(fields).filter((column) => ALERT_UPDATABLE.has(column));
+  if (!columns.length) return 0;
+  const assignments = columns.map((column) => `${column} = ?`).join(", ");
+  return db.prepare(`UPDATE alerts SET ${assignments} WHERE id = ?`)
+    .run(...columns.map((column) => fields[column]), id).changes;
+}
+
+export function alertForDay(db, ticker, day) {
+  return db.prepare("SELECT * FROM alerts WHERE ticker = ? AND day = ?").get(String(ticker).toUpperCase(), day) ?? null;
+}
+
+/** Current, high-strength live rows across the UTC dates an ET day can overlap. */
+export function liveQualifyingSignals(db, ticker, days, minStrength) {
+  const marks = days.map(() => "?").join(",");
+  return db.prepare(`
+    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at
+    FROM signals s
+    WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
+      AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
+    ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
+    .all(String(ticker).toUpperCase(), ...days, minStrength);
+}
+
+/** The ticker/observed-instant pairs an accession contributed rows to, for a deletion recount. */
+export function accessionAlertDays(db, accession) {
+  return db.prepare(`
+    SELECT DISTINCT ticker, observed_at FROM signals
+    WHERE accession = ? AND source = 'live'`).all(accession);
+}
+
+const mapAlert = (row) => {
+  const dossier = `#/issuer/${encodeURIComponent(row.ticker)}`;
+  return {
+    id: row.id,
+    ticker: row.ticker,
+    signal_id: row.signal_id,
+    level: row.level,
+    title: row.title,
+    body: row.body,
+    created_at: row.created_at,
+    read_at: row.read_at,
+    day: row.day ?? (row.created_at ? String(row.created_at).slice(0, 10) : null),
+    count: row.count ?? 1,
+    source_url: row.source_url ?? null,
+    amends_accession: row.amends_accession ?? null,
+    dossier_url: dossier
+  };
+};
+
 export function listAlerts(db, { unread_only = false, limit = 50 } = {}) {
   const where = unread_only ? "WHERE read_at IS NULL" : "";
-  return db.prepare(`SELECT * FROM alerts ${where} ORDER BY created_at DESC LIMIT ?`).all(clamp(limit, 1, 100));
+  return db.prepare(`SELECT * FROM alerts ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
+    .all(clamp(limit, 1, 100))
+    .map(mapAlert);
+}
+
+/** The number behind the bell dot, independent of the page size the list returned. */
+export function unreadAlertCount(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE read_at IS NULL").get().n;
 }
 
 export function markAlertsRead(db, { ids, all = false, at }) {

@@ -25,7 +25,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/filings` | `state=fetched\|parsed\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset` |
 | GET | `/api/v1/actors` | `kind`, `sort=alpha\|signals`, `limit`, `offset` |
 | GET | `/api/v1/actors/:id` | profile + recent signals |
-| GET | `/api/v1/alerts` | `unread_only`, `limit` |
+| GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `source_url`, `dossier_url` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
 | GET | `/api/v1/ingest/status` | last run, last success, filing/signal/run counts, current errors |
 
@@ -38,6 +38,8 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | POST | `/api/v1/notes` | `{ "ticker": "NVDA", "body": "...", "source_url": "https://…", "confidence": 0.7 }` |
 | DELETE | `/api/v1/notes/:id` | — |
 | POST | `/api/v1/alerts/read` | `{ "ids": [1,2] }` or `{ "all": true }` |
+
+`GET /api/v1/alerts` returns `unread` as the total unread backlog, independent of `limit`, so the bell dot is not page-size dependent. An alert is one per watched issuer per observed day (`day`), a `count` of qualifying live signals, a primary-filing `source_url` and a `dossier_url`; `read_at` is null until marked. Live alerts come only from ingest.
 
 ## Opportunities object
 

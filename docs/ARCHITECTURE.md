@@ -22,6 +22,7 @@ AI agent (JSON + API key) ─┘
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
 - `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
+- `src/alerts.js` — live watchlist rule: one append-only alert per ticker and observed day, recounted from stored rows inside the ingest transaction.
 - `src/market-calendar.js` — pure New York market calendar: weekends and observed exchange holidays.
 - `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
