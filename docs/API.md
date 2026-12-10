@@ -28,6 +28,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/alerts` | `unread_only`, `limit` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
 | GET | `/api/v1/ingest/status` | last run, last success, filing/signal/run counts, current errors |
+| GET | `/api/v1/calibration` | pre-go-live role evidence, last backfill, coverage and operator biases |
 
 ## Writes (JSON body; local, no keys beyond the API key)
 
@@ -68,6 +69,10 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 ## Ingest status object
 
 `{ last_run, last_success, running, stale_running, counts, errors[], source, as_of, demo }`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error }` and `status` is `running|ok|partial|failed|skipped`. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true). A dry run is recorded with `dry_run: true` and zero fetch/store counts.
+
+## Calibration object
+
+`GET /api/v1/calibration` returns `{ generated_at, horizon_days, usable_from, backfill, coverage, items[], operator_notes[], source, as_of, demo, methodology_version }`. `items` holds one row per role (`ceo`, `cfo`, `director`, `ten_percent_owner`, `other`) with `prior`, `n`, `hits`, `empirical`, `posterior` and `usable`; `usable` is false below five rows. `backfill` is the last non-dry backfill or `null`, and `coverage` repeats its issuer and signal counts. `operator_notes` records the survivorship, amendment, schema and provider biases. Calibration rows are marked `calibration: true` on signals and create no cohort or pick.
 
 ## Agent guidance
 

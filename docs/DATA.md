@@ -102,11 +102,36 @@ A `4/A` supersedes the filing it restates. Candidates must agree on issuer, peri
 
 `GET /api/v1/ingest/status` exposes the last run, the last success, per-state filing counts, live signal count, run counts and the current errors. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only.
 
+## Calibration backfill
+
+`pnpm backfill` is a manual, live-only job that walks twelve months of submissions history for the
+resolved universe and stores the parsed `P`/`S` rows with `calibration = 1`. It is evidence for
+priors and half-lives, not a ledger: no cohort or pick row is written. `pnpm backfill:dry` counts
+the filings it would fetch and stores nothing; `pnpm backfill:report` prints the role evidence
+without network. `--restart` clears progress, `--limit` and `--months` narrow the run.
+
+The job uses `filings.files[]` pages (`submissionsPage`), keeps per-issuer and per-page progress in
+`backfill_progress`, and leaves `ingest_cursors` alone so the nightly seven-day window does not
+grow. A completed issuer is skipped on a rerun. A 403/404 on a re-offered accession is the same
+tolerated deletion as the nightly path. `observed_at` is acceptance and `informed_at` the
+transaction date; a missing price falls back to the cached close and sets `price_fallback`.
+
+Pre-2023 documents carry no `aff10b5One` and parse as purchases with `plan_flag = 0`. Delisted
+universe names are walked too, which reduces survivorship bias but not to zero: names that left
+before the universe was resolved cannot appear, and their price series stop. Amendments mean only
+the current document set is counted; corrections after the run are only seen if the accession is
+fetched again. Both biases, and the schema and provider limits, are written to
+`data/backfill/notes.md` per run and repeated in `GET /api/v1/calibration` `operator_notes`.
+
 ## Price bars and unpriced days
 
 `src/prices.js` fetches one Yahoo `v8/chart` file per active universe ticker per day, with a browser User-Agent and a 1 request/second pace. A file is cached to `price_bars` with raw `open/high/low/close`, `adjclose`, split and dividend events and a `retrieved_at` stamp. A second fetch for the same ticker and day is a cache hit, including a negative one. A 404, throttling or absent bar lands in `price_unpriced_days` with a reason and is counted in `GET /api/v1/meta` `prices`; it is never filled with the previous close. Delisted universe names are skipped but keep their bars.
 
 Ledger values use the raw `close` with a split-adjusted share count (`splitAdjustedShares`/`marketValue`); returns use raw closes with the same split factor (`returnBetween`). `adjclose` is stored for reference and never mixed into a raw figure.
+
+Yahoo cannot serve a chart `range` older than a year, so the backfill asks with explicit
+`period1`/`period2` chunks of at most 90 days (`ensurePriceHistory`). A covered window is recorded
+in `price_history_ranges` and reused; a failed chunk is not recorded and is retried.
 
 Signals carry `shares`, `price_usd`, `value_usd` and `price_fallback`. The fallback is set when the filing omits `transactionPricePerShare`; the store then uses that day's cached raw close if one exists, otherwise the value stays null for scoring to exclude.
 

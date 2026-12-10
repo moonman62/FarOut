@@ -46,6 +46,18 @@ pnpm ingest:dry     # list what would be fetched; writes nothing
 pnpm ingest         # fetch, parse and store new Form 4s for the active universe + watchlist
 ```
 
+Before go-live, calibrate role priors and half-lives against twelve months of history. The backfill
+is calibration only: it creates no ledger pick or cohort.
+
+```bash
+pnpm backfill:dry     # count the history pages it would walk; stores nothing
+pnpm backfill         # store calibration rows, resumable at the unfinished page
+pnpm backfill:report  # read role evidence and the survivorship/amendment biases, no network
+```
+
+See `docs/live/backfill.md` for the procedure and the biases, and `GET /api/v1/calibration` for the
+same read over the API.
+
 ![Opportunities](shots/dashboard.png)
 
 ## What is here
@@ -94,6 +106,7 @@ src/routes/     thin HTTP surfaces
 public/         no-build ESM SPA
 scripts/seed.js deterministic fixtures
 scripts/universe.js committed universe -> CIK refresh, dry-run capable
+scripts/backfill.js twelve-month calibration backfill, dry-run and report capable
 scripts/smoke.js end-to-end check
 test/           node:test suites
 docs/           vision, glossary, scoring, data contract, ADRs
