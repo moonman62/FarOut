@@ -166,6 +166,7 @@ test("the status payload makes a live cooldown visible with its resume command",
     await runDaily(db, options(throttling(healthy())));
     const status = ingestStatus(db, { now: new Date(OPEN.getTime() + 60_000) });
     assert.equal(status.throttled, true);
+    assert.equal(status.health, "throttled", "the cooldown outranks the last run's status");
     assert.ok(status.throttle_until);
     assert.equal(status.resume_command, "pnpm ingest:resume");
     assert.equal(status.last_run.status, "failed");

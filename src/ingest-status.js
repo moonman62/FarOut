@@ -20,12 +20,15 @@ export function ingestStatus(db, { now = new Date(), staleMinutes = INGEST_STALE
   const lastBadNight = latestIngestRun(db, ["partial", "failed"]);
   const running = lastRun?.status === "running" ? lastRun : null;
   const stale = running ? now.getTime() - Date.parse(running.started_at) > staleMinutes * 60_000 : false;
-  const health = running
-    ? (stale ? "stale" : "running")
-    : !lastRun ? "never" : { failed: "failed", partial: "partial", skipped: "skipped" }[lastRun.status] ?? "ok";
-  // The cooldown is armed by a throttled run and cleared by `pnpm ingest:resume`.
+  // The cooldown is armed by a throttled run and cleared by `pnpm ingest:resume`. It outranks the
+  // last run's own status: nothing will start while it is in force.
   const cooldown = getMetaValue(db, "ingest_throttle_until");
   const throttled = Boolean(cooldown) && Date.parse(cooldown) > now.getTime();
+  const health = throttled
+    ? "throttled"
+    : running
+      ? (stale ? "stale" : "running")
+      : !lastRun ? "never" : { failed: "failed", partial: "partial", skipped: "skipped" }[lastRun.status] ?? "ok";
 
   return {
     ...dataMeta(db),
