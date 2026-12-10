@@ -1,4 +1,4 @@
-import { bootstrap, api } from "./api.js";
+﻿import { bootstrap, api } from "./api.js";
 import { el, mount, toast, footer, fmt } from "./ui.js";
 import { renderOpportunities } from "./views/opportunities.js";
 import { renderSignals } from "./views/signals.js";
@@ -60,7 +60,7 @@ function banner(data) {
   if (data.demo) return el("span", { class: "demo-flag", title: "Synthetic demo fixtures on real tickers" }, "Demo data");
   const asOf = data.as_of ? fmt.stamp(data.as_of) : "awaiting first ingest";
   return el("span", { class: "live-banner", title: "Live EDGAR Form 4 desk" },
-    el("span", { class: "live-dot", "aria-hidden": "true" }), "Live · ", asOf);
+    el("span", { class: "live-dot", "aria-hidden": "true" }), "Live Â· ", asOf);
 }
 
 function metaItem(label, value, title) {
@@ -106,15 +106,14 @@ function shell() {
         )
       ),
       el("div", { class: "masthead-row" },
-        el("span", { class: "sections-label" }, "Sections"),
         nav)
     ),
     el("div", { class: "meta-strip" },
       metaItem("Universe", meta.universe.total
-        ? `${meta.universe.active} active · ${meta.universe.delisted} delisted`
+        ? `${meta.universe.active} active Â· ${meta.universe.delisted} delisted`
         : `${meta.counts.issuers} issuers`,
         meta.universe.last_refresh_at ? `universe refreshed ${fmt.stamp(meta.universe.last_refresh_at)}` : "Universe size"),
-      el("span", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "checking ingest…"),
+      el("span", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "checking ingestâ€¦"),
       metaItem("Prices", meta.prices?.last_retrieved_at ? `updated ${fmt.stamp(meta.prices.last_retrieved_at)}` : "not fetched",
         meta.prices?.last_retrieved_at
           ? `prices updated ${fmt.stamp(meta.prices.last_retrieved_at)}${meta.prices.unpriced_days ? `; ${meta.prices.unpriced_days} unpriced days` : ""}`
@@ -140,15 +139,15 @@ async function refreshIngestHealth() {
   try {
     const data = await api.ingestStatus();
     const last = data.last_run;
-    // The server owns the status→health mapping; the shell only prints what it says.
+    // The server owns the statusâ†’health mapping; the shell only prints what it says.
     let health = data.health ?? "none";
     let text = "no ingest yet";
     if (health === "throttled") {
-      text = `EDGAR throttle · resume by ${fmt.stamp(data.throttle_until)}`;
+      text = `EDGAR throttle Â· resume by ${fmt.stamp(data.throttle_until)}`;
     } else if (last?.status === "running") {
       text = data.stale_running ? `ingest stale since ${fmt.stamp(last.started_at)}` : "ingest running";
     } else if (last) {
-      const rejects = last.rejects ? ` · ${last.rejects} reject${last.rejects === 1 ? "" : "s"}` : "";
+      const rejects = last.rejects ? ` Â· ${last.rejects} reject${last.rejects === 1 ? "" : "s"}` : "";
       text = `ingest ${last.status} ${fmt.stamp(last.started_at)}${rejects}`;
     }
     if (last && last.status !== "ok" && data.last_success) {
@@ -227,7 +226,7 @@ async function route() {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = hit ? `${hit.route.title} · FarOut` : "Not found · FarOut";
+  document.title = hit ? `${hit.route.title} Â· FarOut` : "Not found Â· FarOut";
 
   if (!hit) {
     mount(content,
@@ -283,3 +282,4 @@ async function main() {
 }
 
 main();
+
