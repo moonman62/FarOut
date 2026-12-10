@@ -1,4 +1,4 @@
-# FarOut ingest universe — version 2026-12-10
+﻿# FarOut ingest universe â€” version 2026-12-10
 #
 # A bounded, liquid US universe of roughly 500 names for polite nightly EDGAR
 # Form 4 polling: the S&P 500 plus Nasdaq-100 components as of the snapshot
@@ -14,521 +14,521 @@
 # company_tickers_exchange.json and reports unmatched names rather than guessing.
 #
 # Format: one `TICKER|broad GICS sector` line per name; '.' is retained (BRK.B). '#' comments.
-A|Health Care
-AAPL|Information Technology
-ABBV|Health Care
-ABNB|Consumer Discretionary
-ABT|Health Care
-ACGL|Financials
-ACN|Information Technology
-ADBE|Information Technology
-ADI|Information Technology
-ADM|Consumer Staples
-ADP|Industrials
-ADSK|Information Technology
-AEE|Utilities
-AEP|Utilities
-AFL|Financials
-AIG|Financials
-AIZ|Financials
-AJG|Financials
-AKAM|Information Technology
-ALAB|Information technology
-ALB|Materials
-ALGN|Health Care
-ALL|Financials
-ALLE|Industrials
-ALNY|Health care
-AMAT|Information Technology
-AMCR|Materials
-AMD|Information Technology
-AME|Industrials
-AMGN|Health Care
-AMP|Financials
-AMT|Real Estate
-AMZN|Consumer Discretionary
-ANET|Information Technology
-AON|Financials
-AOS|Industrials
-APA|Energy
-APD|Materials
-APH|Information Technology
-APO|Financials
-APP|Communication Services
-APTV|Consumer Discretionary
-ARE|Real Estate
-ARES|Financials
-ARM|Information technology
-ASML|Information technology
-ATO|Utilities
-AVGO|Information Technology
-AVY|Materials
-AWK|Utilities
-AXON|Industrials
-AXP|Financials
-AZO|Consumer Discretionary
-BA|Industrials
-BAC|Financials
-BALL|Materials
-BAX|Health Care
-BBY|Consumer Discretionary
-BDX|Health Care
-BE|Industrials
-BEN|Financials
-BF.B|Consumer Staples
-BG|Consumer Staples
-BIIB|Health Care
-BKNG|Consumer Discretionary
-BKR|Energy
-BLK|Financials
-BMY|Health Care
-BNY|Financials
-BR|Industrials
-BRK.B|Financials
-BRO|Financials
-BSX|Health Care
-BX|Financials
-BXP|Real Estate
-C|Financials
-CAH|Health Care
-CARR|Industrials
-CASY|Consumer Staples
-CAT|Industrials
-CB|Financials
-CBOE|Financials
-CBRE|Real Estate
-CCEP|Consumer staples
-CCI|Real Estate
-CCL|Consumer Discretionary
-CDNS|Information Technology
-CDW|Information Technology
-CEG|Utilities
-CF|Materials
-CFG|Financials
-CHD|Consumer Staples
-CHRW|Industrials
-CHTR|Communication Services
-CI|Health Care
-CIEN|Information Technology
-CINF|Financials
-CL|Consumer Staples
-CLX|Consumer Staples
-CMCSA|Communication Services
-CME|Financials
-CMG|Consumer Discretionary
-CMI|Industrials
-CMS|Utilities
-CNC|Health Care
-CNP|Utilities
-COF|Financials
-COHR|Information Technology
-COIN|Financials
-COO|Health Care
-COP|Energy
-COR|Health Care
-COST|Consumer Staples
-CPAY|Financials
-CPRT|Industrials
-CPT|Real Estate
-CRH|Materials
-CRL|Health Care
-CRM|Information Technology
-CRWD|Information Technology
-CRWV|Information technology
-CSCO|Information Technology
-CSGP|Real Estate
-CSX|Industrials
-CTAS|Industrials
-CTSH|Information Technology
-CVNA|Consumer Discretionary
-CVS|Health Care
-CVX|Energy
-D|Utilities
-DAL|Industrials
-DASH|Consumer Discretionary
-DD|Industrials
-DDOG|Information Technology
-DE|Industrials
-DECK|Consumer Discretionary
-DELL|Information Technology
-DG|Consumer Staples
-DGX|Health Care
-DHI|Consumer Discretionary
-DHR|Health Care
-DIS|Communication Services
-DLR|Real Estate
-DLTR|Consumer Staples
-DOC|Real Estate
-DOV|Industrials
-DOW|Materials
-DPZ|Consumer Discretionary
-DRI|Consumer Discretionary
-DTE|Utilities
-DUK|Utilities
-DVA|Health Care
-DVN|Energy
-DXCM|Health Care
-EBAY|Consumer Discretionary
-ECHO|Communication Services
-ECL|Materials
-ED|Utilities
-EFX|Industrials
-EG|Financials
-EIX|Utilities
-EL|Consumer Staples
-ELV|Health Care
-EME|Industrials
-EMR|Industrials
-EOG|Energy
-EQIX|Real Estate
-EQT|Energy
-ERIE|Financials
-ES|Utilities
-ESS|Real Estate
-ETN|Industrials
-ETR|Utilities
-EVRG|Utilities
-EW|Health Care
-EXC|Utilities
-EXE|Energy
-EXPD|Industrials
-EXPE|Consumer Discretionary
-EXR|Real Estate
-F|Consumer Discretionary
-FANG|Energy
-FAST|Industrials
-FCX|Materials
-FDS|Financials
-FDX|Industrials
-FDXF|Industrials
-FE|Utilities
-FER|Industrials
-FERG|Industrials
-FFIV|Information Technology
-FICO|Information Technology
-FIS|Financials
-FISV|Financials
-FITB|Financials
-FIX|Industrials
-FLEX|Information Technology
-FOX|Communication Services
-FOXA|Communication Services
-FRT|Real Estate
-FSLR|Information Technology
-FTNT|Information Technology
-FTV|Industrials
-GD|Industrials
-GDDY|Information Technology
-GE|Industrials
-GEHC|Health Care
-GEN|Information Technology
-GEV|Industrials
-GILD|Health Care
-GIS|Consumer Staples
-GL|Financials
-GLW|Information Technology
-GM|Consumer Discretionary
-GNRC|Industrials
-GOOG|Communication Services
-GOOGL|Communication Services
-GPC|Consumer Discretionary
-GPN|Financials
-GRMN|Consumer Discretionary
-GS|Financials
-GWW|Industrials
-HAL|Energy
-HAS|Consumer Discretionary
-HBAN|Financials
-HCA|Health Care
-HD|Consumer Discretionary
-HIG|Financials
-HII|Industrials
-HLT|Consumer Discretionary
-HON|Industrials
-HONA|Industrials
-HOOD|Financials
-HPE|Information Technology
-HPQ|Information Technology
-HRL|Consumer Staples
-HSIC|Health Care
-HST|Real Estate
-HSY|Consumer Staples
-HUBB|Industrials
-HUM|Health Care
-HWM|Industrials
-IBKR|Financials
-IBM|Information Technology
-ICE|Financials
-IDXX|Health Care
-IEX|Industrials
-IFF|Materials
-ILMN|Health Care
-INCY|Health Care
-INTC|Information Technology
-INTU|Information Technology
-INVH|Real Estate
-IP|Materials
-IQV|Health Care
-IR|Industrials
-IRM|Real Estate
-ISRG|Health Care
-IT|Information Technology
-ITW|Industrials
-IVZ|Financials
-J|Industrials
-JBHT|Industrials
-JBL|Information Technology
-JCI|Industrials
-JKHY|Financials
-JNJ|Health Care
-JPM|Financials
-KDP|Consumer Staples
-KEY|Financials
-KEYS|Information Technology
-KHC|Consumer Staples
-KIM|Real Estate
-KKR|Financials
-KLAC|Information Technology
-KMB|Consumer Staples
-KMI|Energy
-KO|Consumer Staples
-KR|Consumer Staples
-L|Financials
-LDOS|Industrials
-LEN|Consumer Discretionary
-LH|Health Care
-LHX|Industrials
-LII|Industrials
-LIN|Materials
-LITE|Information Technology
-LLY|Health Care
-LMT|Industrials
-LNT|Utilities
-LOW|Consumer Discretionary
-LRCX|Information Technology
-LULU|Consumer Discretionary
-LUV|Industrials
-LVS|Consumer Discretionary
-LYB|Materials
-LYV|Communication Services
-MA|Financials
-MAA|Real Estate
-MAR|Consumer Discretionary
-MAS|Industrials
-MCD|Consumer Discretionary
-MCHP|Information Technology
-MCK|Health Care
-MCO|Financials
-MDLZ|Consumer Staples
-MDT|Health Care
-MELI|Consumer discretionary
-MET|Financials
-META|Communication Services
-MGM|Consumer Discretionary
-MKC|Consumer Staples
-MLM|Materials
-MMM|Industrials
-MNST|Consumer Staples
-MO|Consumer Staples
-MOS|Materials
-MPC|Energy
-MPWR|Information Technology
-MRK|Health Care
-MRNA|Health Care
-MRSH|Financials
-MRVL|Information Technology
-MS|Financials
-MSCI|Financials
-MSFT|Information Technology
-MSI|Information Technology
-MSTR|Information technology
-MTB|Financials
-MTD|Health Care
-MU|Information Technology
-NBIS|Information technology
-NCLH|Consumer Discretionary
-NDAQ|Financials
-NDSN|Industrials
-NEE|Utilities
-NEM|Materials
-NFLX|Communication Services
-NI|Utilities
-NKE|Consumer Discretionary
-NOC|Industrials
-NOW|Information Technology
-NRG|Utilities
-NSC|Industrials
-NTAP|Information Technology
-NTRS|Financials
-NUE|Materials
-NVDA|Information Technology
-NVR|Consumer Discretionary
-NWS|Communication Services
-NWSA|Communication Services
-NXPI|Information Technology
-O|Real Estate
-ODFL|Industrials
-OKE|Energy
-OKTA|Information Technology
-OMC|Communication Services
-ON|Information Technology
-ORCL|Information Technology
-ORLY|Consumer Discretionary
-OTIS|Industrials
-OXY|Energy
-P|Information Technology
-PANW|Information Technology
-PAYX|Industrials
-PCAR|Industrials
-PCG|Utilities
-PDD|Information technology
-PEG|Utilities
-PEP|Consumer Staples
-PFE|Health Care
-PFG|Financials
-PG|Consumer Staples
-PGR|Financials
-PH|Industrials
-PHM|Consumer Discretionary
-PKG|Materials
-PLD|Real Estate
-PLTR|Information Technology
-PM|Consumer Staples
-PNC|Financials
-PNR|Industrials
-PNW|Utilities
-PODD|Health Care
-PPG|Materials
-PPL|Utilities
-PRU|Financials
-PSA|Real Estate
-PSX|Energy
-PTC|Information Technology
-PWR|Industrials
-PYPL|Financials
-Q|Information Technology
-QCOM|Information Technology
-RCL|Consumer Discretionary
-RDDT|Communication Services
-REG|Real Estate
-REGN|Health Care
-RF|Financials
-RJF|Financials
-RKLB|Industrials
-RKT|Financials
-RL|Consumer Discretionary
-RMD|Health Care
-ROK|Industrials
-ROL|Industrials
-ROP|Information Technology
-ROST|Consumer Discretionary
-RSG|Industrials
-RTX|Industrials
-RVTY|Health Care
-SBAC|Real Estate
-SBUX|Consumer Discretionary
-SCHW|Financials
-SHOP|Information technology
-SHW|Materials
-SJM|Consumer Staples
-SKYD|Communication Services
-SLB|Energy
-SMCI|Information Technology
-SN|Consumer Discretionary
-SNA|Industrials
-SNDK|Information Technology
-SNPS|Information Technology
-SO|Utilities
-SOLV|Health Care
-SPCX|Communication services
-SPG|Real Estate
-SPGI|Financials
-SRE|Utilities
-STE|Health Care
-STLD|Materials
-STT|Financials
-STX|Information Technology
-STZ|Consumer Staples
-SW|Materials
-SWK|Industrials
-SWKS|Information Technology
-SYF|Financials
-SYK|Health Care
-SYY|Consumer Staples
-T|Communication Services
-TDG|Industrials
-TDY|Information Technology
-TEL|Information Technology
-TER|Information Technology
-TFC|Financials
-TGT|Consumer Staples
-TJX|Consumer Discretionary
-TKO|Communication Services
-TMO|Health Care
-TMUS|Communication Services
-TPL|Energy
-TPR|Consumer Discretionary
-TRGP|Energy
-TRI|Information technology
-TRMB|Information Technology
-TROW|Financials
-TRV|Financials
-TSCO|Consumer Discretionary
-TSLA|Consumer Discretionary
-TSN|Consumer Staples
-TT|Industrials
-TTWO|Communication Services
-TWLO|Information Technology
-TXN|Information Technology
-TXT|Industrials
-TYL|Information Technology
-UAL|Industrials
-UBER|Industrials
-UDR|Real Estate
-UHS|Health Care
-ULTA|Consumer Discretionary
-UNH|Health Care
-UNP|Industrials
-UPS|Industrials
-URI|Industrials
-USB|Financials
-V|Financials
-VEEV|Health Care
-VICI|Real Estate
-VLO|Energy
-VLTO|Industrials
-VMC|Materials
-VMRK|Real Estate
-VRSK|Industrials
-VRSN|Information Technology
-VRT|Industrials
-VRTX|Health Care
-VST|Utilities
-VTR|Real Estate
-VTRS|Health Care
-VYLR|Consumer Staples
-VZ|Communication Services
-WAB|Industrials
-WAT|Health Care
-WDAY|Information Technology
-WDC|Information Technology
-WEC|Utilities
-WELL|Real Estate
-WFC|Financials
-WM|Industrials
-WMB|Energy
-WMT|Consumer Staples
-WRB|Financials
-WSM|Consumer Discretionary
-WST|Health Care
-WTW|Financials
-WY|Real Estate
-WYNN|Consumer Discretionary
-XEL|Utilities
-XOM|Energy
-XYL|Industrials
-XYZ|Financials
-YUM|Consumer Discretionary
-ZBH|Health Care
-ZBRA|Information Technology
-ZTS|Health Care
+A|health care
+AAPL|information technology
+ABBV|health care
+ABNB|consumer discretionary
+ABT|health care
+ACGL|financials
+ACN|information technology
+ADBE|information technology
+ADI|information technology
+ADM|consumer staples
+ADP|industrials
+ADSK|information technology
+AEE|utilities
+AEP|utilities
+AFL|financials
+AIG|financials
+AIZ|financials
+AJG|financials
+AKAM|information technology
+ALAB|information technology
+ALB|materials
+ALGN|health care
+ALL|financials
+ALLE|industrials
+ALNY|health care
+AMAT|information technology
+AMCR|materials
+AMD|information technology
+AME|industrials
+AMGN|health care
+AMP|financials
+AMT|real estate
+AMZN|consumer discretionary
+ANET|information technology
+AON|financials
+AOS|industrials
+APA|energy
+APD|materials
+APH|information technology
+APO|financials
+APP|communication services
+APTV|consumer discretionary
+ARE|real estate
+ARES|financials
+ARM|information technology
+ASML|information technology
+ATO|utilities
+AVGO|information technology
+AVY|materials
+AWK|utilities
+AXON|industrials
+AXP|financials
+AZO|consumer discretionary
+BA|industrials
+BAC|financials
+BALL|materials
+BAX|health care
+BBY|consumer discretionary
+BDX|health care
+BE|industrials
+BEN|financials
+BF.B|consumer staples
+BG|consumer staples
+BIIB|health care
+BKNG|consumer discretionary
+BKR|energy
+BLK|financials
+BMY|health care
+BNY|financials
+BR|industrials
+BRK.B|financials
+BRO|financials
+BSX|health care
+BX|financials
+BXP|real estate
+C|financials
+CAH|health care
+CARR|industrials
+CASY|consumer staples
+CAT|industrials
+CB|financials
+CBOE|financials
+CBRE|real estate
+CCEP|consumer staples
+CCI|real estate
+CCL|consumer discretionary
+CDNS|information technology
+CDW|information technology
+CEG|utilities
+CF|materials
+CFG|financials
+CHD|consumer staples
+CHRW|industrials
+CHTR|communication services
+CI|health care
+CIEN|information technology
+CINF|financials
+CL|consumer staples
+CLX|consumer staples
+CMCSA|communication services
+CME|financials
+CMG|consumer discretionary
+CMI|industrials
+CMS|utilities
+CNC|health care
+CNP|utilities
+COF|financials
+COHR|information technology
+COIN|financials
+COO|health care
+COP|energy
+COR|health care
+COST|consumer staples
+CPAY|financials
+CPRT|industrials
+CPT|real estate
+CRH|materials
+CRL|health care
+CRM|information technology
+CRWD|information technology
+CRWV|information technology
+CSCO|information technology
+CSGP|real estate
+CSX|industrials
+CTAS|industrials
+CTSH|information technology
+CVNA|consumer discretionary
+CVS|health care
+CVX|energy
+D|utilities
+DAL|industrials
+DASH|consumer discretionary
+DD|industrials
+DDOG|information technology
+DE|industrials
+DECK|consumer discretionary
+DELL|information technology
+DG|consumer staples
+DGX|health care
+DHI|consumer discretionary
+DHR|health care
+DIS|communication services
+DLR|real estate
+DLTR|consumer staples
+DOC|real estate
+DOV|industrials
+DOW|materials
+DPZ|consumer discretionary
+DRI|consumer discretionary
+DTE|utilities
+DUK|utilities
+DVA|health care
+DVN|energy
+DXCM|health care
+EBAY|consumer discretionary
+ECHO|communication services
+ECL|materials
+ED|utilities
+EFX|industrials
+EG|financials
+EIX|utilities
+EL|consumer staples
+ELV|health care
+EME|industrials
+EMR|industrials
+EOG|energy
+EQIX|real estate
+EQT|energy
+ERIE|financials
+ES|utilities
+ESS|real estate
+ETN|industrials
+ETR|utilities
+EVRG|utilities
+EW|health care
+EXC|utilities
+EXE|energy
+EXPD|industrials
+EXPE|consumer discretionary
+EXR|real estate
+F|consumer discretionary
+FANG|energy
+FAST|industrials
+FCX|materials
+FDS|financials
+FDX|industrials
+FDXF|industrials
+FE|utilities
+FER|industrials
+FERG|industrials
+FFIV|information technology
+FICO|information technology
+FIS|financials
+FISV|financials
+FITB|financials
+FIX|industrials
+FLEX|information technology
+FOX|communication services
+FOXA|communication services
+FRT|real estate
+FSLR|information technology
+FTNT|information technology
+FTV|industrials
+GD|industrials
+GDDY|information technology
+GE|industrials
+GEHC|health care
+GEN|information technology
+GEV|industrials
+GILD|health care
+GIS|consumer staples
+GL|financials
+GLW|information technology
+GM|consumer discretionary
+GNRC|industrials
+GOOG|communication services
+GOOGL|communication services
+GPC|consumer discretionary
+GPN|financials
+GRMN|consumer discretionary
+GS|financials
+GWW|industrials
+HAL|energy
+HAS|consumer discretionary
+HBAN|financials
+HCA|health care
+HD|consumer discretionary
+HIG|financials
+HII|industrials
+HLT|consumer discretionary
+HON|industrials
+HONA|industrials
+HOOD|financials
+HPE|information technology
+HPQ|information technology
+HRL|consumer staples
+HSIC|health care
+HST|real estate
+HSY|consumer staples
+HUBB|industrials
+HUM|health care
+HWM|industrials
+IBKR|financials
+IBM|information technology
+ICE|financials
+IDXX|health care
+IEX|industrials
+IFF|materials
+ILMN|health care
+INCY|health care
+INTC|information technology
+INTU|information technology
+INVH|real estate
+IP|materials
+IQV|health care
+IR|industrials
+IRM|real estate
+ISRG|health care
+IT|information technology
+ITW|industrials
+IVZ|financials
+J|industrials
+JBHT|industrials
+JBL|information technology
+JCI|industrials
+JKHY|financials
+JNJ|health care
+JPM|financials
+KDP|consumer staples
+KEY|financials
+KEYS|information technology
+KHC|consumer staples
+KIM|real estate
+KKR|financials
+KLAC|information technology
+KMB|consumer staples
+KMI|energy
+KO|consumer staples
+KR|consumer staples
+L|financials
+LDOS|industrials
+LEN|consumer discretionary
+LH|health care
+LHX|industrials
+LII|industrials
+LIN|materials
+LITE|information technology
+LLY|health care
+LMT|industrials
+LNT|utilities
+LOW|consumer discretionary
+LRCX|information technology
+LULU|consumer discretionary
+LUV|industrials
+LVS|consumer discretionary
+LYB|materials
+LYV|communication services
+MA|financials
+MAA|real estate
+MAR|consumer discretionary
+MAS|industrials
+MCD|consumer discretionary
+MCHP|information technology
+MCK|health care
+MCO|financials
+MDLZ|consumer staples
+MDT|health care
+MELI|consumer discretionary
+MET|financials
+META|communication services
+MGM|consumer discretionary
+MKC|consumer staples
+MLM|materials
+MMM|industrials
+MNST|consumer staples
+MO|consumer staples
+MOS|materials
+MPC|energy
+MPWR|information technology
+MRK|health care
+MRNA|health care
+MRSH|financials
+MRVL|information technology
+MS|financials
+MSCI|financials
+MSFT|information technology
+MSI|information technology
+MSTR|information technology
+MTB|financials
+MTD|health care
+MU|information technology
+NBIS|information technology
+NCLH|consumer discretionary
+NDAQ|financials
+NDSN|industrials
+NEE|utilities
+NEM|materials
+NFLX|communication services
+NI|utilities
+NKE|consumer discretionary
+NOC|industrials
+NOW|information technology
+NRG|utilities
+NSC|industrials
+NTAP|information technology
+NTRS|financials
+NUE|materials
+NVDA|information technology
+NVR|consumer discretionary
+NWS|communication services
+NWSA|communication services
+NXPI|information technology
+O|real estate
+ODFL|industrials
+OKE|energy
+OKTA|information technology
+OMC|communication services
+ON|information technology
+ORCL|information technology
+ORLY|consumer discretionary
+OTIS|industrials
+OXY|energy
+P|information technology
+PANW|information technology
+PAYX|industrials
+PCAR|industrials
+PCG|utilities
+PDD|information technology
+PEG|utilities
+PEP|consumer staples
+PFE|health care
+PFG|financials
+PG|consumer staples
+PGR|financials
+PH|industrials
+PHM|consumer discretionary
+PKG|materials
+PLD|real estate
+PLTR|information technology
+PM|consumer staples
+PNC|financials
+PNR|industrials
+PNW|utilities
+PODD|health care
+PPG|materials
+PPL|utilities
+PRU|financials
+PSA|real estate
+PSX|energy
+PTC|information technology
+PWR|industrials
+PYPL|financials
+Q|information technology
+QCOM|information technology
+RCL|consumer discretionary
+RDDT|communication services
+REG|real estate
+REGN|health care
+RF|financials
+RJF|financials
+RKLB|industrials
+RKT|financials
+RL|consumer discretionary
+RMD|health care
+ROK|industrials
+ROL|industrials
+ROP|information technology
+ROST|consumer discretionary
+RSG|industrials
+RTX|industrials
+RVTY|health care
+SBAC|real estate
+SBUX|consumer discretionary
+SCHW|financials
+SHOP|information technology
+SHW|materials
+SJM|consumer staples
+SKYD|communication services
+SLB|energy
+SMCI|information technology
+SN|consumer discretionary
+SNA|industrials
+SNDK|information technology
+SNPS|information technology
+SO|utilities
+SOLV|health care
+SPCX|communication services
+SPG|real estate
+SPGI|financials
+SRE|utilities
+STE|health care
+STLD|materials
+STT|financials
+STX|information technology
+STZ|consumer staples
+SW|materials
+SWK|industrials
+SWKS|information technology
+SYF|financials
+SYK|health care
+SYY|consumer staples
+T|communication services
+TDG|industrials
+TDY|information technology
+TEL|information technology
+TER|information technology
+TFC|financials
+TGT|consumer staples
+TJX|consumer discretionary
+TKO|communication services
+TMO|health care
+TMUS|communication services
+TPL|energy
+TPR|consumer discretionary
+TRGP|energy
+TRI|information technology
+TRMB|information technology
+TROW|financials
+TRV|financials
+TSCO|consumer discretionary
+TSLA|consumer discretionary
+TSN|consumer staples
+TT|industrials
+TTWO|communication services
+TWLO|information technology
+TXN|information technology
+TXT|industrials
+TYL|information technology
+UAL|industrials
+UBER|industrials
+UDR|real estate
+UHS|health care
+ULTA|consumer discretionary
+UNH|health care
+UNP|industrials
+UPS|industrials
+URI|industrials
+USB|financials
+V|financials
+VEEV|health care
+VICI|real estate
+VLO|energy
+VLTO|industrials
+VMC|materials
+VMRK|real estate
+VRSK|industrials
+VRSN|information technology
+VRT|industrials
+VRTX|health care
+VST|utilities
+VTR|real estate
+VTRS|health care
+VYLR|consumer staples
+VZ|communication services
+WAB|industrials
+WAT|health care
+WDAY|information technology
+WDC|information technology
+WEC|utilities
+WELL|real estate
+WFC|financials
+WM|industrials
+WMB|energy
+WMT|consumer staples
+WRB|financials
+WSM|consumer discretionary
+WST|health care
+WTW|financials
+WY|real estate
+WYNN|consumer discretionary
+XEL|utilities
+XOM|energy
+XYL|industrials
+XYZ|financials
+YUM|consumer discretionary
+ZBH|health care
+ZBRA|information technology
+ZTS|health care
