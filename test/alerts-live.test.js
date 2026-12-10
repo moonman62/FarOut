@@ -487,6 +487,8 @@ test("alerts expose provenance and dossier links and support mark-one and mark-a
     assert.equal(listed.json.unread, 2, "the bell count is the total, not the page");
     const item = listed.json.items[0];
     assert.match(item.source_url, /sec\.gov/);
+    assert.ok(item.run_id, "the alert names the run that produced it");
+    assert.equal(typeof item.run_id, "number");
     assert.equal(item.dossier_url, `#/issuer/${item.ticker}`);
 
     const unreadBefore = await app.call("/api/v1/alerts?unread_only=true");

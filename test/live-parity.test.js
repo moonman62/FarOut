@@ -111,6 +111,18 @@ test("a live brief cannot cite a demo row and says how many it skipped", async (
     assert.match(briefAfter.unknowns.join(" "), /1 row\(s\) from the other source mode/);
     assert.equal(briefAfter.demo, false);
     assert.equal(briefAfter.source, "live");
+
+    const app = await serve(db);
+    try {
+      const viaApi = await app.call("/api/v1/issuers/ACME/brief");
+      assert.equal(viaApi.status, 200);
+      assert.equal(viaApi.json.source, "live");
+      assert.equal(viaApi.json.demo, false);
+      assert.ok(!viaApi.json.facts.join(" ").includes("Authored demo purchase"), "the API brief never cites the demo row");
+      assert.match(viaApi.json.unknowns.join(" "), /other source mode/);
+    } finally {
+      await app.close();
+    }
   } finally {
     db.close();
   }
