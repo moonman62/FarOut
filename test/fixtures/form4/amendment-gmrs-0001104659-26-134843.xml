@@ -1,0 +1,97 @@
+<?xml version="1.0"?>
+<ownershipDocument>
+
+    <schemaVersion>X0609</schemaVersion>
+
+    <documentType>4/A</documentType>
+
+    <periodOfReport>2026-09-14</periodOfReport>
+
+    <dateOfOriginalSubmission>2026-09-15</dateOfOriginalSubmission>
+
+    <notSubjectToSection16>0</notSubjectToSection16>
+
+    <issuer>
+        <issuerCik>0001898718</issuerCik>
+        <issuerName>GMR Solutions Inc.</issuerName>
+        <issuerTradingSymbol>GMRS</issuerTradingSymbol>
+        <issuerForeignTradingSymbol></issuerForeignTradingSymbol>
+    </issuer>
+
+    <reportingOwner>
+        <reportingOwnerId>
+            <rptOwnerCik>0001654465</rptOwnerCik>
+            <rptOwnerName>Jacoba Lisa</rptOwnerName>
+        </reportingOwnerId>
+        <reportingOwnerAddress>
+            <rptOwnerNonUSAddressFlag>false</rptOwnerNonUSAddressFlag>
+            <rptOwnerStreet1>C/O GMR SOLUTIONS INC., 4400 HWY</rptOwnerStreet1>
+            <rptOwnerStreet2>121, SUITE 700</rptOwnerStreet2>
+            <rptOwnerCity>LEWISVILLE</rptOwnerCity>
+            <rptOwnerState>TX</rptOwnerState>
+            <rptOwnerZipCode>75056</rptOwnerZipCode>
+            <rptOwnerStateDescription></rptOwnerStateDescription>
+        </reportingOwnerAddress>
+        <reportingOwnerRelationship>
+            <isDirector>0</isDirector>
+            <isOfficer>1</isOfficer>
+            <isTenPercentOwner>0</isTenPercentOwner>
+            <isOther>0</isOther>
+            <officerTitle>EVP &amp; CHRO</officerTitle>
+            <otherText></otherText>
+        </reportingOwnerRelationship>
+    </reportingOwner>
+
+    <aff10b5One>0</aff10b5One>
+
+    <nonDerivativeTable>
+        <nonDerivativeTransaction>
+            <securityTitle>
+                <value>Class A Common Stock</value>
+            </securityTitle>
+            <transactionDate>
+                <value>2026-09-14</value>
+            </transactionDate>
+            <deemedExecutionDate></deemedExecutionDate>
+            <transactionCoding>
+                <transactionFormType>4</transactionFormType>
+                <transactionCode>S</transactionCode>
+                <equitySwapInvolved>0</equitySwapInvolved>
+                <footnoteId id="F1"/>
+            </transactionCoding>
+            <transactionTimeliness></transactionTimeliness>
+            <transactionAmounts>
+                <transactionShares>
+                    <value>92680</value>
+                </transactionShares>
+                <transactionPricePerShare>
+                    <value>12.2</value>
+                </transactionPricePerShare>
+                <transactionAcquiredDisposedCode>
+                    <value>D</value>
+                </transactionAcquiredDisposedCode>
+            </transactionAmounts>
+            <postTransactionAmounts>
+                <sharesOwnedFollowingTransaction>
+                    <value>198603</value>
+                </sharesOwnedFollowingTransaction>
+            </postTransactionAmounts>
+            <ownershipNature>
+                <directOrIndirectOwnership>
+                    <value>D</value>
+                </directOrIndirectOwnership>
+            </ownershipNature>
+        </nonDerivativeTransaction>
+    </nonDerivativeTable>
+
+    <footnotes>
+        <footnote id="F1">As part of broader sell-to-cover transactions by Issuer employees, these shares were sold to cover tax withholding obligations in connection with the settlement of restricted stock units and performance-based restricted stock units.</footnote>
+    </footnotes>
+
+    <remarks>This Form 4/A amends and restates the original Form 4 filed by the Reporting Person on September 15, 2026, which incorrectly reported a disposition of 23 shares of Class A Common Stock on September 14, 2026, using transaction code &quot;F&quot;. No shares were withheld in that transaction. The erroneous disposition has been removed, and the amount beneficially owned following the reported transactions has been corrected from 198,580 to 198,603 shares. The sale of 92,680 shares reported in the original filing is unchanged and is repeated solely for completeness.</remarks>
+
+    <ownerSignature>
+        <signatureName>/s/ Thomas Cook, Attorney-in-Fact</signatureName>
+        <signatureDate>2026-12-04</signatureDate>
+    </ownerSignature>
+</ownershipDocument>
