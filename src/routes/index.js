@@ -9,6 +9,7 @@ import * as watchlist from "./watchlist.js";
 import * as alerts from "./alerts.js";
 import * as notes from "./notes.js";
 import * as filings from "./filings.js";
+import * as ingest from "./ingest.js";
 
 export function buildRouter(publicDir) {
   const router = new Router();
@@ -21,6 +22,7 @@ export function buildRouter(publicDir) {
   alerts.register(router);
   notes.register(router);
   filings.register(router);
+  ingest.register(router);
 
   const shell = ({ res }) => sendShell(res, publicDir);
   for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/methodology", "/api-docs", "/about"]) {

@@ -13,6 +13,7 @@
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
     "ingest": "node --disable-warning=ExperimentalWarning src/ingest.js",
+    "ingest:dry": "node --disable-warning=ExperimentalWarning src/ingest.js --dry-run",
     "universe": "node --disable-warning=ExperimentalWarning scripts/universe.js",
     "universe:dry": "node --disable-warning=ExperimentalWarning scripts/universe.js --dry-run",
     "test": "node --disable-warning=ExperimentalWarning --test",

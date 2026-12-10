@@ -123,6 +123,40 @@ test("a joint filing stores every owner as an actor and leads with the first", (
   }
 });
 
+test("a stub issuer follows the newest filing CIK, a populated issuer keeps its data", () => {
+  const db = liveDb();
+  try {
+    const xml = fixture("sale-cvco.xml");
+    storeFiling(db, { ...PLAN_SALE, accession: "0000000000-26-000001", rawXml: xml });
+    const first = db.prepare("SELECT * FROM issuers WHERE ticker = 'CVCO'").get();
+    assert.equal(first.cik, "0000278166");
+    assert.equal(first.price, 0, "prices are ticket 06; the stub is honest about zero");
+
+    storeFiling(db, {
+      ...PLAN_SALE,
+      accession: "0000000000-26-000002",
+      rawXml: xml.replaceAll("0000278166", "0000278167")
+    });
+    const stub = db.prepare("SELECT * FROM issuers WHERE ticker = 'CVCO'").get();
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM issuers WHERE ticker = 'CVCO'").get().n, 1);
+    assert.equal(stub.cik, "0000278167", "a zero-price stub tracks the latest filing CIK");
+
+    db.prepare(`INSERT INTO issuers(ticker,name,sector,industry,cik,market_cap,float_shares,avg_volume,price,price_5d_ago,description)
+      VALUES('CVCO2','Populated Co','Software','Testing','0000099999',900,10,10,42,41,'real row')`).run();
+    storeFiling(db, {
+      ...PLAN_SALE,
+      accession: "0000000000-26-000003",
+      rawXml: xml.replaceAll("0000278166", "0000278170").replaceAll("CVCO", "CVCO2")
+    });
+    const populated = db.prepare("SELECT * FROM issuers WHERE ticker = 'CVCO2'").get();
+    assert.equal(populated.cik, "0000099999");
+    assert.equal(populated.price, 42);
+    assert.equal(populated.market_cap, 900);
+  } finally {
+    db.close();
+  }
+});
+
 test("an amendment records its original-submission date and form type", () => {
   const db = liveDb();
   try {

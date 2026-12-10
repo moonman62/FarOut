@@ -130,6 +130,12 @@ function openapi() {
           ],
           responses: { ...ok({ type: "object" }), 401: err }
         }
+      },
+      "/api/v1/ingest/status": {
+        get: {
+          summary: "Ingest health: last run, last success, counts and current errors",
+          responses: { ...ok({ type: "object" }), 401: err }
+        }
       }
     },
     components: {

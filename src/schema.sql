@@ -128,6 +128,7 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
   rejects INTEGER NOT NULL DEFAULT 0,
   error TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_ingest_runs_started ON ingest_runs(started_at DESC);
 
 CREATE TABLE IF NOT EXISTS ingest_cursors (
   cik TEXT PRIMARY KEY,
