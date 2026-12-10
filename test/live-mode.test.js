@@ -1,7 +1,9 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { modeFromEnv, dbPathFor } from "../src/config.js";
 import { openDb } from "../src/db.js";
@@ -255,5 +257,91 @@ test("an existing v0.1 database is migrated in place", () => {
     }
   }
 });
+
+test("an empty live desk answers empty reads and explains ingest", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    const meta = await call(base, "/api/v1/meta");
+    assert.equal(meta.status, 200);
+    assert.equal(meta.json.empty, true);
+    assert.equal(meta.json.counts.issuers, 0);
+    assert.equal(meta.json.counts.signals, 0);
+    assert.match(meta.json.ingest_hint, /pnpm ingest/);
+
+    for (const path of ["/api/v1/opportunities", "/api/v1/issuers", "/api/v1/signals", "/api/v1/actors", "/api/v1/watchlist"]) {
+      const res = await call(base, path);
+      assert.equal(res.status, 200, path);
+      assert.equal(res.json.source, "live", path);
+    }
+    const opportunities = await call(base, "/api/v1/opportunities");
+    assert.equal(opportunities.json.total, 0);
+    assert.deepEqual(opportunities.json.items, []);
+  } finally {
+    await stop(server, db);
+  }
+});
+
+test("demo and live databases never mix rows", () => {
+  const demo = openDb(":memory:");
+  seed(demo, { now: NOW });
+  const live = openDb(":memory:", { mode: "live" });
+
+  assert.ok(demo.prepare("SELECT COUNT(*) n FROM signals").get().n > 0);
+  assert.equal(live.prepare("SELECT COUNT(*) n FROM signals").get().n, 0);
+  assert.equal(demo.prepare("SELECT COUNT(*) n FROM signals WHERE source = 'live'").get().n, 0);
+
+  addLiveFixture(live);
+  assert.equal(live.prepare("SELECT COUNT(*) n FROM signals WHERE source = 'demo'").get().n, 0);
+  assert.equal(demo.prepare("SELECT COUNT(*) n FROM signals WHERE source = 'live'").get().n, 0);
+
+  demo.close();
+  live.close();
+});
+
+test("FAROUT_MODE=live boots a fresh live database instead of refusing", async () => {
+  const tag = randomBytes(4).toString("hex");
+  const dbFile = new URL(`../data/test-live-${tag}.db`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  const keyFile = new URL(`../data/test-live-key-${tag}.txt`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const env = { ...process.env, FAROUT_MODE: "live", FAROUT_DB: dbFile, FAROUT_KEY: keyFile, FAROUT_PORT: "0" };
+  const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", "src/server.js"], {
+    cwd: root, env, stdio: ["ignore", "pipe", "pipe"]
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += chunk; });
+  child.stderr.on("data", (chunk) => { output += chunk; });
+
+  try {
+    const url = await waitFor(() => output.match(/listening on (http:\/\/\S+)/)?.[1], () => output);
+    const meta = await fetch(`${url}/api/v1/meta`, { headers: { "X-API-Key": readKey(keyFile) } });
+    assert.equal(meta.status, 200);
+    const body = await meta.json();
+    assert.equal(body.source, "live");
+    assert.equal(body.demo, false);
+    assert.equal(body.counts.issuers, 0);
+    assert.equal(body.empty, true);
+  } finally {
+    child.kill();
+    await new Promise((resolve) => child.once("exit", resolve));
+    for (const suffix of ["", "-wal", "-shm"]) {
+      try { if (existsSync(`${dbFile}${suffix}`)) unlinkSync(`${dbFile}${suffix}`); } catch { /* brief windows lock */ }
+    }
+    try { if (existsSync(keyFile)) unlinkSync(keyFile); } catch { /* best effort */ }
+  }
+});
+
+async function waitFor(read, diagnostics = () => "", timeout = 10_000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const value = read();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`timed out; output: ${diagnostics()}`);
+}
+
+const readKey = (path) => readFileSync(path, "utf8").trim();
+
 
 
