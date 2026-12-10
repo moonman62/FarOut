@@ -1,4 +1,4 @@
-import { addWatch, dataMeta, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, watchlist } from "../repo.js";
+import { addWatch, dataMeta, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, universeByTicker, watchlist } from "../repo.js";
 import { scoreIssuer } from "../scoring.js";
 import { sendJson, sendError, readJson } from "../http.js";
 
@@ -10,7 +10,16 @@ export function register(router) {
     const items = [];
     for (const row of watchlist(db)) {
       const issuer = getIssuer(db, row.ticker);
-      if (!issuer) continue;
+      if (!issuer) {
+        const pending = universeByTicker(db, row.ticker);
+        if (!pending) continue;
+        items.push({
+          ticker: pending.ticker, name: pending.name, sector: pending.sector, note: row.note,
+          added_at: row.created_at, aix: 0, tier: "ambient", direction: "neutral",
+          confidence: 0, reasons: ["No live filings on this name yet."], pending: true
+        });
+        continue;
+      }
       const score = scoreIssuer(issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price, actorById);
       items.push({
         ticker: issuer.ticker, name: issuer.name, sector: issuer.sector, note: row.note,
@@ -27,7 +36,9 @@ export function register(router) {
     const ticker = String(body.ticker ?? "").toUpperCase();
     if (!ticker) return sendError(res, 400, "ticker_required", "Body needs a ticker.");
     const issuer = getIssuer(db, ticker);
-    if (!issuer) return sendError(res, 404, "issuer_not_found", `No issuer ${ticker}.`);
+    if (!issuer && !universeByTicker(db, ticker)) {
+      return sendError(res, 404, "issuer_not_found", `No issuer or active universe name ${ticker}.`);
+    }
     const note = body.note ? String(body.note).slice(0, 200) : null;
     addWatch(db, ticker, note, new Date().toISOString());
     sendJson(res, 201, { ...dataMeta(db), ticker, watched: true, note });

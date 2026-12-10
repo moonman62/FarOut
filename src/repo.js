@@ -174,6 +174,57 @@ export function removeWatch(db, ticker) {
   return db.prepare("DELETE FROM watchlist WHERE ticker = ?").run(String(ticker).toUpperCase()).changes > 0;
 }
 
+// --- Ingest universe. Tickers are data; CIK is the key. ---
+
+export function upsertUniverse(db, { cik, ticker, name, exchange, source }, at) {
+  db.prepare(`
+    INSERT INTO universe(cik, ticker, name, exchange, source, added_at, refreshed_at, delisted_at)
+    VALUES(?,?,?,?,?,?,?,NULL)
+    ON CONFLICT(cik) DO UPDATE SET
+      ticker = excluded.ticker,
+      name = excluded.name,
+      exchange = excluded.exchange,
+      refreshed_at = excluded.refreshed_at,
+      delisted_at = NULL,
+      source = CASE WHEN universe.source = 'committed' THEN 'committed' ELSE excluded.source END`)
+    .run(cik, ticker, name, exchange, source, at, at);
+}
+
+export function activeUniverse(db) {
+  return db.prepare("SELECT cik, ticker, name FROM universe WHERE delisted_at IS NULL ORDER BY ticker").all();
+}
+
+/** The only rows a price or discovery pass should touch. */
+export function universeForPricing(db) {
+  return activeUniverse(db);
+}
+
+export function universeByTicker(db, ticker) {
+  return db.prepare("SELECT * FROM universe WHERE ticker = ? AND delisted_at IS NULL").get(String(ticker).toUpperCase()) ?? null;
+}
+
+export function universeCounts(db) {
+  const row = db.prepare(`SELECT COUNT(*) AS total,
+    COALESCE(SUM(delisted_at IS NULL), 0) AS active,
+    COALESCE(SUM(delisted_at IS NOT NULL), 0) AS delisted FROM universe`).get();
+  return { total: row.total, active: row.active, delisted: row.delisted };
+}
+
+export function delistUniverseNotIn(db, ciks, at) {
+  const keep = new Set(ciks);
+  const gone = db.prepare("SELECT cik, ticker FROM universe WHERE delisted_at IS NULL ORDER BY ticker")
+    .all().filter((row) => !keep.has(row.cik));
+  if (!gone.length) return gone;
+  const marks = gone.map(() => "?").join(",");
+  db.prepare(`UPDATE universe SET delisted_at = ? WHERE delisted_at IS NULL AND cik IN (${marks})`)
+    .run(at, ...gone.map((row) => row.cik));
+  return gone;
+}
+
+export function watchlistTickers(db) {
+  return db.prepare("SELECT ticker FROM watchlist ORDER BY ticker").all().map((row) => row.ticker);
+}
+
 export function addAlert(db, { ticker, signal_id, level, title, body, created_at }) {
   return db.prepare("INSERT INTO alerts(ticker, signal_id, level, title, body, created_at) VALUES(?,?,?,?,?,?)")
     .run(ticker, signal_id, level, title, body, created_at).lastInsertRowid;

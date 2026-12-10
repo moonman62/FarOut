@@ -1,0 +1,5 @@
+# Fixture ingest universe for refresh tests.
+AAA
+BBB
+BRK.B
+ZZZZ
