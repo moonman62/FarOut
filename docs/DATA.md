@@ -63,6 +63,25 @@ Rules:
 5. Respect provider rate limits; persist `cursor` in `settings`.
 6. Dry-run mode prints mapped records without writing.
 
+## Live Form 4 parsing
+
+`src/form4.js` turns raw Form 4 XML into signal rows, or a typed rejection. It reads only the non-derivative table and only transaction codes `P` and `S`; a row in the derivative table (an option exercise) never becomes its own signal. Each accepted row is keyed `(accession, table, row_index)` — `table` is always `non_derivative` — so a filing with several rows yields several signals and an amendment can target one row.
+
+Every reporting owner is kept: the first owner becomes the lead actor (`actor_id` = `owner:<cik>`), the rest are serialized into `co_owner_json` and stored as actors too. A document-level `aff10b5One` flag maps a sale to `plan_exit` and is recorded on every row; `transactionTimeliness` `L` sets `timeliness` and adds "Filed late." to the detail without dropping the row. `observed_at` is the acceptance timestamp and `informed_at` the transaction date.
+
+Rejection codes are stable and land on the inbox row: `missing_accession`, `absent_xml`, `malformed_xml`, `not_form4`, `missing_issuer`, `missing_symbol`, `missing_owners`, `malformed_row`, `unknown_code`, `no_supported_rows`. An unknown code beside an accepted row is a warning, not a rejection.
+
+| Shape | Recorded fixture |
+|---|---|
+| Open-market purchase | `test/fixtures/form4/purchase-eltk.xml` |
+| Open-market sale | `test/fixtures/form4/sale-cvco.xml` |
+| Joint filing (10 owners) | `test/fixtures/form4/joint-amal.xml` |
+| Plan-flagged sale | `test/fixtures/form4/plan-sale-908devices-0001836988-26-000033.xml` |
+| Late filing | `test/fixtures/form4/late-note-0001193125-25-220851.xml` |
+| Amendment | `test/fixtures/form4/amendment-gmrs-0001104659-26-134843.xml` |
+| Exercise plus sale | `test/fixtures/form4/exercise-sale-htfl.xml` |
+| Malformed / absent / unknown | `malformed.xml`, `unknown-code.xml`, `mixed-unknown.xml`, `no-supported-rows.xml`, `holding-only.xml`, `pre-2023-no-flags.xml` |
+
 ## Ingest universe
 
 Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed S&P 500 plus Nasdaq-100 membership snapshot with provenance in its header. Tickers are data; CIK is identity after `pnpm universe` resolves them through the official `company_tickers_exchange.json`. The watchlist is folded in even outside the committed file. A name that leaves the exchange file is marked `delisted_at` and kept; `activeUniverse`/`universeForPricing` are the only row sets a discovery or price pass should use, so a delisted symbol never carries a stale close forward. `pnpm universe:dry` validates and reports unmatched names without writing.

@@ -17,9 +17,11 @@ AI agent (JSON + API key) ─┘
 - `src/server.js` — process entry: config, DB open, router, static files, graceful shutdown.
 - `src/db.js` — mode-aware open, additive migrations, database metadata (`demo`, `source`, `as_of`, methodology).
 - `src/router.js` — method+path dispatch with `:param` capture; no framework.
-- `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `agent`, `system`.
+- `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `filings`, `agent`, `system`.
 - `src/repo.js` — all SQL. Routes never build SQL strings.
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
+- `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
+- `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
 - `src/auth.js` — API key check, loopback bootstrap, rate limit.
@@ -46,6 +48,8 @@ AI agent (JSON + API key) ─┘
 `signals → quality (strength × provenance × actor alpha) → recency decay → lag value → corroboration bonus → crowding penalty → edge remaining → AIX + reasons`
 
 Signals older than three half-lives are excluded from the index but remain visible in history.
+
+Live ingest flow (tickets 03–05): `raw XML → form4.parse (non-derivative P/S only, all owners) → filings_inbox state + signal rows → supersession → scoring`. A parse failure is an inbox rejection with a reason; it never aborts the run.
 
 ## Failure modes
 

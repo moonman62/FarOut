@@ -8,6 +8,7 @@ import * as actors from "./actors.js";
 import * as watchlist from "./watchlist.js";
 import * as alerts from "./alerts.js";
 import * as notes from "./notes.js";
+import * as filings from "./filings.js";
 
 export function buildRouter(publicDir) {
   const router = new Router();
@@ -19,9 +20,10 @@ export function buildRouter(publicDir) {
   watchlist.register(router);
   alerts.register(router);
   notes.register(router);
+  filings.register(router);
 
   const shell = ({ res }) => sendShell(res, publicDir);
-  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/methodology", "/api-docs", "/about"]) {
+  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/methodology", "/api-docs", "/about"]) {
     router.get(path, shell);
   }
   return router;

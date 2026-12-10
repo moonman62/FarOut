@@ -7,6 +7,7 @@ import { renderActors } from "./views/actors.js";
 import { renderActor } from "./views/actor.js";
 import { renderWatchlist } from "./views/watchlist.js";
 import { renderAlerts } from "./views/alerts.js";
+import { renderFilings } from "./views/filings.js";
 import { renderMethodology } from "./views/methodology.js";
 import { renderApiDocs } from "./views/api-docs.js";
 import { renderAbout } from "./views/about.js";
@@ -24,6 +25,7 @@ const NAV = [
   ["Actors", "actors", "A"],
   ["Watchlist", "watchlist", "W"],
   ["Alerts", "alerts", "!"],
+  ["Filings", "filings", "F"],
   ["Methodology", "methodology", "M"],
   ["API", "api", "{}"],
   ["About", "about", "?"]
@@ -131,6 +133,7 @@ const ROUTES = [
   { pattern: ["actor", ":id"], view: renderActor, title: "Actor" },
   { pattern: ["watchlist"], view: renderWatchlist, title: "Watchlist" },
   { pattern: ["alerts"], view: renderAlerts, title: "Alerts" },
+  { pattern: ["filings"], view: renderFilings, title: "Filings inbox" },
   { pattern: ["methodology"], view: renderMethodology, title: "Methodology" },
   { pattern: ["api"], view: renderApiDocs, title: "Agent API" },
   { pattern: ["about"], view: renderAbout, title: "About" }

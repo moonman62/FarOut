@@ -50,7 +50,8 @@ export const api = {
   alerts: (unreadOnly = false) => request(`/api/v1/alerts?unread_only=${unreadOnly}`),
   readAlerts: (payload) => request("/api/v1/alerts/read", { method: "POST", body: payload }),
   addNote: (payload) => request("/api/v1/notes", { method: "POST", body: payload }),
-  deleteNote: (id) => request(`/api/v1/notes/${id}`, { method: "DELETE" })
+  deleteNote: (id) => request(`/api/v1/notes/${id}`, { method: "DELETE" }),
+  filings: (q = {}) => request(`/api/v1/filings?${new URLSearchParams(clean(q))}`)
 };
 
 function clean(q) {
