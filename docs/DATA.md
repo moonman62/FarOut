@@ -63,6 +63,25 @@ Rules:
 5. Respect provider rate limits; persist `cursor` in `settings`.
 6. Dry-run mode prints mapped records without writing.
 
+## Live Form 4 parsing
+
+`src/form4.js` turns raw Form 4 XML into signal rows, or a typed rejection. It reads only the non-derivative table and only transaction codes `P` and `S`; a row in the derivative table (an option exercise) never becomes its own signal. Each accepted row is keyed `(accession, table, row_index)` — `table` is always `non_derivative` — so a filing with several rows yields several signals and an amendment can target one row.
+
+Every reporting owner is kept: the first owner becomes the lead actor (`actor_id` = `owner:<cik>`), the rest are serialized into `co_owner_json` and stored as actors too. A document-level `aff10b5One` flag maps a sale to `plan_exit` and is recorded on every row; `transactionTimeliness` `L` sets `timeliness` and adds "Filed late." to the detail without dropping the row. `observed_at` is the acceptance timestamp and `informed_at` the transaction date.
+
+Rejection codes are stable and land on the inbox row: `absent_xml`, `malformed_xml`, `not_form4`, `missing_issuer`, `missing_symbol`, `missing_owners`, `malformed_row`, `unknown_code`, `no_supported_rows`. An unknown code beside an accepted row is a warning, not a rejection.
+
+| Shape | Recorded fixture |
+|---|---|
+| Open-market purchase | `test/fixtures/form4/purchase-eltk.xml` |
+| Open-market sale | `test/fixtures/form4/sale-cvco.xml` |
+| Joint filing (10 owners) | `test/fixtures/form4/joint-amal.xml` |
+| Plan-flagged sale | `test/fixtures/form4/plan-sale-908devices-0001836988-26-000033.xml` |
+| Late filing | `test/fixtures/form4/late-note-0001193125-25-220851.xml` |
+| Amendment | `test/fixtures/form4/amendment-gmrs-0001104659-26-134843.xml` |
+| Exercise plus sale | `test/fixtures/form4/exercise-sale-htfl.xml` |
+| Malformed / absent / unknown | `malformed.xml`, `unknown-code.xml`, `mixed-unknown.xml`, `no-supported-rows.xml`, `holding-only.xml`, `pre-2023-no-flags.xml` |
+
 ## Fixture generation
 
 `scripts/seed.js` uses mulberry32 with seed `0xFAR0UT` (numeric `20261210`). Given the same seed and date anchor it produces the same universe and signals. Price series are random walks anchored to the fixture price with per-issuer volatility. Nothing in the fixtures claims real events; the UI banner and `meta.demo` say so.
