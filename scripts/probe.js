@@ -6,6 +6,8 @@ const shot = shotIdx > -1 ? process.argv[shotIdx + 1] : null;
 const target = await (await fetch(`http://127.0.0.1:9222/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
 const vpIdx = process.argv.indexOf("--viewport");
 const vp = vpIdx > -1 ? process.argv[vpIdx + 1].split("x").map(Number) : null;
+const themeIdx = process.argv.indexOf("--theme");
+const theme = themeIdx > -1 ? process.argv[themeIdx + 1] : null;
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
 let id = 0;
@@ -31,6 +33,10 @@ if (vp) {
 }
 await send("Page.navigate", { url });
 await new Promise((r) => setTimeout(r, 3500));
+if (theme) {
+  await send("Runtime.evaluate", { expression: `localStorage.setItem('farout.theme', ${JSON.stringify(theme)}); location.reload()` });
+  await new Promise((r) => setTimeout(r, 3500));
+}
 const metrics = await send("Runtime.evaluate", {
   expression: `JSON.stringify({ innerW: innerWidth, scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, widest: [...document.querySelectorAll('body *')].map(e => [e.className || e.tagName, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().left)]).sort((a,b)=>b[1]-a[1]).slice(0,8) })`,
   returnByValue: true
