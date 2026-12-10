@@ -370,6 +370,26 @@ test("a tolerated deletion creates no alert and recounts the standing one", asyn
     assert.equal(rows.length, 1, "no alert is added for the deletion");
     assert.equal(rows[0].count, 0, "the withdrawn rows leave the body");
     assert.match(rows[0].body, /No qualifying live signals remain/);
+    assert.equal(rows[0].level, "ambient", "an empty alert is no longer critical");
+    assert.equal(rows[0].signal_id, null);
+    assert.equal(rows[0].source_url, null);
+    assert.match(rows[0].title, /no qualifying signal remains/);
+  } finally {
+    db.close();
+  }
+});
+
+test("a strength-4 signal is high, not critical; the boundary is configured", async () => {
+  const db = liveDb();
+  // $600k director purchase: value tier 4, no role bonus, no cluster — derived strength 4.
+  const transport = fakeSec({
+    submissions: { [ACME]: feed([{ accession: ACCESSION }]) },
+    documents: { [ACCESSION]: form4({ role: "director", rows: [{ code: "P", shares: 6_000, price: 100, date: "2026-12-09" }] }) }
+  });
+  try {
+    await runDaily(db, baseOptions(transport));
+    const [alert] = alerts(db);
+    assert.equal(alert.level, "high");
   } finally {
     db.close();
   }

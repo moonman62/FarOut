@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { successRead } from "../src/ledger-read.js";
+import { LEDGER_SUCCESS } from "../src/config.js";
 
 const metrics = ({ n = 0, meanExcess = 0, hitRate = 0, ic = null, longMean = 0, shortMean = 0 } = {}) => {
   const long = { n, mean_excess: longMean };
@@ -53,6 +54,23 @@ test("the portfolio criterion reads the combined books, once", () => {
   assert.equal(portfolio.met, true);
   assert.ok(Math.abs(portfolio.value - 0.01) < 1e-12);
   assert.equal(read.status, "pass");
+});
+
+test("a threshold reads the cohort of its own horizon, not always the five-day one", () => {
+  const metric = metrics({ n: 200, meanExcess: 0.001, hitRate: 0.56, ic: 0.08, longMean: 0.001 });
+  metric.cohorts[20] = { n: 200, mean_excess: 0.01, hit_rate: 0.61, ic: 0.1, ic_n: 200 };
+  LEDGER_SUCCESS.thresholds.push({
+    id: "hit_rate_20", label: "Hit rate (20-day)", unit: "ratio", target: 0.52, comparator: ">=",
+    metric: "hit_rate", horizon: 20
+  });
+  try {
+    const read = successRead(metric, 60);
+    const extra = read.thresholds.at(-1);
+    assert.equal(extra.value, 0.61);
+    assert.equal(extra.met, true);
+  } finally {
+    LEDGER_SUCCESS.thresholds.pop();
+  }
 });
 
 test("the thresholds are the ADR values, not a fitted guess", () => {

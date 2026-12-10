@@ -85,13 +85,15 @@ function thresholdRow(definition, { value, n }) {
 
 /** The one verdict implementation, shared by the API read model and the `pnpm ledger` CLI. */
 export function successRead(metrics, elapsedDays) {
-  const cohorts = metrics.cohorts[5];
-  const portfolio = metrics.books.combined;
+  // Each threshold names the metric it reads and the horizon it reads it from, so a later 20-day
+  // threshold needs no new branch here.
   const rows = LEDGER_SUCCESS.thresholds.map((definition) => {
-    if (definition.id === "cohorts") return thresholdRow(definition, { value: cohorts.n, n: cohorts.n });
-    if (definition.id === "mean_excess") return thresholdRow(definition, { value: cohorts.mean_excess, n: cohorts.n });
-    if (definition.id === "hit_rate") return thresholdRow(definition, { value: cohorts.hit_rate, n: cohorts.n });
-    if (definition.id === "ic") return thresholdRow(definition, { value: cohorts.ic, n: cohorts.ic_n });
+    const cohorts = metrics.cohorts[definition.horizon];
+    if (definition.metric === "cohorts") return thresholdRow(definition, { value: cohorts.n, n: cohorts.n });
+    if (definition.metric === "mean_excess") return thresholdRow(definition, { value: cohorts.mean_excess, n: cohorts.n });
+    if (definition.metric === "hit_rate") return thresholdRow(definition, { value: cohorts.hit_rate, n: cohorts.n });
+    if (definition.metric === "ic") return thresholdRow(definition, { value: cohorts.ic, n: cohorts.ic_n });
+    const portfolio = metrics.books.combined;
     return thresholdRow(definition, { value: portfolio.mean_excess, n: portfolio.n });
   });
 

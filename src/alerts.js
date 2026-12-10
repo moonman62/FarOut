@@ -5,13 +5,13 @@
 // second, and later qualifying signals only recount the body from stored rows. A tolerated deletion
 // refreshes an existing alert; it never creates one.
 
-import { ALERT_MIN_STRENGTH } from "./config.js";
+import { ALERT_CRITICAL_STRENGTH, ALERT_MIN_STRENGTH } from "./config.js";
 import { etDate } from "./market-calendar.js";
 import {
   alertForDay, insertAlert, isWatched, liveQualifyingSignals, updateAlert
 } from "./repo.js";
 
-const levelFor = (strength) => (strength >= 5 ? "critical" : "high");
+const levelFor = (strength) => (strength >= ALERT_CRITICAL_STRENGTH ? "critical" : "high");
 
 // The desk's day is the New York day the run belongs to, not the UTC date an acceptance that
 // crosses midnight would fall on. A UTC day can cover at most two ET dates.
@@ -43,15 +43,20 @@ function candidates(db, ticker, day) {
  * The one recount path both entry points share. `prior` is the standing (ticker, day) alert, or
  * null for a first alert. It never creates a second row, and a read alert stays read unless the
  * recount genuinely adds a new qualifying signal (`count` rises).
+ *
+ * A recount to zero clears everything that described the signal which has gone: level, title,
+ * source link and signal pointer. Left behind, they would render an empty alert as still critical.
  */
-function recount(db, { upper, day, at, amends, runId, prior }) {
-  const rows = candidates(db, upper, day);
+function recount(db, { upper, day, at, amends, runId, prior, rows }) {
   if (!rows.length) {
     if (!prior) return null;
     updateAlert(db, prior.id, {
       body: bodyFor({ count: 0, day, rows, prior }),
       count: 0,
+      level: "ambient",
+      title: `${upper}: no qualifying signal remains`,
       signal_id: null,
+      source_url: null,
       run_id: runId ?? prior.run_id
     });
     return prior.id;
@@ -102,8 +107,9 @@ export function recordWatchedAlert(db, { ticker, day, at, amends = null, runId =
   const upper = String(ticker).toUpperCase();
   if (!isWatched(db, upper)) return null;
   const prior = alertForDay(db, upper, day);
-  if (!prior && !candidates(db, upper, day).length) return null;
-  return recount(db, { upper, day, at, amends, runId, prior });
+  const rows = candidates(db, upper, day);
+  if (!prior && !rows.length) return null;
+  return recount(db, { upper, day, at, amends, runId, prior, rows });
 }
 
 /** A post-acceptance deletion withdrew an accession: recount its day, never add an alert. */
@@ -112,6 +118,6 @@ export function refreshWatchedAlert(db, { ticker, day, at, runId = null }) {
   const upper = String(ticker).toUpperCase();
   const prior = alertForDay(db, upper, day);
   if (!prior) return null;
-  return recount(db, { upper, day, at, amends: null, runId, prior });
+  return recount(db, { upper, day, at, amends: null, runId, prior, rows: candidates(db, upper, day) });
 }
 
