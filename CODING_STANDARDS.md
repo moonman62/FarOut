@@ -1,0 +1,24 @@
+# Coding standards
+
+Read during review, not implementation.
+
+## Interface
+
+- Protocol and ARIA are the contract: assert rendered text, roles, labels and state. Class names are implementation detail except where they carry the contract (e.g. an active filter's `aria-pressed`).
+- Colour must be semantic: ember for critical and lag ≥ 7 days, cobalt for high tier and measured span, green/red for direction and drift, ash for ambient. A new colour needs a meaning.
+- A view opens on data. A headline or explanatory paragraph needs to earn its line.
+- Every table has a caption and scoped headers; every route survives 390 px with no horizontal overflow.
+- Themes: day default, night persisted before paint. New components ship in both and meet 4.5:1 body contrast.
+
+## Behaviour
+
+- Route handlers stay thin; SQL lives in `repo.js`; scoring stays pure.
+- Mutations are idempotent where the domain allows; no duplicate row on rerun.
+- A missing price, bar or filing produces a recorded state, never an invented value.
+- Errors are JSON with a code; 500s log without leaking stacks.
+
+## Process
+
+- `pnpm check` and `pnpm smoke` before commit; the hook enforces the former.
+- UI changes start as a prototype on `prototype/<name>` and merge only after approval.
+- Deleting a helper means deleting its CSS and call sites in the same commit.
