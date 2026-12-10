@@ -7,12 +7,22 @@ pnpm seed         # demo fixtures into data/farout.db
 pnpm start        # http://127.0.0.1:8787 (demo default)
 pnpm test
 pnpm smoke
+pnpm contact --email=you@example.com  # the one SEC contact; ingest refuses while unset
 pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
 pnpm universe:dry # the same without writing
 pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist, then prices, snapshot and ledger
-pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing
+pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing (no prices, no ledger)
+pnpm ingest:resume # clear a 403/429 cooldown and resume from the cursors
 pnpm prices       # live: cache one Yahoo chart file per active ticker; delisted names are skipped
+pnpm ledger       # read-only success verdict against the ADR-0006 thresholds
+pnpm filings:retry <accession>  # re-open one rejected filing after a fix
+pnpm schedule     # register the nightly 23:30 ET Windows task; :show / :unregister manage it
+pnpm nightly      # run the nightly wrapper once now, windowless
 ```
+
+Operator procedures live in `docs/RUNBOOK.md` (throttle recovery, rejections, unpriced days,
+`partial` nights, the verdict, stopping the task). `pnpm schedule:show` prints the task definition
+without registering it.
 
 Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only. A scheduled ingest exits before any SEC call on a weekend or exchange holiday; `--date=YYYY-MM-DD` pretends it is that New York day.
 
