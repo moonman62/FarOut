@@ -23,6 +23,7 @@ AI agent (JSON + API key) ─┘
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
 - `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
+- `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
 - `src/auth.js` — API key check, loopback bootstrap, rate limit.
 - `src/schema.sql` — DDL, applied idempotently at open.
@@ -56,6 +57,7 @@ Live ingest flow (tickets 03–05): `raw XML → form4.parse (non-derivative P/S
 - Missing demo DB → server explains to run `pnpm seed`.
 - Empty live DB → server starts, shows a live banner and explains `pnpm ingest`; it is not an error.
 - Existing DB without live columns → additive migration runs on open; fixture semantics are unchanged.
+- Yahoo bar absent or throttled → the day is recorded in `price_unpriced_days`, shown in the desk meta and never filled with an older close; a same-day rerun reuses the cache.
 - Corrupt key file → regenerated with a warning; existing agent clients must re-read the key.
 - Port busy → clear error and `FAROUT_PORT` guidance.
 - Seed is idempotent: deletes and re-inserts the demo universe.

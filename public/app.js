@@ -83,6 +83,12 @@ function shell() {
       meta.universe.last_refresh_at
         ? el("div", {}, "universe refreshed ", fmt.stamp(meta.universe.last_refresh_at))
         : meta.source === "live" ? el("div", {}, "universe not refreshed") : null,
+      meta.prices?.last_retrieved_at
+        ? el("div", {}, "prices updated ", fmt.stamp(meta.prices.last_retrieved_at))
+        : meta.source === "live" ? el("div", {}, "prices not fetched") : null,
+      meta.prices?.unpriced_days
+        ? el("div", { class: "unpriced" }, meta.prices.unpriced_days, " unpriced days")
+        : null,
       el("div", { class: "demo-flag" }, meta.methodology_version, " · ", meta.source),
       meta.as_of ? el("div", {}, "as of ", fmt.stamp(meta.as_of)) : null,
       el("a", { href: "#/methodology" }, "How scoring works"))

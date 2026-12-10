@@ -9,6 +9,7 @@ pnpm test
 pnpm smoke
 pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
 pnpm universe:dry # the same without writing
+pnpm prices       # live: cache one Yahoo chart file per active ticker; delisted names are skipped
 ```
 
 Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only.
@@ -20,6 +21,7 @@ Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` 
 - `src/router.js` is hand-rolled; add routes in `src/routes/*.js` and register in `src/routes/index.js`.
 - All SQL belongs in `src/repo.js`. Pure math belongs in `src/scoring.js` and must stay I/O-free.
 - `src/config.js` holds every tunable constant and both allowed kind catalogues. Changing a weight means bumping `METHODOLOGY_VERSION`. `FAROUT_MODE` and the per-mode DB paths live here too.
+- `src/prices.js` is the paced, cached Yahoo daily transport and split maths; price SQL lives in `src/repo.js`.
 - `src/db.js` opens a database for one mode, applies schema migrations and stamps `demo`/`source`/`as_of` metadata. Payloads read those meta values; never hardcode them.
 - `public/` is a no-build ESM SPA. Views live one-per-file under `public/views/`; `app.js` routes. No framework, no bundler.
 - Fixtures come from `scripts/seed.js`; keep it deterministic.

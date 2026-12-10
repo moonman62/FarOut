@@ -15,6 +15,7 @@
     "ingest": "node --disable-warning=ExperimentalWarning src/ingest.js",
     "universe": "node --disable-warning=ExperimentalWarning scripts/universe.js",
     "universe:dry": "node --disable-warning=ExperimentalWarning scripts/universe.js --dry-run",
+    "prices": "node --disable-warning=ExperimentalWarning scripts/prices.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   }
