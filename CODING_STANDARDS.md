@@ -22,3 +22,5 @@ Read during review, not implementation.
 - `pnpm check` and `pnpm smoke` before commit; the hook enforces the former.
 - UI changes start as a prototype on `prototype/<name>` and merge only after approval.
 - Deleting a helper means deleting its CSS and call sites in the same commit.
+
+
