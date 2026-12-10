@@ -9,6 +9,7 @@
 import { parseArgs } from "node:util";
 import { DB_PATH, MODE, RAW_DIR } from "./config.js";
 import { openDb } from "./db.js";
+import { createYahooTransport } from "./prices.js";
 import { runDaily } from "./run-daily.js";
 import { createSecTransport } from "./sec.js";
 
@@ -48,6 +49,7 @@ if (MODE !== "live") {
   try {
     const report = await runDaily(db, {
       transport: createSecTransport(),
+      prices: createYahooTransport(),
       now: nowFor(options.date),
       dryRun: options.dryRun,
       trigger: options.date ? "manual-backdated" : "manual",
@@ -70,6 +72,14 @@ if (MODE !== "live") {
       if (report.signals_stored) console.log(`Signals stored: ${report.signals_stored}.`);
       if (report.rejects) console.log(`Rejected filings kept in the inbox: ${report.rejects}.`);
       if (report.deletions) console.log(`Tolerated post-acceptance deletions: ${report.deletions}.`);
+      if (report.ledger) {
+        console.log(
+          `Ledger ${report.ledger.day}: snapshot ${report.ledger.snapshot ? "created" : "already materialised"}, ` +
+          `${report.ledger.long_book} long / ${report.ledger.short_book} short pick(s), ` +
+          `${report.ledger.cohorts_opened} cohort(s) opened, ${report.ledger.entries_filled} entry fill(s), ` +
+          `${report.ledger.entries_unpriced} unpriced, ${report.ledger.closed} close(s).`
+        );
+      }
       if (report.errors.length) {
         console.error("Issuer errors (the cursor stays put for the next run):");
         for (const error of report.errors) console.error(`  ${error.ticker ?? "issuer"} (${error.cik}): ${error.message}`);

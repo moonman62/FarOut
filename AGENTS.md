@@ -9,7 +9,7 @@ pnpm test
 pnpm smoke
 pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
 pnpm universe:dry # the same without writing
-pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist
+pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist, then prices, snapshot and ledger
 pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing
 pnpm prices       # live: cache one Yahoo chart file per active ticker; delisted names are skipped
 ```

@@ -103,12 +103,28 @@ A `4/A` supersedes the filing it restates. Candidates must agree on issuer, peri
 `GET /api/v1/ingest/status` exposes the last run, the last success, per-state filing counts, live signal count, run counts and the current errors. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only.
 
 ## Price bars and unpriced days
-
 `src/prices.js` fetches one Yahoo `v8/chart` file per active universe ticker per day, with a browser User-Agent and a 1 request/second pace. A file is cached to `price_bars` with raw `open/high/low/close`, `adjclose`, split and dividend events and a `retrieved_at` stamp. A second fetch for the same ticker and day is a cache hit, including a negative one. A 404, throttling or absent bar lands in `price_unpriced_days` with a reason and is counted in `GET /api/v1/meta` `prices`; it is never filled with the previous close. Delisted universe names are skipped but keep their bars.
 
 Ledger values use the raw `close` with a split-adjusted share count (`splitAdjustedShares`/`marketValue`); returns use raw closes with the same split factor (`returnBetween`). `adjclose` is stored for reference and never mixed into a raw figure.
 
 Signals carry `shares`, `price_usd`, `value_usd` and `price_fallback`. The fallback is set when the filing omits `transactionPricePerShare`; the store then uses that day's cached raw close if one exists, otherwise the value stays null for scoring to exclude.
+
+## Paper ledger
+
+The ledger is the pre-registered scoreboard from ADR-0006 and runs inside the nightly job, after discovery and after prices. Its rules constant is `LEDGER_RULES_VERSION` (`ledger-1`); changing any rule bumps it and restarts the count. `runLedgerDay` is the one build call and runs in a transaction.
+
+Daily order is fixed: append corrections, fill entries and close horizons on the day's close, materialise the AIX snapshot, then create the day's books and open the signal cohorts with entries scheduled for the *next* trading-day close. A later run on the same day fills and closes but never re-scores the day, so a snapshot is fixed once written (`ledger_days` records the materialisation). A pick or cohort is never filled on its own snapshot or disclosure day.
+
+- `daily_ranks` is the day's AIX snapshot: every issuer with current live signals, its components and rank. Only names whose `components.priced` is true are book-eligible, whatever `priced_since` says.
+- `paper_books`/`paper_positions`: two unlevered $100k books, top ten bullish for long and top ten bearish for short at AIX ≥ 58, equal weight, no compounding. Each pick opens a 5- and a 20-day position.
+- `cohorts`: every current live signal opens a direction-signed 5- and 20-day cohort at the same next close and the same 15 bps round-trip cost. `accession` is copied onto the cohort; `aix` is the issuer's stored snapshot value at open.
+- Benchmarks: `SPY` primary and the issuer's sector ETF secondary, both fetched explicitly by the price stage via `priceLedgerDay`. An unmapped sector still gets the SPY leg and records a null sector leg. Excess is the costed, direction-signed issuer return minus the benchmark return; `hit` is strictly positive excess.
+- Unpriced: a missing entry close waits for a settled day and then marks the row `unpriced` with a reason and no fill. A missing exit close does the same. Unpriced rows never enter metrics and never receive an outcome.
+- Horizons are exact trading sessions (`addTradingDays`); a result (`outcomes`) exists only after the exit close is in the cache.
+- Append-only: fills and exits are written once. When a 4/A supersedes or a deletion withdraws the source row, the ledger appends a `ledger_events` row (`cohort_superseded`, `cohort_withdrawn`, and the position equivalents) and records the marker; the recorded fill is untouched. Metrics count superseded cohorts and report the count.
+- `ledgerMetrics` is the engine read: mean/median excess, hit rate, information coefficient of AIX against forward excess with its pair count, and paper max drawdown per book from a marked equity curve. Ticket 09 turns it into the 60-day success read.
+
+Correctness rules: build only from current (`superseded_by` and `withdrawn_at` null) live rows; issuer returns use `returnBetween` and values use `marketValue`, so splits cannot corrupt a result; benchmark symbols and held delisted tickers join the active universe in the price pass.
 
 ## Fixture generation
 

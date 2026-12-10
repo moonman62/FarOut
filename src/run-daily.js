@@ -11,9 +11,12 @@ import { INGEST_STALE_RUN_MINUTES, RAW_DIR } from "./config.js";
 import { transaction } from "./db.js";
 import { selectNewFilings } from "./discovery.js";
 import { recordDeletedFiling, storeFiling } from "./filings.js";
-import { marketClosedReason } from "./market-calendar.js";
+import { runLedgerDay } from "./ledger-run.js";
+import { etDate, marketClosedReason } from "./market-calendar.js";
+import { priceLedgerDay } from "./prices.js";
 import {
   advanceIngestCursor,
+  dataMeta,
   finishIngestRun,
   inboxState,
   ingestCursor,
@@ -50,6 +53,7 @@ function reportBase(runId, dryRun) {
  */
 export async function runDaily(db, {
   transport,
+  prices = null,
   now = new Date(),
   dryRun = false,
   trigger = "manual",
@@ -182,7 +186,28 @@ export async function runDaily(db, {
   }
 
   report.fetch_planned = report.would_fetch.length;
-  const failed = report.errors.length && report.errors.length === report.issuers_polled;
+
+  // The ledger runs after discovery so a filing accepted tonight is in tonight's snapshot, and
+  // after the price stage so the day's closes exist. Its entry fills always use the *next* close,
+  // so a fresh pick can never be filled on the day it was made. A ledger failure is a partial run,
+  // never a lost ingest.
+  if (!dryRun && dataMeta(db).demo === false) {
+    const day = etDate(now);
+    try {
+      if (prices) {
+        report.prices = await priceLedgerDay(db, { transport: prices, day, now });
+      }
+      report.ledger = transaction(db, () => runLedgerDay(db, { day, now, log }));
+      if (report.ledger.corrections) log(`Ledger corrections appended: ${report.ledger.corrections}.`);
+    } catch (err) {
+      report.errors.push({ cik: "ledger", ticker: null, message: `Ledger day failed: ${err.message}` });
+    }
+  }
+
+  // A ledger failure is reported but never counted as an issuer failure: the ingest itself may
+  // still have been complete.
+  const issuerErrors = report.errors.filter((error) => error.cik !== "ledger").length;
+  const failed = issuerErrors > 0 && issuerErrors === report.issuers_polled;
   const errorText = report.errors.length
     ? report.errors.map((e) => `${e.ticker ?? "issuer"} (${e.cik}): ${e.message}`).join("; ").slice(0, 2000)
     : null;
