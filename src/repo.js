@@ -399,7 +399,10 @@ export function alertForDay(db, ticker, day) {
   return db.prepare("SELECT * FROM alerts WHERE ticker = ? AND day = ?").get(String(ticker).toUpperCase(), day) ?? null;
 }
 
-/** Current, high-strength live rows across the UTC dates an ET day can overlap. */
+/**
+ * Current, high-strength live rows across the UTC dates an ET day can overlap. Calibration backfill
+ * rows are excluded: they are prior evidence, not a forward alert day.
+ */
 export function liveQualifyingSignals(db, ticker, days, minStrength) {
   const marks = days.map(() => "?").join(",");
   return db.prepare(`
@@ -407,6 +410,7 @@ export function liveQualifyingSignals(db, ticker, days, minStrength) {
     FROM signals s
     WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
+      AND s.calibration = 0
     ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
     .all(String(ticker).toUpperCase(), ...days, minStrength);
 }
@@ -954,9 +958,13 @@ export function currentLiveSignals(db, { direction = null } = {}) {
     .map((row) => withAdjustedPrices(db, mapSignal(row)));
 }
 
-/** Current live signals that have never opened a cohort; the ledger opens both horizons. */
+/**
+ * Current live signals that have never opened a cohort; the ledger opens both horizons. A
+ * calibration backfill row is prior evidence and stays out of the forward ledger.
+ */
 export function signalsWithoutCohorts(db) {
   return db.prepare(`${SIGNAL_SELECT} WHERE s.source = 'live' AND ${CURRENT_SIGNAL}
+    AND s.calibration = 0
     AND NOT EXISTS (SELECT 1 FROM cohorts c WHERE c.signal_id = s.id)
     ORDER BY s.observed_at, s.id`).all()
     .map((row) => withAdjustedPrices(db, mapSignal(row)));

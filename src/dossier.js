@@ -45,6 +45,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const all = signalsForIssuer(db, issuer.ticker, { currentOnly: false });
   const signalsOfMode = all.filter((s) => s.source === meta.source);
   const foreign = all.length - signalsOfMode.length;
+  const calibrationRows = signalsOfMode.filter((s) => s.calibration).length;
   const raw = signalsOfMode.filter((s) => !s.superseded_by && !s.withdrawn_at);
   const excluded = signalsOfMode.length - raw.length;
   const superseded = signalsOfMode.filter((s) => s.superseded_by).length;
@@ -66,7 +67,7 @@ export function buildDossier(db, ticker, now = new Date()) {
 
   const brief = buildBrief({
     db, issuer, score, signals, counters, notes, now, meta, excluded, superseded, withdrawn,
-    foreign, ingestRun: evidenceRun, ...liveShape
+    foreign, ingestRun: evidenceRun, calibrationRows, ...liveShape
   });
 
   return {
@@ -90,7 +91,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   };
 }
 
-export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0, superseded = 0, withdrawn = 0, foreign = 0, unpricedDays = 0, belowFloor = 0, ingestRun = null }) {
+export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0, superseded = 0, withdrawn = 0, foreign = 0, unpricedDays = 0, belowFloor = 0, calibrationRows = 0, ingestRun = null }) {
   const ranked = [...signals].sort(byWeight).slice(0, 6);
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
@@ -117,6 +118,7 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
     if (superseded) unknowns.push(`${superseded} superseded row(s) sit in history and are excluded from the index; never sum them with the current rows.`);
     if (withdrawn) unknowns.push(`${withdrawn} withdrawn row(s) were deleted after acceptance and stay out of the index.`);
     if (belowFloor) unknowns.push(`${belowFloor} actor(s) on this file sit below the ${AIX2.alphaUsableCohorts}-cohort floor; their alpha is the role prior.`);
+    if (calibrationRows) unknowns.push(`${calibrationRows} calibration row(s) on this file contribute to priors but never create a forward ledger cohort.`);
     unknowns.push("Actor alpha is shrunk toward a role prior and is thin until cohorts accumulate.");
     if (!score.components.alpha_usable) unknowns.push(`Actor alpha needs ${AIX2.alphaUsableCohorts} closed 20-day cohorts before it moves off the role prior.`);
     if (ingestRun) {

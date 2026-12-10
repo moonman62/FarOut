@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { buildDossier } from "../src/dossier.js";
 import { ingestSignal } from "../src/repo.js";
 import { runDaily } from "../src/run-daily.js";
+import { storeFiling } from "../src/filings.js";
 import { openDb } from "../src/db.js";
 import { seed } from "../scripts/seed.js";
 import { serve } from "./fixtures/live-helper.js";
 import {
-  ACCESSION, ACME, BETA, baseOptions, fakeSec, feed, form4, keys, liveDb
+  ACCESSION, ACME, BETA, OPEN, baseOptions, fakeSec, feed, form4, keys, liveDb
 } from "./fixtures/live-helper.js";
 
 const key = keys();
@@ -159,6 +160,52 @@ test("actors below the cohort floor are called out", async () => {
   try {
     const { brief } = await briefFor(db);
     assert.match(brief.unknowns.join(" "), /below the 5-cohort floor/);
+  } finally {
+    db.close();
+  }
+});
+
+test("a backfilled calibration row opens no cohort and mints no alert", async () => {
+  const db = liveDb();
+  const oldAccession = "0000000010-25-000001";
+  const newAccession = "0000000010-26-000061";
+  try {
+    storeFiling(db, {
+      accession: oldAccession,
+      cik: ACME,
+      ticker: "ACME",
+      formType: "4",
+      filedAt: "2026-06-10T21:00:00.000Z",
+      fetchedAt: OPEN.toISOString(),
+      rawXml: form4({
+        accepted: "2026-06-10T21:00:00.000Z",
+        period: "2026-06-09",
+        rows: [{ code: "P", shares: 50_000, price: 100, date: "2026-06-09" }]
+      }),
+      calibration: true,
+      calibrationRun: 1
+    });
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM alerts").get().n, 0, "a backfill alone alerts nobody");
+
+    const transport = fakeSec({
+      submissions: { [ACME]: feed([{ accession: newAccession }]) },
+      documents: { [newAccession]: form4({}) }
+    });
+    await runDaily(db, baseOptions(transport));
+
+    const cohortRows = db.prepare(`SELECT DISTINCT s.external_id, s.calibration
+      FROM cohorts c JOIN signals s ON s.id = c.signal_id`).all();
+    assert.ok(cohortRows.length, "the nightly opened cohorts");
+    assert.ok(cohortRows.every((row) => row.calibration === 0), "no calibration row opened one");
+    assert.ok(!cohortRows.some((row) => row.external_id.startsWith(oldAccession)));
+
+    const alerts = db.prepare("SELECT * FROM alerts").all();
+    assert.equal(alerts.length, 1, "only the nightly signal alerted");
+    assert.equal(alerts[0].day, "2026-12-10");
+
+    const brief = buildDossier(db, "ACME", LATER).brief;
+    assert.match(brief.unknowns.join(" "), /1 calibration row/);
+    assert.match(brief.unknowns.join(" "), /forward ledger/);
   } finally {
     db.close();
   }
