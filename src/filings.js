@@ -4,7 +4,7 @@
 // amendment supersession and 403/404 deletion tolerance.
 
 import { ownerActorId, parseForm4 } from "./form4.js";
-import { ingestSignal } from "./repo.js";
+import { ingestSignal, rawClose } from "./repo.js";
 import { transaction } from "./db.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
@@ -121,6 +121,16 @@ export function storeFiling(db, filing) {
     for (const signal of signals) {
       // parseForm4's serialized owner ids match ensureActor's ids; only the lead is linked.
       signal.actor_id = ownerActorId(document.owners[0]);
+      // A P/S row may omit its reported price. Use the transaction day's cached raw close and
+      // leave the fallback flag set rather than inventing a value when the bar is absent.
+      if (signal.price_usd == null && signal.shares != null) {
+        const close = rawClose(db, signal.ticker, signal.informed_at);
+        if (close != null) {
+          signal.price_usd = close;
+          signal.price_at_disclosure = close;
+          signal.value_usd = signal.shares * close;
+        }
+      }
       ingestSignal(db, signal);
     }
 

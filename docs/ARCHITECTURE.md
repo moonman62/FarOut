@@ -28,6 +28,7 @@ AI agent (JSON + API key) ─┘
 - `src/run-daily.js` — the single-flight ingest job: cheap exit, discovery, store, cursor, run record.
 - `src/ingest-status.js` — health payload: last run, last success, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
+- `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
 - `src/auth.js` — API key check, loopback bootstrap, rate limit.
 - `src/schema.sql` — DDL, applied idempotently at open.
@@ -66,6 +67,7 @@ Transactions nest through savepoints, so `runDaily` can wrap a cursor advance an
 - No resolved universe → the run skips and points at `pnpm universe`; it does not guess CIKs.
 - An issuer fetch fails → the run is `partial` or `failed`, the error is on the run and the status payload, and that issuer's cursor stays put for the next run.
 - Existing DB without live columns → additive migration runs on open; fixture semantics are unchanged.
+- Yahoo bar absent or throttled → the day is recorded in `price_unpriced_days`, shown in the desk meta and never filled with an older close; a same-day rerun reuses the cache.
 - Corrupt key file → regenerated with a warning; existing agent clients must re-read the key.
 - Port busy → clear error and `FAROUT_PORT` guidance.
 - Seed is idempotent: deletes and re-inserts the demo universe.

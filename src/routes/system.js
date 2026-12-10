@@ -1,6 +1,6 @@
 import { APP_NAME, APP_TAGLINE, KINDS, LENSES, RATE_LIMIT, TIERS } from "../config.js";
 import { currentKey, isLoopback } from "../auth.js";
-import { countIssuers, countSignals, dataMeta, getMetaValue, sectors, universeCounts } from "../repo.js";
+import { countIssuers, countSignals, dataMeta, getMetaValue, priceHealth, sectors, universeCounts } from "../repo.js";
 import { sendJson, sendText, sendError } from "../http.js";
 
 export function register(router) {
@@ -24,6 +24,7 @@ export function register(router) {
       tagline: APP_TAGLINE,
       ...data,
       universe: { ...universeCounts(db), last_refresh_at: getMetaValue(db, "universe_refreshed_at") },
+      prices: priceHealth(db),
       rate_limit: `${RATE_LIMIT.max}/${RATE_LIMIT.windowMs / 1000}s`,
       lenses: Object.entries(LENSES).map(([id, l]) => ({ id, ...l })),
       kinds: Object.entries(KINDS).map(([id, k]) => ({

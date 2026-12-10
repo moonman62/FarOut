@@ -367,6 +367,12 @@ export function parseForm4(xml, context) {
       provenance_quality: 1,
       crowding: 0,
       price_at_disclosure: price,
+      // The transaction value ticket 07 scores. A null price keeps the target price honest; the
+      // store falls back to that day's cached close and sets price_fallback.
+      shares: row.shares,
+      price_usd: row.price,
+      value_usd: row.price != null ? row.shares * row.price : null,
+      price_fallback: row.price == null ? 1 : 0,
       cluster_key: null,
       status: "open",
       source: "live",

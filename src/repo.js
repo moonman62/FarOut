@@ -29,6 +29,8 @@ const mapSignal = (r) => ({
   accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
+  shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
+  price_fallback: Boolean(r.price_fallback),
   lag_days: r.informed_at && r.observed_at
     ? Math.max(0, Math.round((Date.parse(r.observed_at) - Date.parse(r.informed_at)) / 86_400_000))
     : 0,
@@ -256,11 +258,14 @@ export function ingestSignal(db, signal) {
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
       informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, row_key,
-      co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
+      shares, price_usd, value_usd, price_fallback)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
-      crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure`)
+      crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
+      shares = excluded.shares, price_usd = excluded.price_usd,
+      value_usd = excluded.value_usd, price_fallback = excluded.price_fallback`)
     .run(
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
@@ -269,7 +274,8 @@ export function ingestSignal(db, signal) {
       signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null, signal.row_key ?? null,
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
       signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
-      signal.timeliness ?? null, signal.raw_path ?? null
+      signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
+      signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0
     );
 }
 
@@ -359,3 +365,80 @@ export function ingestRunCounts(db) {
 export function countLiveSignals(db) {
   return db.prepare("SELECT COUNT(*) AS n FROM signals WHERE source = 'live'").get().n;
 }
+// --- Daily price cache. Raw bars only; adjusted and raw never share a figure. ---
+
+export function upsertPriceBar(db, bar) {
+  const events = typeof bar.events === "string" ? bar.events : JSON.stringify(bar.events ?? []);
+  db.prepare(`
+    INSERT INTO price_bars(ticker, d, open, high, low, close, adjclose, volume, events_json, source, retrieved_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(ticker, d) DO UPDATE SET
+      open = excluded.open, high = excluded.high, low = excluded.low, close = excluded.close,
+      adjclose = excluded.adjclose, volume = excluded.volume, events_json = excluded.events_json,
+      source = excluded.source, retrieved_at = excluded.retrieved_at`)
+    .run(
+      String(bar.ticker).toUpperCase(), bar.d, bar.open ?? null, bar.high ?? null, bar.low ?? null,
+      bar.close, bar.adjclose ?? null, bar.volume ?? null, events, bar.source ?? "yahoo",
+      bar.retrieved_at
+    );
+}
+
+export function getPriceBar(db, ticker, d) {
+  return db.prepare("SELECT * FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
+}
+
+export function rawClose(db, ticker, d) {
+  return db.prepare("SELECT close FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d)?.close ?? null;
+}
+
+export function recordUnpricedDay(db, { ticker, d, reason, recorded_at }) {
+  db.prepare(`
+    INSERT INTO price_unpriced_days(ticker, d, reason, recorded_at) VALUES(?,?,?,?)
+    ON CONFLICT(ticker, d) DO UPDATE SET reason = excluded.reason, recorded_at = excluded.recorded_at`)
+    .run(String(ticker).toUpperCase(), d, reason, recorded_at);
+}
+
+export function getUnpricedDay(db, ticker, d) {
+  return db.prepare("SELECT * FROM price_unpriced_days WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
+}
+
+export function clearUnpricedDay(db, ticker, d) {
+  db.prepare("DELETE FROM price_unpriced_days WHERE ticker = ? AND d = ?").run(String(ticker).toUpperCase(), d);
+}
+
+export function priceHealth(db) {
+  const bars = db.prepare("SELECT COUNT(*) AS n, MAX(retrieved_at) AS last, MAX(d) AS latest FROM price_bars").get();
+  return {
+    bars: bars.n,
+    latest_bar_date: bars.latest ?? null,
+    last_retrieved_at: bars.last ?? null,
+    unpriced_days: db.prepare("SELECT COUNT(*) AS n FROM price_unpriced_days").get().n
+  };
+}
+
+/** Split events strictly after `from` and up to and including `to`. */
+export function splitEventsBetween(db, ticker, from, to) {
+  if (!from || !to || to <= from) return [];
+  const rows = db.prepare("SELECT d, events_json FROM price_bars WHERE ticker = ? AND d > ? AND d <= ? ORDER BY d")
+    .all(String(ticker).toUpperCase(), from, to);
+  const splits = [];
+  for (const row of rows) {
+    let events = [];
+    try { events = JSON.parse(row.events_json || "[]"); } catch { events = []; }
+    for (const event of events) {
+      if (event?.type !== "split") continue;
+      const numerator = Number(event.numerator);
+      const denominator = Number(event.denominator);
+      if (Number.isFinite(numerator) && Number.isFinite(denominator) && numerator > 0 && denominator > 0) {
+        splits.push({ d: row.d, numerator, denominator });
+      }
+    }
+  }
+  return splits;
+}
+
+export function splitFactor(db, ticker, from, to) {
+  return splitEventsBetween(db, ticker, from, to)
+    .reduce((factor, event) => factor * (event.numerator / event.denominator), 1);
+}
+

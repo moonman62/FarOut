@@ -76,7 +76,11 @@ CREATE TABLE IF NOT EXISTS signals (
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,
   timeliness TEXT,
-  raw_path TEXT
+  raw_path TEXT,
+  shares REAL,
+  price_usd REAL,
+  value_usd REAL,
+  price_fallback INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals(ticker, observed_at DESC);
@@ -168,6 +172,16 @@ CREATE TABLE IF NOT EXISTS price_bars (
   events_json TEXT NOT NULL DEFAULT '[]',
   source TEXT NOT NULL DEFAULT 'yahoo',
   retrieved_at TEXT NOT NULL,
+  PRIMARY KEY (ticker, d)
+);
+
+-- A trading day with no usable close. Kept separate from price_bars so the outage is
+-- visible and never filled with the previous close.
+CREATE TABLE IF NOT EXISTS price_unpriced_days (
+  ticker TEXT NOT NULL,
+  d TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
   PRIMARY KEY (ticker, d)
 );
 
