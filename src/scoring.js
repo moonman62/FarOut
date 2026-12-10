@@ -1,7 +1,13 @@
 // Pure scoring. No I/O, no clock reads: callers pass `now`.
+//
+// Two methodologies live here. `aix-1` is the authored demo model: strength and crowding arrive
+// on the row and alpha is seeded. `aix-2` is the live model (ADR-0007): strength and crowding are
+// derived from the filing, alpha is shrunk toward a role prior, and a signal without a usable
+// entry price stays in history but contributes nothing to AIX. Versions never mix in one score.
 
 import {
-  KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES, TIERS, METHODOLOGY_VERSION
+  AIX2, AIX2_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES, TIERS,
+  METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION
 } from "./config.js";
 
 const DAY_MS = 86_400_000;
@@ -17,6 +23,25 @@ export function daysBetween(from, to) {
 }
 
 const asDate = (value) => (value instanceof Date ? value : new Date(value));
+const utcDay = (value) => {
+  const d = asDate(value);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+};
+
+/** Weekdays strictly after `a` up to `b`, in either order. Holidays are not modelled. */
+export function tradingDaysBetween(a, b) {
+  let from = utcDay(a);
+  let to = utcDay(b);
+  if (from > to) [from, to] = [to, from];
+  let days = 0;
+  for (let at = from + DAY_MS; at <= to; at += DAY_MS) {
+    const weekday = new Date(at).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) days++;
+  }
+  return days;
+}
+
+export const isAix2 = (version) => version === LIVE_METHODOLOGY_VERSION;
 
 export function tierFor(aix) {
   return TIERS.find((t) => aix >= t.min)?.id ?? "ambient";
@@ -26,50 +51,314 @@ export function directionSign(direction) {
   return direction === "bearish" ? -1 : 1;
 }
 
-/** Score one signal. Returns { weight, quality, recency, lagDays, lagValue, realized, edgeRemaining, eligible }. */
-export function scoreSignal(signal, actor, now, priceNow) {
+/* ------------------------------------------------------- derived inputs */
+
+/** One of `ceo`, `cfo`, `director`, `ten_percent_owner` or `other`; titles fold into their role. */
+export function roleKey(role) {
+  const value = String(role ?? "").toLowerCase();
+  if (/chief executive|\bceo\b/.test(value)) return "ceo";
+  if (/chief financial|\bcfo\b/.test(value)) return "cfo";
+  if (/ten[_ ]?percent|\b10\s*%/.test(value)) return "ten_percent_owner";
+  if (/director/.test(value)) return "director";
+  return "other";
+}
+
+export function priorForRole(role) {
+  return AIX2.rolePriors[roleKey(role)] ?? AIX2.rolePriorDefault;
+}
+
+/** The price an entry is scored against: the reported transaction price, else the cached close. */
+export function entryPrice(signal) {
+  for (const raw of [signal.price_usd, signal.price_at_disclosure]) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
+/**
+ * A price is usable when the row resolved one: a reported transaction price, or a cached close the
+ * store recorded with `price_fallback`. A live row without `price_usd` never resolved, even when
+ * an older authored price sits on the row.
+ */
+export function isPriced(signal) {
+  if (signal.source === "live") {
+    const reported = Number(signal.price_usd);
+    if (Number.isFinite(reported) && reported > 0) return true;
+    return Boolean(signal.price_fallback) && entryPrice(signal) != null;
+  }
+  return entryPrice(signal) != null;
+}
+
+const filingKey = (signal) => signal.accession ?? signal.row_key ?? signal.external_id ?? `signal:${signal.id}`;
+
+/** Distinct same-direction filings around this one inside the cluster or repeat window. */
+function sameDirectionFilings(signal, peers, window) {
+  const target = signal.direction;
+  const keys = new Set([filingKey(signal)]);
+  const limit = window === "cluster" ? AIX2.clusterWindowTradingDays : AIX2.repeatWindowDays;
+  for (const peer of peers ?? []) {
+    if (peer === signal || peer.direction !== target) continue;
+    if (peer.row_key && peer.row_key === signal.row_key) continue;
+    if (peer.id != null && signal.id != null && peer.id === signal.id) continue;
+    // An unpriced filing is history, not consensus: it must not move another signal's counts.
+    if (!isPriced(peer)) continue;
+    const days = window === "cluster"
+      ? tradingDaysBetween(signal.observed_at, peer.observed_at)
+      : Math.abs(daysBetween(asDate(peer.observed_at), asDate(signal.observed_at)));
+    if (days <= limit) keys.add(filingKey(peer));
+  }
+  return keys.size;
+}
+
+function valueBase(value) {
+  if (!Number.isFinite(value)) return AIX2.unknownValueBase;
+  return 1 + AIX2.valueTiers.filter((edge) => value >= edge).length;
+}
+
+const ROLE_LABELS = { ceo: "CEO", cfo: "CFO", ten_percent_owner: "10% owner", director: "director", other: "insider" };
+
+const money = (value) =>
+  value >= 1_000_000 ? `$${round(value / 1_000_000, 1)}M`
+  : value >= 1_000 ? `$${round(value / 1_000, 0)}k`
+  : `$${Math.round(value)}`;
+
+/**
+ * AIX-2 strength: value tier, role bonus, sale and plan penalties, cluster bonus, clamped 1–5.
+ * A derived purchase cluster takes kind `cluster_buy` and never scores below 4. Unknown values are
+ * unknown, not zero: they hold the midpoint, and a value is computed from shares × entry price when
+ * the transaction price is unreported but a close exists.
+ */
+export function deriveStrength(signal, { role = null, peers = [] } = {}) {
+  const given = Number(signal.value_usd);
+  const shares = Number(signal.shares);
+  // The reported (unadjusted) price values the trade; the adjusted one drives drift.
+  const price = Number.isFinite(Number(signal.raw_entry_price)) && Number(signal.raw_entry_price) > 0
+    ? Number(signal.raw_entry_price)
+    : entryPrice(signal);
+  let valueUsd = Number.isFinite(given) && given > 0 ? given : null;
+  let valueSource = valueUsd == null ? "unknown" : signal.price_fallback ? "fallback_close" : "reported";
+  if (valueUsd == null && Number.isFinite(shares) && shares > 0 && price != null) {
+    valueUsd = shares * price;
+    valueSource = signal.price_fallback ? "fallback_close" : "computed";
+  }
+
+  const base = valueBase(valueUsd);
+  const sale = signal.direction === "bearish";
+  const key = roleKey(role);
+  const roleBonus = !sale && AIX2.roleBonusRoles.includes(key) ? 1 : 0;
+  const salePenalty = sale ? 1 : 0;
+  const planPenalty = sale && signal.plan_flag ? 1 : 0;
+
+  const sameDirection5d = sameDirectionFilings(signal, peers, "cluster");
+  const cluster = sameDirection5d >= AIX2.clusterFilings;
+  const clusterBonus = cluster ? 1 : 0;
+  const raw = base + roleBonus - salePenalty - planPenalty + clusterBonus;
+  // The floor and the `cluster_buy` kind belong to purchases; a sale cluster only takes the bonus.
+  const kind = cluster && !sale ? "cluster_buy" : signal.kind;
+  const strength = clamp(kind === "cluster_buy" ? Math.max(AIX2.clusterStrengthFloor, raw) : raw, 1, 5);
+
+  return {
+    strength,
+    kind,
+    base,
+    value_usd: valueUsd,
+    value_source: valueSource,
+    role_bonus: roleBonus,
+    sale_penalty: salePenalty,
+    plan_penalty: planPenalty,
+    cluster_bonus: clusterBonus,
+    same_direction_5d: sameDirection5d,
+    cluster,
+    role: key
+  };
+}
+
+/** Crowding from realized drift and repeat filings; clamped 0.05–0.95, base 0.10. */
+export function inferCrowding({ driftRatio = 0, repeatFilings = 1 } = {}) {
+  const ratio = Number.isFinite(driftRatio) ? driftRatio : 0;
+  const repeats = Math.max(1, Number(repeatFilings) || 1);
+  return round(clamp(
+    AIX2.crowdingBase + AIX2.crowdingDrift * Math.min(1, ratio) + AIX2.crowdingRepeat * (repeats - 1),
+    AIX2.crowdingMin,
+    AIX2.crowdingMax
+  ));
+}
+
+/**
+ * Shrunk posterior alpha: `(n × empirical + 20 × role_prior) / (n + 20)`, clamped 0.15–0.90.
+ * The prior alone is returned before any cohort evidence exists; it is flagged unusable under five.
+ */
+export function posteriorAlpha({ role = null, cohorts = 0, hits = 0 } = {}) {
+  const prior = priorForRole(role);
+  const n = Math.max(0, Math.floor(Number(cohorts) || 0));
+  const won = Math.min(n, Math.max(0, Number(hits) || 0));
+  const empirical = n ? won / n : prior;
+  const alpha = n
+    ? clamp((n * empirical + AIX2.alphaShrinkage * prior) / (n + AIX2.alphaShrinkage), AIX2.alphaMin, AIX2.alphaMax)
+    : prior;
+  return {
+    alpha: round(alpha, 6),
+    prior: round(prior, 6),
+    cohorts: n,
+    hits: won,
+    empirical: round(empirical, 6),
+    usable: n >= AIX2.alphaUsableCohorts
+  };
+}
+
+/** Half-life and expected move for a kind under the selected version. */
+export function kindParams(kind, version = METHODOLOGY_VERSION) {
+  const base = KINDS[kind] ?? KINDS.open_market_buy;
+  const override = isAix2(version) ? AIX2_KINDS[kind] : null;
+  return override ? { ...base, ...override } : base;
+}
+
+function strengthReasons(derived, { priced, crowding, driftRatio, repeats }) {
+  const reasons = [];
+  if (derived.value_usd == null) {
+    reasons.push(`value unknown — strength held at the midpoint ${AIX2.unknownValueBase}`);
+  } else {
+    reasons.push(`${money(derived.value_usd)} ${derived.sale_penalty ? "sale" : "purchase"} — value tier ${derived.base}`);
+    if (derived.value_source === "fallback_close") reasons.push("value from the cached close, transaction price unreported");
+  }
+  if (derived.role_bonus) reasons.push(`${ROLE_LABELS[derived.role]} purchase adds a tier`);
+  if (derived.sale_penalty) reasons.push("a sale removes a tier");
+  if (derived.plan_penalty) reasons.push("a flagged 10b5-1 sale removes another");
+  if (derived.cluster) {
+    reasons.push(`${derived.same_direction_5d} same-direction filings within ${AIX2.clusterWindowTradingDays} trading days — kind ${derived.kind}, strength floored at ${AIX2.clusterStrengthFloor}`);
+  }
+  if (driftRatio > 0) reasons.push(`price already moved ${(driftRatio * 100).toFixed(0)}% of the expected move`);
+  if (repeats > 1) reasons.push(`${repeats} same-direction filings in ${AIX2.repeatWindowDays} days`);
+  reasons.push(`crowding ${crowding}`);
+  if (!priced) reasons.push("unpriced: no entry price — kept in history and excluded from AIX");
+  return reasons;
+}
+
+/**
+ * Score one signal.
+ *
+ * @param {object} signal mapped signal row
+ * @param {object|null} actor its actor (role is used for the aix-2 prior)
+ * @param {Date|string} now
+ * @param {number} priceNow current issuer price
+ * @param {{version?:string, peers?:object[]}} options `peers` is the issuer's signal list; the
+ *        caller passes it so cluster, repeat and derived inputs need no I/O.
+ * @returns score evidence including `components`, `reasons`, `inIndex` and the version
+ */
+export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOGY_VERSION, peers = [signal] } = {}) {
   const t = asDate(now);
   const observed = asDate(signal.observed_at);
   const informed = asDate(signal.informed_at);
-  const halfLife = KINDS[signal.kind].halfLife;
+  const live = isAix2(version);
+  const params = kindParams(signal.kind, version);
+  const halfLife = params.halfLife;
+  const expected = params.expected;
 
   const ageDays = Math.max(0, daysBetween(observed, t));
   const lagDays = Math.max(0, daysBetween(informed, observed));
-  const reliability = actor ? WEIGHTS.reliabilityFloor + WEIGHTS.reliabilitySpan * actor.alpha : WEIGHTS.structuralReliability;
 
-  const quality = (signal.strength / 5) * signal.provenance_quality * reliability;
+  const derived = live ? deriveStrength(signal, { role: actor?.role ?? null, peers }) : null;
+  const strength = live ? derived.strength : signal.strength;
+
+  const posterior = live ? posteriorAlpha({ role: actor?.role ?? null, cohorts: actor?.cohort_n, hits: actor?.cohort_hits }) : null;
+  const alpha = live ? posterior.alpha : actor ? actor.alpha : null;
+  const reliability = actor && alpha != null
+    ? WEIGHTS.reliabilityFloor + WEIGHTS.reliabilitySpan * alpha
+    : WEIGHTS.structuralReliability;
+
+  const quality = (strength / 5) * signal.provenance_quality * reliability;
   const recency = 0.5 ** (ageDays / halfLife);
   const lagValue = clamp(Math.log1p(lagDays) / Math.log1p(WEIGHTS.lagSaturationDays), 0, 1);
 
-  const expected = KINDS[signal.kind].expected;
-  // Ticket 06 owns prices; an issuer or signal at zero has no entry price yet. Stay finite and
-  // neutral instead of dividing by zero, so an unpriced live signal still renders.
-  const priced = priceNow > 0 && signal.price_at_disclosure > 0;
-  const realized = priced ? directionSign(signal.direction) * (priceNow / signal.price_at_disclosure - 1) : 0;
+  // Ticket 06 owns prices. Aix-1 keeps its authored price; aix-2 requires a price the store
+  // resolved, and an unpriced signal earns no weight even before the issuer filter runs.
+  const priced = live ? isPriced(signal) : priceNow > 0 && signal.price_at_disclosure > 0;
+  const entry = entryPrice(signal);
+  // Without a current close there is no observed drift; neutral beats a fake −100%.
+  const hasNow = Number(priceNow) > 0;
+  const realized = priced && entry && hasNow ? directionSign(signal.direction) * (Number(priceNow) / entry - 1) : 0;
+  const driftRatio = priced && hasNow && expected > 0 ? realized / expected : 0;
   const edgeRemaining = priced ? clamp(1 - realized / expected, 0, 1) : 0.5;
+  const repeats = live ? sameDirectionFilings(signal, peers, "repeat") : 1;
+  const crowding = live ? inferCrowding({ driftRatio, repeatFilings: repeats }) : signal.crowding;
+  const inIndex = live ? priced : true;
+
+  const base = quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue);
+
+  const components = {
+    strength: round(strength, 2),
+    priced: inIndex,
+    crowding: round(crowding),
+    realized: round(realized),
+    drift_ratio: round(driftRatio),
+    repeat_filings_30d: repeats,
+    edge: round(edgeRemaining)
+  };
+  if (live) {
+    Object.assign(components, {
+      strength_base: derived.base,
+      value_usd: derived.value_usd == null ? null : round(derived.value_usd, 2),
+      value_source: derived.value_source,
+      role_bonus: derived.role_bonus,
+      sale_penalty: derived.sale_penalty,
+      plan_penalty: derived.plan_penalty,
+      cluster_bonus: derived.cluster_bonus,
+      cluster: derived.cluster,
+      same_direction_5d: derived.same_direction_5d,
+      kind: derived.kind,
+      half_life_days: halfLife,
+      expected_move: expected,
+      alpha: posterior.alpha,
+      alpha_prior: posterior.prior,
+      alpha_cohorts: posterior.cohorts,
+      alpha_empirical: posterior.empirical,
+      alpha_usable: posterior.usable,
+      split_adjustment: signal.split_factor ?? 1
+    });
+    components.reasons = strengthReasons(derived, { priced, crowding, driftRatio, repeats });
+    if (posterior.usable) {
+      components.reasons.push(`actor alpha ${posterior.alpha} from ${posterior.cohorts} cohorts against a ${posterior.prior} prior`);
+    } else {
+      components.reasons.push(`actor alpha ${posterior.alpha} held near the ${posterior.prior} prior — thin at ${posterior.cohorts} cohort(s), usable from ${AIX2.alphaUsableCohorts}`);
+    }
+  }
 
   return {
-    weight: quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue),
+    weight: inIndex ? base : 0,
     quality,
     recency,
     lagDays,
     lagValue,
     realized,
     edgeRemaining,
+    crowding,
+    priced,
+    inIndex,
     eligible: ageDays <= halfLife * MAX_INDEX_AGE_HALFLIVES,
-    ageDays
+    ageDays,
+    components,
+    reasons: components.reasons ?? [],
+    methodology_version: version
   };
 }
 
-export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
+export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version = METHODOLOGY_VERSION } = {}) {
   const t = asDate(now);
+  const live = isAix2(version);
   const scored = signals
-    .map((s) => ({ signal: s, actor: s.actor_id ? actorById.get(s.actor_id) : null, ...scoreSignal(s, s.actor_id ? actorById.get(s.actor_id) : null, t, priceNow) }))
-    .filter((s) => s.eligible)
-    .sort((a, b) => b.weight - a.weight);
+    .map((s) => {
+      const actor = s.actor_id ? actorById.get(s.actor_id) : null;
+      return { signal: s, actor, ...scoreSignal(s, actor, t, priceNow, { version, peers: signals }) };
+    })
+    .filter((s) => s.eligible);
 
-  const bull = scored.filter((s) => s.signal.direction === "bullish");
-  const bear = scored.filter((s) => s.signal.direction === "bearish");
+  // AIX-2 gating: unpriced signals reach history's counts and reasons but never the index.
+  const indexed = live ? scored.filter((s) => s.inIndex) : scored;
+  const unpriced = live ? scored.length - indexed.length : 0;
+
+  const bull = indexed.filter((s) => s.signal.direction === "bullish");
+  const bear = indexed.filter((s) => s.signal.direction === "bearish");
   const bullSum = bull.reduce((n, s) => n + s.weight, 0);
   const bearSum = bear.reduce((n, s) => n + s.weight, 0);
   const dominant = bullSum >= bearSum ? bull : bear;
@@ -77,7 +366,7 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
 
   const top = dominant.slice(0, 3);
   const conviction = top.reduce((n, s) => n + s.weight, 0);
-  const newest = scored[0];
+  const newest = indexed[0];
 
   const windowStart = newest ? asDate(newest.signal.observed_at).getTime() - CORROBORATION_WINDOW_DAYS * DAY_MS : 0;
   const actors = new Set(
@@ -91,12 +380,18 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
   const freshness = Number.isFinite(dominantAge) ? 0.5 ** (Math.max(0, dominantAge) / WEIGHTS.freshnessHalfLife) : 0;
 
   const weightedMean = (key) => {
-    const pool = dominant.length ? dominant : scored;
+    const pool = dominant.length ? dominant : indexed;
     const total = pool.reduce((n, s) => n + s.weight, 0);
     if (!total) return key === "edgeRemaining" ? 0.5 : 0;
     return pool.reduce((n, s) => n + s.weight * s[key], 0) / total;
   };
-  const crowdingValue = weightedMeanFromSignals(dominant.length ? dominant : scored, "signal", "crowding");
+  const weightedComponent = (key) => {
+    const pool = dominant.length ? dominant : indexed;
+    const total = pool.reduce((n, s) => n + s.weight, 0);
+    if (!total) return 0;
+    return pool.reduce((n, s) => n + s.weight * (s.components[key] ?? 0), 0) / total;
+  };
+  const crowdingValue = weightedMean("crowding");
   const edge = dominant.length ? weightedMean("edgeRemaining") : 0.5;
   const lensCompleteness = new Set(scored.map((s) => s.signal.lens)).size / 3;
   const meanProvenance = scored.length ? scored.reduce((n, s) => n + s.signal.provenance_quality, 0) / scored.length : 0;
@@ -114,9 +409,35 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
   }
 
   const consensusGap = Math.round(100 * Math.tanh((bullSum - bearSum) / 2));
-  const pricedSince = issuer && startPrice(dominant)
+  const pricedSince = issuer && dominant.length && Number(priceNow) > 0 && startPrice(dominant)
     ? round(directionSign(direction) * (priceNow / startPrice(dominant) - 1), 4)
     : 0;
+
+  const components = {
+    conviction: round(conviction),
+    crowding: round(crowdingValue),
+    edge: round(edge),
+    corroboration_bonus: round(corroborationBonus),
+    corroborating_actors: actors.size,
+    freshness: round(freshness),
+    lag_days: round(weightedMean("lagDays"), 1),
+    lens_completeness: round(lensCompleteness),
+    mean_provenance: round(meanProvenance),
+    confidence: round(confidence),
+    version
+  };
+  if (live) {
+    Object.assign(components, {
+      derived_strength: round(weightedComponent("strength"), 2),
+      drift_ratio: round(weightedComponent("drift_ratio")),
+      repeat_filings_30d: round(weightedComponent("repeat_filings_30d"), 1),
+      mean_alpha: round(weightedComponent("alpha")),
+      alpha_usable: indexed.some((s) => s.components.alpha_usable),
+      clusters: indexed.filter((s) => s.components.cluster).length,
+      priced_count: indexed.length,
+      unpriced_count: unpriced
+    });
+  }
 
   return {
     ticker: issuer.ticker,
@@ -128,30 +449,16 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
     confidence: round(confidence),
     consensus_gap: consensusGap,
     signal_count: signals.length,
-    eligible_count: scored.length,
+    eligible_count: indexed.length,
+    unpriced_count: unpriced,
     lenses: [...new Set(scored.map((s) => s.signal.lens))],
     priced_since: pricedSince,
-    components: {
-      conviction: round(conviction),
-      crowding: round(crowdingValue),
-      edge: round(edge),
-      corroboration_bonus: round(corroborationBonus),
-      corroborating_actors: actors.size,
-      freshness: round(freshness),
-      lag_days: round(weightedMean("lagDays"), 1),
-      lens_completeness: round(lensCompleteness),
-      mean_provenance: round(meanProvenance),
-      confidence: round(confidence)
-    },
-    reasons: buildReasons({ dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored }),
-    methodology_version: METHODOLOGY_VERSION
+    components,
+    reasons: buildReasons({
+      dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored, live, unpriced, components
+    }),
+    methodology_version: version
   };
-}
-
-function weightedMeanFromSignals(rows, rowKey, field) {
-  const total = rows.reduce((n, s) => n + s.weight, 0);
-  if (!total) return 0;
-  return rows.reduce((n, s) => n + s.weight * (s[rowKey]?.[field] ?? 0), 0) / total;
 }
 
 function startPrice(dominant) {
@@ -159,8 +466,28 @@ function startPrice(dominant) {
   return oldest ? Math.min(...dominant.map((s) => s.signal.price_at_disclosure)) : 0;
 }
 
-function buildReasons({ dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored }) {
+function buildReasons({
+  dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored, live = false, unpriced = 0, components = {}
+}) {
   const reasons = [];
+  if (live) {
+    reasons.push(`${scored.length - unpriced} of ${scored.length} signals priced; ${unpriced} unpriced signal(s) excluded from AIX`);
+    if (!scored.length) reasons.push("no eligible signal in three half-lives");
+    else if (!scored.length - unpriced) reasons.push("no priced signal — AIX stays 0 until a close exists");
+    if (scored.length - unpriced) {
+      reasons.push(`weighted derived strength ${components.derived_strength} over ${components.priced_count} priced signal(s)`);
+      reasons.push(
+        `crowding ${components.crowding} from a ${components.drift_ratio}× expected drift and ` +
+        `${components.repeat_filings_30d} same-direction filing(s) in ${AIX2.repeatWindowDays} days`
+      );
+      reasons.push(
+        components.alpha_usable
+          ? `actor alpha ${components.mean_alpha} from measured 20-day cohorts`
+          : `actor alpha ${components.mean_alpha} held near the role prior — thin until ${AIX2.alphaUsableCohorts} cohorts`
+      );
+      if (components.clusters) reasons.push(`${components.clusters} open-market purchase cluster(s) at strength floor ${AIX2.clusterStrengthFloor}`);
+    }
+  }
   if (actors.size >= 2) {
     const orgs = new Set(dominant.filter((s) => s.actor?.org).map((s) => s.actor.org));
     reasons.push(`${actors.size} independent actors${orgs.size ? ` (${[...orgs].slice(0, 2).join(", ")})` : ""} point the same way within ${CORROBORATION_WINDOW_DAYS} days`);
@@ -179,9 +506,12 @@ function buildReasons({ dominant, actors, crowding, pricedSince, lensCompletenes
   return reasons;
 }
 
-export function rankIssuers(rows, actors, now = new Date()) {
+export function rankIssuers(rows, actors, now = new Date(), options = {}) {
   const actorById = new Map(actors.map((a) => [a.id, a]));
   return rows
-    .map(({ issuer, signals }) => ({ issuer, score: scoreIssuer(issuer, signals, now, issuer.price, actorById) }))
+    .map(({ issuer, signals }) => ({
+      issuer,
+      score: scoreIssuer(issuer, signals, now, issuer.price_now ?? issuer.price, actorById, options)
+    }))
     .sort((a, b) => b.score.aix - a.score.aix || b.score.components.freshness - a.score.components.freshness);
 }

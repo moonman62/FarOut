@@ -1,11 +1,14 @@
-import { addWatch, dataMeta, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, universeByTicker, watchlist } from "../repo.js";
+import {
+  actorsWithEvidence, addWatch, dataMeta, getIssuer, isWatched, removeWatch, signalsForIssuer,
+  universeByTicker, watchlist
+} from "../repo.js";
 import { scoreIssuer } from "../scoring.js";
 import { sendJson, sendError, readJson } from "../http.js";
 
 export function register(router) {
   router.get("/api/v1/watchlist", ({ db, res }) => {
-    const actors = listActors(db, { limit: 100 });
-    const actorById = new Map(actors.map((a) => [a.id, a]));
+    const data = dataMeta(db);
+    const actors = new Map(actorsWithEvidence(db, { limit: 100 }).map((a) => [a.id, a]));
     const now = new Date();
     const items = [];
     for (const row of watchlist(db)) {
@@ -16,18 +19,24 @@ export function register(router) {
         items.push({
           ticker: pending.ticker, name: pending.name, sector: pending.sector, note: row.note,
           added_at: row.created_at, aix: 0, tier: "ambient", direction: "neutral",
-          confidence: 0, reasons: ["No live filings on this name yet."], pending: true
+          confidence: 0, reasons: ["No live filings on this name yet."], pending: true,
+          methodology_version: data.methodology_version
         });
         continue;
       }
-      const score = scoreIssuer(issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price, actorById);
+      const score = scoreIssuer(
+        issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price_now ?? issuer.price, actors,
+        { version: data.methodology_version }
+      );
       items.push({
         ticker: issuer.ticker, name: issuer.name, sector: issuer.sector, note: row.note,
         added_at: row.created_at, aix: score.aix, tier: score.tier, direction: score.direction,
-        confidence: score.confidence, reasons: score.reasons
+        confidence: score.confidence, reasons: score.reasons, components: score.components,
+        signal_count: score.eligible_count, unpriced_count: score.unpriced_count ?? 0,
+        methodology_version: data.methodology_version
       });
     }
-    sendJson(res, 200, { ...dataMeta(db), items, count: items.length });
+    sendJson(res, 200, { ...data, items, count: items.length });
   });
 
   router.post("/api/v1/watchlist", async ({ db, res, req }) => {

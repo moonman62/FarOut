@@ -6,9 +6,11 @@
 import { ownerActorId, parseForm4 } from "./form4.js";
 import {
   accessionOwnerCiks, accessionRowContent, amendmentCandidates, inboxRow, ingestSignal,
-  markAccessionDeleted, rawClose, supersedeAccession
+  markAccessionDeleted, rawClose, recentSameDirectionSignals, supersedeAccession, updateSignalDerived
 } from "./repo.js";
 import { transaction } from "./db.js";
+import { AIX2 } from "./config.js";
+import { deriveStrength, inferCrowding, isPriced } from "./scoring.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
 
@@ -139,6 +141,49 @@ function applyAmendment(db, { accession, document, signals, filedAt, at }) {
 }
 
 /**
+ * Finish the derived strength, crowding and cluster once the store can see the issuer's recent
+ * filings. A purchase that becomes the third same-direction filing inside five trading days is a
+ * `cluster_buy` floored at 4; the earlier rows of the cluster are refreshed too, so the result does
+ * not depend on arrival order. Crowding uses the 30-day same-direction filing count.
+ */
+function applyClusterAndCrowding(db, ticker, group, leadRole) {
+  const byDirection = new Map();
+  for (const signal of group) {
+    if (!byDirection.has(signal.direction)) byDirection.set(signal.direction, []);
+    byDirection.get(signal.direction).push(signal);
+  }
+
+  for (const [direction, rows] of byDirection) {
+    const latest = rows.map((s) => s.observed_at).filter(Boolean).sort().at(-1);
+    if (!latest) continue;
+    const sinceDay = new Date(Date.parse(latest) - AIX2.repeatWindowDays * 86_400_000).toISOString().slice(0, 10);
+    const peers = recentSameDirectionSignals(db, { ticker, direction, sinceDay });
+    const pool = [...peers, ...rows];
+    const repeats = new Set(pool.filter(isPriced).map((row) => row.accession ?? row.row_key)).size;
+
+    for (const row of pool) {
+      const fresh = rows.includes(row);
+      const derived = deriveStrength(row, { role: fresh ? leadRole : row.actor_role, peers: pool });
+      const crowding = inferCrowding({ driftRatio: 0, repeatFilings: repeats });
+      const title = clusterTitle(row.title, derived.kind);
+      if (fresh) {
+        row.strength = derived.strength;
+        row.kind = derived.kind;
+        row.crowding = crowding;
+        row.title = title;
+      } else {
+        updateSignalDerived(db, row.row_key, { strength: derived.strength, kind: derived.kind, crowding, title });
+      }
+    }
+  }
+}
+
+function clusterTitle(title, kind) {
+  if (kind !== "cluster_buy" || !title) return title;
+  return title.replace(/open-market purchase/, "cluster purchase");
+}
+
+/**
  * Record one fetched filing and, when it parses, its signals.
  *
  * @param {import("node:sqlite").DatabaseSync} db
@@ -199,6 +244,7 @@ export function storeFiling(db, filing) {
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
     ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
 
+    const leadRole = document.owners[0].role;
     for (const signal of signals) {
       // parseForm4's serialized owner ids match ensureActor's ids; only the lead is linked.
       signal.actor_id = ownerActorId(document.owners[0]);
@@ -212,8 +258,12 @@ export function storeFiling(db, filing) {
           signal.value_usd = signal.shares * close;
         }
       }
-      ingestSignal(db, signal);
+      // The parser could not see other filings; finish the derivation with the resolved value.
+      signal.strength = deriveStrength(signal, { role: leadRole }).strength;
     }
+
+    applyClusterAndCrowding(db, document.ticker, signals, leadRole);
+    for (const signal of signals) ingestSignal(db, signal);
 
     db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
     return {
