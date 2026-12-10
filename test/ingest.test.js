@@ -128,6 +128,24 @@ test("one ingest run stores a fetched filing as a live signal and advances the c
   }
 });
 
+test("a live filing on a mapped sector ticker gets that sector and a sector benchmark", async () => {
+  const db = liveDb();
+  db.prepare("UPDATE universe SET sector = 'Information technology' WHERE cik = ?").run(CVCO);
+  const transport = fakeSec({ submissions: { [CVCO]: feed([{ accession: ACCESSION }]) }, documents: { [ACCESSION]: XML } });
+  try {
+    const report = await runDaily(db, baseOptions(transport));
+    assert.equal(report.status, "ok");
+
+    const issuer = db.prepare("SELECT sector FROM issuers WHERE ticker = 'CVCO'").get();
+    assert.equal(issuer.sector, "Information technology", "the universe sector lands on the stub");
+
+    const cohort = db.prepare("SELECT sector_symbol FROM cohorts WHERE horizon_days = 5").get();
+    assert.equal(cohort.sector_symbol, "XLK", "the cohort carries the mapped sector ETF");
+  } finally {
+    db.close();
+  }
+});
+
 test("a rerun of the same window fetches nothing new and stores nothing twice", async () => {
   const db = liveDb();
   const transport = fakeSec({ submissions: { [CVCO]: feed([{ accession: ACCESSION }]) }, documents: { [ACCESSION]: XML } });
@@ -344,6 +362,60 @@ test("a rerun over an already-materialised priced day still stamps as_of", async
     const report = await runDaily(db, baseOptions(transport, { now: when }));
     assert.equal(report.status, "ok");
     assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'as_of'").get().value, when.toISOString());
+  } finally {
+    db.close();
+  }
+});
+
+/** A pre-materialised priced ledger day, so the ledger stage reports a price it did not re-invent. */
+function pricedLedgerDay(db, when) {
+  db.prepare("INSERT INTO ledger_days(d, created_at, rules_version, priced_count) VALUES('2026-12-09', ?, 'ledger-1', 1)")
+    .run(when.toISOString());
+}
+
+/** The CVCO feed with one extra issuer whose submissions always answer 500. */
+function halfBrokenTransport() {
+  const transport = fakeSec({ submissions: { [CVCO]: feed([]) }, documents: {} });
+  return {
+    calls: [],
+    async submissions(cik) {
+      if (cik === "0000000002") throw withStatus(500);
+      return transport.submissions(cik);
+    },
+    fetchAccession: (...args) => transport.fetchAccession(...args)
+  };
+}
+
+test("a partial night that still priced does not stamp as_of", async () => {
+  const db = liveDb();
+  const when = new Date("2026-12-09T22:00:00Z");
+  addUniverse(db, "0000000002", "OTHER");
+  pricedLedgerDay(db, when);
+  try {
+    const report = await runDaily(db, baseOptions(halfBrokenTransport(), { now: when }));
+    assert.equal(report.status, "partial");
+    assert.ok(report.ledger.priced > 0, "the ledger did price");
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'as_of'").get(), undefined);
+  } finally {
+    db.close();
+  }
+});
+
+test("a failed night that still priced does not stamp as_of", async () => {
+  const db = liveDb();
+  const when = new Date("2026-12-09T22:00:00Z");
+  addUniverse(db, "0000000002", "OTHER");
+  db.prepare("UPDATE universe SET ticker = 'CVCO' WHERE cik = ?").run(CVCO);
+  pricedLedgerDay(db, when);
+  const transport = {
+    async submissions() { throw withStatus(500); },
+    async fetchAccession() {}
+  };
+  try {
+    const report = await runDaily(db, baseOptions(transport, { now: when }));
+    assert.equal(report.status, "failed");
+    assert.ok(report.ledger.priced > 0, "the ledger did price");
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'as_of'").get(), undefined);
   } finally {
     db.close();
   }
