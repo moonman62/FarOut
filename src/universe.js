@@ -5,6 +5,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
+  isBroadSector,
   SEC_TICKER_FILE_URL,
   UNIVERSE_EXCHANGES,
   UNIVERSE_FILE_PATH,
@@ -34,11 +35,13 @@ function toPath(path) {
 }
 
 /**
- * Parse a committed ticker file. One ticker per line, `#` starts a comment.
- * Returns normalized, de-duplicated tickers and every bad line, never throws.
+ * Parse a committed ticker file. One `TICKER` or `TICKER|sector` per line, `#` starts a comment.
+ * The sector is a broad GICS sector, so the ledger's secondary benchmark survives a live filing;
+ * it stays optional for the test fixtures. Returns normalized, de-duplicated entries and every bad
+ * line, never throws.
  */
 export function parseUniverseFile(text, { minNames = 1 } = {}) {
-  const tickers = [];
+  const entries = [];
   const seen = new Set();
   const errors = [];
   const lines = String(text ?? "").replace(/^\uFEFF/, "").split(/\r?\n/);
@@ -46,19 +49,26 @@ export function parseUniverseFile(text, { minNames = 1 } = {}) {
   lines.forEach((raw, index) => {
     const line = raw.split("#")[0].trim();
     if (!line) return;
-    const ticker = canonicalTicker(line);
+    const [rawTicker, ...rest] = line.split("|");
+    const ticker = canonicalTicker(rawTicker);
+    const sector = rest.join("|").trim() || null;
     if (!TICKER.test(ticker)) {
       errors.push({ line: index + 1, reason: `"${line}" is not a valid ticker` });
       return;
     }
+    if (sector && !isBroadSector(sector)) {
+      errors.push({ line: index + 1, reason: `"${sector}" is not a known broad sector` });
+      return;
+    }
     if (seen.has(ticker)) return;
     seen.add(ticker);
-    tickers.push(ticker);
+    entries.push({ ticker, sector });
   });
 
+  const tickers = entries.map((entry) => entry.ticker);
   if (!tickers.length) errors.push({ line: 0, reason: "the file has no tickers" });
   else if (tickers.length < minNames) errors.push({ line: 0, reason: `the file has ${tickers.length} tickers, expected at least ${minNames}` });
-  return { tickers, errors };
+  return { tickers, entries, errors };
 }
 
 /** Validate the official exchange file and index it by canonical ticker. */
@@ -92,12 +102,15 @@ export function indexExchangeFile(body) {
 
 /**
  * Match committed and watchlisted tickers against the exchange index.
- * Committed membership wins when both sources name the same ticker.
+ * Committed membership wins when both sources name the same ticker. A committed entry may be a bare
+ * ticker or `{ ticker, sector }`; only the committed sector is carried, never a guessed one.
  */
 export function resolveUniverse({ committed, watchlist, exchange }) {
   const resolved = new Map();
   const unmatched = new Map();
-  const committedSet = new Set(committed.map(canonicalTicker));
+  const committedEntries = committed.map((entry) => (typeof entry === "string" ? { ticker: entry, sector: null } : entry));
+  const committedSet = new Set(committedEntries.map((entry) => canonicalTicker(entry.ticker)));
+  const sectors = new Map(committedEntries.map((entry) => [canonicalTicker(entry.ticker), entry.sector ?? null]));
 
   const add = (rawTicker, source) => {
     const ticker = canonicalTicker(rawTicker);
@@ -112,11 +125,11 @@ export function resolveUniverse({ committed, watchlist, exchange }) {
     }
     const existing = resolved.get(match.cik);
     if (!existing || (existing.source === "watchlist" && source === "committed")) {
-      resolved.set(match.cik, { ...match, source });
+      resolved.set(match.cik, { ...match, sector: sectors.get(ticker) ?? null, source });
     }
   };
 
-  for (const ticker of committed) add(ticker, "committed");
+  for (const entry of committedEntries) add(entry.ticker, "committed");
   for (const ticker of watchlist) {
     const normalized = canonicalTicker(ticker);
     if (!committedSet.has(normalized)) add(ticker, "watchlist");
@@ -162,7 +175,7 @@ export async function refreshUniverse(db, {
 
   const watched = (watchlist ?? watchlistTickers(db)).filter(Boolean);
   const exchange = indexExchangeFile(await transport.exchangeFile());
-  const { rows, unmatched } = resolveUniverse({ committed: parsed.tickers, watchlist: watched, exchange });
+  const { rows, unmatched } = resolveUniverse({ committed: parsed.entries, watchlist: watched, exchange });
   const keep = new Set(rows.map((row) => row.cik));
   const wouldDelist = activeUniverse(db)
     .filter((row) => !keep.has(row.cik))

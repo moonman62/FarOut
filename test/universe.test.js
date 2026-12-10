@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { isBroadSector, sectorEtfFor } from "../src/config.js";
 import { openDb } from "../src/db.js";
 import { activeUniverse, getMetaValue, universeForPricing } from "../src/repo.js";
 import { parseUniverseFile, refreshUniverse } from "../src/universe.js";
@@ -55,6 +56,51 @@ test("the parser folds case, comments, blanks and duplicates and reports bad lin
   assert.equal(parsed.errors.length, 1);
   assert.equal(parsed.errors[0].line, 6);
   assert.match(parsed.errors[0].reason, /ticker/i);
+});
+
+test("the parser reads a broad sector from TICKER|sector lines and rejects an unknown one", () => {
+  const parsed = parseUniverseFile("AAPL|Information technology\nMSFT\nbbb|Energy\n");
+  assert.deepEqual(parsed.entries, [
+    { ticker: "AAPL", sector: "Information technology" },
+    { ticker: "MSFT", sector: null },
+    { ticker: "BBB", sector: "Energy" }
+  ]);
+  assert.deepEqual(parsed.errors, []);
+
+  const bad = parseUniverseFile("AAPL|Semiconductors\nMSFT|Health care\n");
+  assert.deepEqual(bad.tickers, ["MSFT"], "a bad sector drops only its own line");
+  assert.equal(bad.errors.length, 1);
+  assert.equal(bad.errors[0].line, 1);
+  assert.match(bad.errors[0].reason, /broad sector/i);
+});
+
+test("every committed ticker carries a known broad GICS sector with a mapped ETF", () => {
+  const parsed = parseUniverseFile(readFileSync(COMMITTED, "utf8"));
+  assert.deepEqual(parsed.errors, []);
+  assert.equal(parsed.entries.length, parsed.tickers.length);
+  for (const entry of parsed.entries) {
+    assert.ok(isBroadSector(entry.sector), `${entry.ticker} has no broad sector`);
+    assert.ok(sectorEtfFor(entry.sector), `${entry.ticker}'s sector has no ETF`);
+  }
+});
+
+test("a refresh persists the sector onto the resolved universe row", async () => {
+  const db = liveDb();
+  try {
+    await refreshUniverse(db, {
+      filePath: FIXTURE("universe-sectors.txt"),
+      transport: fakeExchange([1234, "Alpha Corp", "AAA", "Nasdaq"], [4321, "Beta Corp", "BBB", "NYSE"], [777, "Berkshire", "BRK.B", "NYSE"]),
+      now: NOW
+    });
+    const sectors = db.prepare("SELECT ticker, sector FROM universe ORDER BY ticker").all().map((row) => ({ ...row }));
+    assert.deepEqual(sectors, [
+      { ticker: "AAA", sector: "Information technology" },
+      { ticker: "BBB", sector: "Energy" },
+      { ticker: "BRK-B", sector: "Financials" }
+    ]);
+  } finally {
+    db.close();
+  }
 });
 
 test("refresh resolves tickers to padded CIKs and reports unmatched names", async () => {

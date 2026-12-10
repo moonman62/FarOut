@@ -96,6 +96,7 @@ export const KINDS = {
   open_market_buy:      { lens: "insiders",    halfLife: 21, expected: 0.06, label: "Open-market purchase" },
   open_market_sell:     { lens: "insiders",    halfLife: 21, expected: 0.06, label: "Open-market sale" },
   cluster_buy:          { lens: "insiders",    halfLife: 18, expected: 0.08, label: "Cluster insider buy" },
+  cluster_sell:         { lens: "insiders",    halfLife: 18, expected: 0.04, label: "Cluster insider sale" },
   plan_exit:            { lens: "insiders",    halfLife: 24, expected: 0.05, label: "10b5-1 plan exit" },
   option_exercise_hold: { lens: "insiders",    halfLife: 26, expected: 0.04, label: "Exercise and hold" },
 
@@ -180,13 +181,15 @@ export const AIX2 = {
 };
 
 /**
- * AIX-2 decay and expected moves. Purchases 21d/5%, sales 24d/4%, derived clusters 18d/5%.
- * Kinds outside this table (demo-only lenses) fall back to their `KINDS` entry.
+ * AIX-2 decay and expected moves. Purchases 21d/5%, sales 24d/4%, derived clusters 18d — 5% for a
+ * buy cluster, 4% for a sale cluster. Kinds outside this table (demo-only lenses) fall back to their
+ * `KINDS` entry.
  */
 export const AIX2_KINDS = {
   open_market_buy: { halfLife: 21, expected: 0.05 },
   open_market_sell: { halfLife: 24, expected: 0.04 },
   cluster_buy: { halfLife: 18, expected: 0.05 },
+  cluster_sell: { halfLife: 18, expected: 0.04 },
   plan_exit: { halfLife: 24, expected: 0.04 }
 };
 
@@ -196,6 +199,8 @@ export const RATE_LIMIT = { windowMs: 60_000, max: 120 };
 
 /** Live watchlist alerts fire at or above this derived strength (4 or 5 of 5). */
 export const ALERT_MIN_STRENGTH = 4;
+/** The strength at which an alert is `critical` rather than `high`. */
+export const ALERT_CRITICAL_STRENGTH = 5;
 
 /**
  * Paper ledger rules, pre-registered in ADR-0006 and never fitted to the data. A later change to
@@ -215,7 +220,8 @@ export const LEDGER = {
 /**
  * The pre-registered read of ADR-0006, exactly: five thresholds at 60 trading days, then the kill
  * clock at 120. `thin_sample` is where a number is too small to lean on and must say so; it never
- * changes the verdict, only the label.
+ * changes the verdict, only the label. `metric` names the number a threshold reads and `horizon`
+ * the cohort table it comes from, so the read is not pinned to the 5-day horizon.
  */
 export const LEDGER_SUCCESS = {
   window_days: 60,
@@ -223,27 +229,53 @@ export const LEDGER_SUCCESS = {
   thin_sample: 30,
   thin_drawdown_days: 20,
   thresholds: [
-    { id: "cohorts", label: "Closed 5-day cohorts", unit: "count", target: 150, comparator: ">=", horizon: 5 },
-    { id: "mean_excess", label: "Mean 5-day excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 },
-    { id: "hit_rate", label: "Hit rate", unit: "ratio", target: 0.52, comparator: ">=", horizon: 5 },
-    { id: "ic", label: "Information coefficient", unit: "ratio", target: 0.05, comparator: ">=", horizon: 5 },
-    { id: "portfolio_excess", label: "Portfolio excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 }
+    { id: "cohorts", label: "Closed 5-day cohorts", unit: "count", target: 150, comparator: ">=", metric: "cohorts", horizon: 5 },
+    { id: "mean_excess", label: "Mean 5-day excess after costs", unit: "ratio", target: 0, comparator: ">", metric: "mean_excess", horizon: 5 },
+    { id: "hit_rate", label: "Hit rate", unit: "ratio", target: 0.52, comparator: ">=", metric: "hit_rate", horizon: 5 },
+    { id: "ic", label: "Information coefficient", unit: "ratio", target: 0.05, comparator: ">=", metric: "ic", horizon: 5 },
+    { id: "portfolio_excess", label: "Portfolio excess after costs", unit: "ratio", target: 0, comparator: ">", metric: "portfolio_excess", horizon: 5 }
   ]
 };
 
 /**
- * Sector ETF secondary benchmark. Keys are lower-cased sector names; a name whose sector is not
- * mapped still gets the SPY leg and says the sector benchmark is missing.
+ * The eleven broad GICS sectors the committed universe is attributed with. Sector keys in
+ * `SECTOR_ETFS` are lower-cased; a name whose sector is not mapped still gets the SPY leg and says
+ * the sector benchmark is missing.
  */
+export const BROAD_SECTORS = [
+  "Information technology",
+  "Health care",
+  "Financials",
+  "Consumer discretionary",
+  "Consumer staples",
+  "Energy",
+  "Utilities",
+  "Industrials",
+  "Communication services",
+  "Real estate",
+  "Materials"
+];
+
 export const SECTOR_ETFS = {
-  "semiconductors": "SMH",
+  // Broad GICS sectors, the live universe's attribution.
+  "information technology": "XLK",
+  "health care": "XLV",
+  "financials": "XLF",
+  "consumer discretionary": "XLY",
+  "consumer staples": "XLP",
+  "energy": "XLE",
   "utilities": "XLU",
+  "industrials": "XLI",
+  "communication services": "XLC",
+  "real estate": "XLRE",
+  "materials": "XLB",
+  // Sub-industry keys the demo fixtures use.
+  "semiconductors": "SMH",
   "solar": "TAN",
   "biotechnology": "XBI",
   "electrical equipment": "XLI",
   "engineering & construction": "XLI",
   "machinery": "XLI",
-  "consumer staples": "XLP",
   "apparel": "XLY",
   "beverages": "XLP",
   "restaurants": "XLY",
@@ -253,6 +285,12 @@ export const SECTOR_ETFS = {
   "software": "XLK",
   "oil & gas": "XLE"
 };
+
+/** True when `sector` is one of the broad GICS sectors the committed universe may carry. */
+export function isBroadSector(sector) {
+  const value = String(sector ?? "").trim().toLowerCase();
+  return BROAD_SECTORS.some((broad) => broad.toLowerCase() === value);
+}
 
 /** The secondary benchmark for a sector, or null when the sector has no mapped ETF. */
 export function sectorEtfFor(sector) {
