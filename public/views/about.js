@@ -1,6 +1,7 @@
 import { el } from "../ui.js";
 
-export async function renderAbout() {
+export async function renderAbout(ctx) {
+  const demo = ctx.meta.demo;
   const p = (text) => el("p", {}, text);
   return el("div", { class: "prose" },
     el("p", { class: "eyebrow" }, "Why this exists"),
@@ -28,7 +29,9 @@ export async function renderAbout() {
     p("No execution, no charting suite, no intraday ticks, no portfolio P&L, no learned ranker. One sparkline is enough; the model stays auditable."),
 
     el("h2", {}, "The data"),
-    p("This build ships a deterministic synthetic universe over real US tickers, real form types and plausible SEC permalinks. Every payload says demo: true. Actor alpha is seeded history. The adapter contract in docs/DATA.md is what a live provider must satisfy; nothing in the schema or scoring assumes fixtures."),
+    p(demo
+      ? "This build ships a deterministic synthetic universe over real US tickers, real form types and plausible SEC permalinks. Every payload says demo: true. Actor alpha is seeded history. The adapter contract in docs/DATA.md is what a live provider must satisfy; nothing in the schema or scoring assumes fixtures."
+      : "This build reads live EDGAR Form 4 and 4/A filings for a committed liquid universe plus the watchlist. Signals link their accession and raw filing. Actor alpha starts at a role prior and learns from the paper ledger; early briefs say so in `unknowns`."),
     el("div", { style: { "margin-top": "18px" } },
       el("a", { class: "btn", href: "#/methodology" }, "Read the model"),
       " ",

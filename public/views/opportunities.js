@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { el, mount, aixDial, tierBadge, dirChip, chip, fmt, skeletonCards, empty, toast } from "../ui.js";
+import { el, mount, aixDial, tierBadge, dirChip, chip, fmt, skeletonCards, empty, liveEmpty, toast } from "../ui.js";
 
 export async function renderOpportunities(ctx) {
   const { query } = ctx;
@@ -63,7 +63,9 @@ export async function renderOpportunities(ctx) {
     countNote.textContent = `${data.total} ranked`;
     mount(grid);
     if (!data.items.length) {
-      mount(grid, empty("Nothing matches", "Loosen a filter or clear the search."));
+      mount(grid, ctx.meta.empty
+        ? liveEmpty(ctx.meta)
+        : empty("Nothing matches", "Loosen a filter or clear the search."));
       mount(more);
       return;
     }

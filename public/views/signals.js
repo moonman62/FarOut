@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { el, mount, chip, skeletonCards, empty } from "../ui.js";
+import { el, mount, chip, skeletonCards, empty, liveEmpty } from "../ui.js";
 import { signalCard } from "./signal-card.js";
 
 export async function renderSignals(ctx) {
@@ -50,7 +50,11 @@ export async function renderSignals(ctx) {
   async function load() {
     const data = await api.signals(state);
     mount(list);
-    if (!data.items.length) return mount(list, empty("No signals here", "Try a broader lens or lower the strength floor."));
+    if (!data.items.length) {
+      return mount(list, ctx.meta.empty
+        ? liveEmpty(ctx.meta, "No live signals yet")
+        : empty("No signals here", "Try a broader lens or lower the strength floor."));
+    }
     for (const s of data.items) list.append(signalCard(s));
     mount(more, data.items.length === state.limit
       ? el("button", { class: "btn", onclick: () => { state.limit += 30; load(); } }, "Load more")

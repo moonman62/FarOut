@@ -51,12 +51,13 @@ export async function renderMethodology(ctx) {
 
     h2("Known limits"),
     el("ul", {},
-      el("li", {}, "Actor α is seeded fixture history, not a live track record."),
+      el("li", {}, meta.demo ? "Actor α is seeded fixture history, not a live track record." : "Actor α is shrunk toward a role prior and is thin until cohorts accumulate."),
       el("li", {}, "Expected-move constants are coarse and not sector-adjusted."),
-      el("li", {}, "Crowding is assigned by the fixtures or adapter, not measured from coverage feeds."),
+      el("li", {}, meta.demo ? "Crowding is assigned by the fixtures or adapter, not measured from coverage feeds." : "Crowding is inferred from realized drift and repeat filings, not a coverage feed."),
       el("li", {}, "Three funds in the same name count as three actors; no correlation clustering yet."),
       el("li", {}, "Scores compare within this universe only.")),
     p("The full weight table lives in ", code("src/config.js"), "; the prose here is generated from the same constants you see at runtime."),
-    el("p", { class: "mono small" }, "Methodology version: ", meta.methodology_version, " · demo: ", String(meta.demo))
+    el("p", { class: "mono small" }, "Methodology version: ", meta.methodology_version,
+      " · source: ", meta.source, " · as of: ", meta.as_of ?? "awaiting first ingest")
   );
 }

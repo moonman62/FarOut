@@ -1,5 +1,5 @@
 import { bootstrap, api } from "./api.js";
-import { el, mount, toast, footer } from "./ui.js";
+import { el, mount, toast, footer, fmt } from "./ui.js";
 import { renderOpportunities } from "./views/opportunities.js";
 import { renderSignals } from "./views/signals.js";
 import { renderIssuer } from "./views/issuer.js";
@@ -29,6 +29,13 @@ const NAV = [
   ["About", "about", "?"]
 ];
 
+function banner(data) {
+  if (data.demo) return el("span", { class: "demo-banner" }, "Demo data · synthetic events");
+  const asOf = data.as_of ? fmt.stamp(data.as_of) : "awaiting first ingest";
+  return el("span", { class: "live-banner", title: "Live EDGAR Form 4 desk" },
+    el("span", { class: "live-dot", "aria-hidden": "true" }), "Live · ", asOf);
+}
+
 function shell() {
   nav = el("nav", { class: "nav", "aria-label": "Desk sections" },
     NAV.map(([label, route, key]) => el("a", {
@@ -50,7 +57,7 @@ function shell() {
   });
 
   const top = el("header", { class: "topbar" },
-    el("span", { class: "demo-banner" }, "Demo data · synthetic events"),
+    banner(meta),
     el("div", { class: "search-wrap" }, el("span", { class: "search-icon", "aria-hidden": "true" }, "⌕"), search),
     el("div", { class: "topbar-right" },
       el("a", { class: "icon-btn", href: "#/alerts", "aria-label": "Alerts" }, "!", alertDot),
@@ -68,7 +75,8 @@ function shell() {
     nav,
     el("div", { class: "rail-foot" },
       el("div", {}, meta.counts.issuers, " issuers · ", meta.counts.signals, " signals"),
-      el("div", { class: "demo-flag" }, meta.methodology_version, " · demo"),
+      el("div", { class: "demo-flag" }, meta.methodology_version, " · ", meta.source),
+      meta.as_of ? el("div", {}, "as of ", fmt.stamp(meta.as_of)) : null,
       el("a", { href: "#/methodology" }, "How scoring works"))
   );
 
@@ -161,7 +169,7 @@ async function route() {
   mount(content, el("div", { class: "skeleton", style: { height: "80px" } }));
   try {
     const view = await hit.route.view(ctx);
-    mount(content, view, footer());
+    mount(content, view, footer(meta));
     content.focus({ preventScroll: true });
     window.scrollTo({ top: 0 });
   } catch (err) {
@@ -170,7 +178,7 @@ async function route() {
         el("b", {}, "The desk did not answer"),
         el("p", { class: "small" }, err.message),
         el("button", { class: "btn", onclick: () => route() }, "Retry")),
-      footer());
+      footer(meta));
   }
   if (hit.route.pattern[0] !== "alerts") refreshAlerts();
 }
@@ -180,7 +188,7 @@ async function main() {
     const boot = await bootstrap();
     meta = await api.meta();
     shell();
-    if (boot.demo) document.documentElement.dataset.demo = "true";
+    document.documentElement.dataset.mode = boot.demo ? "demo" : "live";
     route();
     window.addEventListener("hashchange", route);
     document.addEventListener("keydown", (e) => {

@@ -36,6 +36,7 @@ async function call(base, path, { method = "GET", body } = {}) {
 }
 
 async function stop(server, db) {
+  server.closeAllConnections?.();
   await new Promise((resolve) => server.close(resolve));
   db.close();
 }
@@ -331,6 +332,23 @@ test("FAROUT_MODE=live boots a fresh live database instead of refusing", async (
   }
 });
 
+test("the SPA ships a live banner and an ingest empty state", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    const app = await (await fetch(`${base}/app.js`)).text();
+    assert.match(app, /live-banner/);
+    assert.match(app, /awaiting first ingest/);
+    assert.match(app, /dataset\.mode/);
+    const ui = await (await fetch(`${base}/ui.js`)).text();
+    assert.match(ui, /liveEmpty/);
+    const css = await (await fetch(`${base}/styles.css`)).text();
+    assert.match(css, /\.live-banner/);
+  } finally {
+    await stop(server, db);
+  }
+});
+
 async function waitFor(read, diagnostics = () => "", timeout = 10_000) {
   const started = Date.now();
   while (Date.now() - started < timeout) {
@@ -342,6 +360,4 @@ async function waitFor(read, diagnostics = () => "", timeout = 10_000) {
 }
 
 const readKey = (path) => readFileSync(path, "utf8").trim();
-
-
 
