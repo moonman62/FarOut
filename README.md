@@ -39,6 +39,13 @@ pnpm universe:dry   # validate and report; writes nothing
 pnpm universe       # write, and mark vanished names delisted
 ```
 
+Then run the nightly pass by hand, or dry-run it first:
+
+```bash
+pnpm ingest:dry     # list what would be fetched; writes nothing
+pnpm ingest         # fetch, parse and store new Form 4s for the active universe + watchlist
+```
+
 ![Opportunities](shots/dashboard.png)
 
 ## What is here

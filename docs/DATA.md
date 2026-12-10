@@ -86,6 +86,16 @@ Rejection codes are stable and land on the inbox row: `missing_accession`, `abse
 
 Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed S&P 500 plus Nasdaq-100 membership snapshot with provenance in its header. Tickers are data; CIK is identity after `pnpm universe` resolves them through the official `company_tickers_exchange.json`. The watchlist is folded in even outside the committed file. A name that leaves the exchange file is marked `delisted_at` and kept; `activeUniverse`/`universeForPricing` are the only row sets a discovery or price pass should use, so a delisted symbol never carries a stale close forward. `pnpm universe:dry` validates and reports unmatched names without writing.
 
+## Filing discovery
+
+`pnpm ingest` is one polite pass over the resolved active universe plus the watchlist. `pnpm ingest:dry` runs the same window, prints every filing it would fetch, and writes nothing except the dry-run record. A scheduled run exits before any transport call on a weekend or New York exchange holiday and records a `skipped` run with the reason.
+
+The transport is `src/sec.js`. It declares `User-Agent: FarOut/0.2 (personal desk; <contact>)` on every request, paces one request per second, and backs off exponentially on 403/429 and 5xx. Discovery is the documented `data.sec.gov/submissions/CIK##########.json`, filtered to forms `4` and `4/A` with an `acceptanceDateTime` strictly past the issuer's cursor. With no cursor the window is the last seven days, so downtime heals without turning a manual run into a backfill. One request per issuer per run; the accession directory is fetched only for a filing that is actually new.
+
+Every fetched accession is stored in `filings_inbox` exactly once and its signal rows are keyed by `(accession, table, row_index)`, so a rerun never duplicates. The cursor advances only after the filing is stored or rejected. A 403/404 on the accession is recorded as a tolerated rejection; a transport failure stops that issuer and leaves its cursor alone. Raw XML is written under `data/raw/<accession>.xml` (retained 90 days per ADR-0005) and its path is recorded on the signal and inbox row.
+
+`GET /api/v1/ingest/status` exposes the last run, the last success, per-state filing counts, live signal count, run counts and the current errors. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only.
+
 ## Fixture generation
 
 `scripts/seed.js` uses mulberry32 with seed `0xFAR0UT` (numeric `20261210`). Given the same seed and date anchor it produces the same universe and signals. Price series are random walks anchored to the fixture price with per-issuer volatility. Nothing in the fixtures claims real events; the UI banner and `meta.demo` say so.

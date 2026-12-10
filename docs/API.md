@@ -26,6 +26,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/actors/:id` | profile + recent signals |
 | GET | `/api/v1/alerts` | `unread_only`, `limit` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
+| GET | `/api/v1/ingest/status` | last run, last success, filing/signal/run counts, current errors |
 
 ## Writes (JSON body; local, no keys beyond the API key)
 
@@ -54,6 +55,10 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 `{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, methodology_version, demo, source, as_of }`.
 
 `facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. Briefs are for reasoning assistance, not advice.
+
+## Ingest status object
+
+`{ last_run, last_success, running, stale_running, counts, errors[], source, as_of, demo }`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error }` and `status` is `running|ok|partial|failed|skipped`. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. `running` is false once a run has been `running` longer than an hour (`stale_running` true). A dry run is recorded with `dry_run: true` and zero fetch/store counts.
 
 ## Agent guidance
 

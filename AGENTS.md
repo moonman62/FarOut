@@ -9,9 +9,11 @@ pnpm test
 pnpm smoke
 pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
 pnpm universe:dry # the same without writing
+pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist
+pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing
 ```
 
-Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only.
+Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only. A scheduled ingest exits before any SEC call on a weekend or exchange holiday; `--date=YYYY-MM-DD` pretends it is that New York day.
 
 `FAROUT_MODE=live` selects `data/live.db`, the live banner and an empty desk until `pnpm ingest` runs. Live and demo never share rows. `FAROUT_DB` overrides the path when set. Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
 
