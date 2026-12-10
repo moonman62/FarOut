@@ -61,7 +61,7 @@ function llms(version) {
   return `# ${APP_NAME}
 ${APP_TAGLINE}
 
-Local information-asymmetry desk for US equities. \`FAROUT_MODE=live\` serves real EDGAR Form 4 data from a separate database; demo is the default and is synthetic. Every payload carries \`source\`, \`as_of\` and \`demo\`.
+Local information-asymmetry desk for US equities. Live is the default: \`FAROUT_MODE=live\` serves real EDGAR Form 4 data from its own database, and \`FAROUT_MODE=demo\` selects the synthetic fixture desk explicitly. Every payload carries \`source\`, \`as_of\` and \`demo\`.
 
 Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
 Methodology: ${version} (docs/SCORING.md).

@@ -31,6 +31,7 @@ AI agent (JSON + API key) ─┘
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
 - `src/company-index.js` — pure parsing of the daily company index and its JSON fallback; the post-submissions safety net.
 - `src/run-daily.js` — the single-flight ingest job: cheap exit, discovery, store, cursor, run record.
+- `src/ingest.js` — the `pnpm ingest` entry: option parsing, contact check, transport wiring, dry run, resume and exit code.
 - `src/ingest-status.js` — health payload: health, last run, last success, last bad night, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
@@ -39,6 +40,7 @@ AI agent (JSON + API key) ─┘
 - `src/contact.js` — the single declared SEC contact and its User-Agent; jobs refuse before any network call while unset.
 - `src/backfill.js` — pure twelve-month window and submissions-history page selection.
 - `src/run-backfill.js` — the manual calibration backfill: per-issuer page resume, chunked history pricing, no ledger rows.
+- `src/backfill-notes.js` — writes the calibration run's operator notes, including the recorded biases.
 - `src/calibration.js` — role evidence, the pre-go-live calibration read and the recorded survivorship/amendment biases.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
 - `src/auth.js` — API key check, loopback bootstrap, rate limit.
