@@ -153,7 +153,9 @@ Daily order is fixed: append corrections, fill entries and close horizons on the
 - Unpriced: a missing entry close waits for a settled day and then marks the row `unpriced` with a reason and no fill. A missing exit close does the same. Unpriced rows never enter metrics and never receive an outcome.
 - Horizons are exact trading sessions (`addTradingDays`); a result (`outcomes`) exists only after the exit close is in the cache.
 - Append-only: fills and exits are written once. When a 4/A supersedes or a deletion withdraws the source row, the ledger appends a `ledger_events` row (`cohort_superseded`, `cohort_withdrawn`, and the position equivalents) and records the marker; the recorded fill is untouched. Metrics count superseded cohorts and report the count.
-- `ledgerMetrics` is the engine read: mean/median excess, hit rate, information coefficient of AIX against forward excess with its pair count, and paper max drawdown per book from a marked equity curve. Ticket 09 turns it into the 60-day success read.
+- `ledgerMetrics` is the engine read: mean/median excess, hit rate, information coefficient of AIX against forward excess with its pair count, and paper max drawdown per book from a marked equity curve.
+
+`ledgerSummary`/`ledgerBooks`/`ledgerCohorts` (`src/ledger-read.js`) are the read model behind `/api/v1/ledger*` and the Ledger page. `LEDGER_SUCCESS` holds ADR-0006's five read thresholds verbatim, the thin-sample floors and the 120-day kill clock; a thin label never hides a value. Lists keep `open`, `closed`, `unpriced` and `superseded` state explicit, and unpriced rows stay out of metrics. `ingestStatus` reports `health` and `last_bad_night`; a `partial` run, which is how a ledger-stage failure surfaces, is never counted as the last success.
 
 Correctness rules: build only from current (`superseded_by` and `withdrawn_at` null) live rows; issuer returns use `returnBetween` and values use `marketValue`, so splits cannot corrupt a result; benchmark symbols and held delisted tickers join the active universe in the price pass.
 

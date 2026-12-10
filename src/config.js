@@ -197,6 +197,25 @@ export const LEDGER = {
 };
 
 /**
+ * The pre-registered read of ADR-0006, exactly: five thresholds at 60 trading days, then the kill
+ * clock at 120. `thin_sample` is where a number is too small to lean on and must say so; it never
+ * changes the verdict, only the label.
+ */
+export const LEDGER_SUCCESS = {
+  window_days: 60,
+  kill_days: 120,
+  thin_sample: 30,
+  thin_drawdown_days: 20,
+  thresholds: [
+    { id: "cohorts", label: "Closed 5-day cohorts", unit: "count", target: 150, comparator: ">=", horizon: 5 },
+    { id: "mean_excess", label: "Mean 5-day excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 },
+    { id: "hit_rate", label: "Hit rate", unit: "ratio", target: 0.52, comparator: ">=", horizon: 5 },
+    { id: "ic", label: "Information coefficient", unit: "ratio", target: 0.05, comparator: ">=", horizon: 5 },
+    { id: "portfolio_excess", label: "Portfolio excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 }
+  ]
+};
+
+/**
  * Sector ETF secondary benchmark. Keys are lower-cased sector names; a name whose sector is not
  * mapped still gets the SPY leg and says the sector benchmark is missing.
  */
