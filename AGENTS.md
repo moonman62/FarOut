@@ -32,3 +32,18 @@ Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are n
 - Bind loopback. Never log the API key.
 - Keep the demo disclaimer in `meta`, page footer and briefs.
 - `pnpm test` must pass before commit; the suite covers scoring invariants, API contracts, seed integrity and path traversal.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are markdown files under `.scratch/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Five canonical roles, label strings unchanged. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context. Glossary at `GLOSSARY.md`, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
