@@ -1,4 +1,4 @@
-import { test } from "node:test";
+﻿import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,7 @@ const shell = process.platform === "win32"
 
 const hasShell = shell.status === 0;
 const skip = hasShell ? false : "Windows PowerShell is not available";
-const run = (name, args) => spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-File", script(name), ...args], {
+const run = (name, args) => spawnSync("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script(name), ...args], {
   cwd: root, encoding: "utf8"
 });
 
