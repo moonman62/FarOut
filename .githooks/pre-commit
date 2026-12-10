@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fast gate before every commit: syntax and the full suite.
+pnpm check

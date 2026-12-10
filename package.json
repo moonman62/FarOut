@@ -29,6 +29,10 @@
     "ledger": "node --disable-warning=ExperimentalWarning scripts/ledger-read.js",
     "filings:retry": "node --disable-warning=ExperimentalWarning scripts/filings-retry.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
+    "check": "node scripts/check-syntax.js && node --disable-warning=ExperimentalWarning --test",
+    "ui:probe": "node --disable-warning=ExperimentalWarning scripts/ui-probe.js",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   }
 }
+
+
