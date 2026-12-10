@@ -52,6 +52,8 @@ Terms are normative. Code must use these names.
 | **Information coefficient (IC)** | Rank correlation between AIX and forward excess return. |
 | **Ingest cursor** | Last successfully processed accession per issuer; bounds catch-up. |
 | **Ingest universe** | The committed ~500 liquid tickers plus the watchlist that ingest polls. |
+| **Universe refresh** | Resolving the committed ticker file plus the watchlist to CIKs through the official exchange file, with a no-write dry run. |
+| **Delisted** | A universe CIK that left the official exchange file. Kept for history; excluded from discovery and price fetches. |
 | **Desk note** | Human-authored note with provenance and confidence, attached to an issuer. |
 | **Watchlist** | Locally tracked issuers; new signals create alerts. |
 | **Adapter** | Module mapping one provider's payloads onto the signal contract. |

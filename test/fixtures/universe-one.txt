@@ -1,0 +1,2 @@
+# One-name fixture used to force a delisting.
+AAA

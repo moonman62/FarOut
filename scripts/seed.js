@@ -306,7 +306,7 @@ export function seed(db, { now = NOW } = {}) {
   const rowsSeen = [];
 
   transaction(db, () => {
-    for (const table of ["alerts", "watchlist", "notes", "signals", "price_points", "issuers", "actors", "meta"]) {
+    for (const table of ["alerts", "watchlist", "notes", "signals", "price_points", "universe", "issuers", "actors", "meta"]) {
       db.exec(`DELETE FROM ${table}`);
     }
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('signals','notes','alerts')");

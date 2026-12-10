@@ -75,6 +75,12 @@ function shell() {
     nav,
     el("div", { class: "rail-foot" },
       el("div", {}, meta.counts.issuers, " issuers · ", meta.counts.signals, " signals"),
+      meta.universe.total
+        ? el("div", {}, meta.universe.active, " active · ", meta.universe.delisted, " delisted")
+        : null,
+      meta.universe.last_refresh_at
+        ? el("div", {}, "universe refreshed ", fmt.stamp(meta.universe.last_refresh_at))
+        : meta.source === "live" ? el("div", {}, "universe not refreshed") : null,
       el("div", { class: "demo-flag" }, meta.methodology_version, " · ", meta.source),
       meta.as_of ? el("div", {}, "as of ", fmt.stamp(meta.as_of)) : null,
       el("a", { href: "#/methodology" }, "How scoring works"))

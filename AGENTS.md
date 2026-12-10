@@ -7,7 +7,11 @@ pnpm seed         # demo fixtures into data/farout.db
 pnpm start        # http://127.0.0.1:8787 (demo default)
 pnpm test
 pnpm smoke
+pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
+pnpm universe:dry # the same without writing
 ```
+
+Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only.
 
 `FAROUT_MODE=live` selects `data/live.db`, the live banner and an empty desk until `pnpm ingest` runs. Live and demo never share rows. `FAROUT_DB` overrides the path when set. Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
 
