@@ -1,10 +1,56 @@
-# Scoring model — v1
+# Scoring model
 
-All constants live in `src/config.js` and are exported with the methodology version `aix-1`. Scores are deterministic given rows and `now`. Bounds are clamped.
+Two versions exist. **Live mode uses `aix-2`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
+
+## AIX-2 (live, current)
+
+All constants live in `src/config.js`; every multiplier is reported in `components` and every payload carries `methodology_version: "aix-2"`.
+
+### Strength, derived not supplied
+
+Base 1–5 by transaction value: `< $50k` 1, `$50k–$150k` 2, `$150k–$500k` 3, `$500k–$2M` 4, `> $2M` 5. Then `+1` for an open-market purchase by CEO, CFO or 10% owner; `−1` for any sale; `−1` for a flagged 10b5-1 sale; `+1` when at least three same-direction filings hit the issuer within five trading days. Clamp 1–5. A derived cluster takes kind `cluster_buy` with a floor of 4.
+
+### Crowding, inferred
+
+```
+crowding = clamp(0.10 + 0.45 × min(1, realized / expected) + 0.10 × max(0, same_direction_filings_30d − 1), 0.05, 0.95)
+```
+
+No coverage feed is assumed. A move already made and a crowded tape both raise it.
+
+### Actor alpha, learned
+
+```
+posterior = (n × empirical + 20 × role_prior) / (n + 20)
+empirical = direction-signed 20-day cohort hit rate for that actor
+role_prior = CEO .65, CFO .55, director .50, 10% owner .60
+```
+
+Usable at `n ≥ 5`; clamp 0.15–0.90. Before five cohorts the posterior is the prior with a shrinking influence.
+
+### Decay and expected moves
+
+Half-lives: `open_market_buy` 21d, `open_market_sell` 24d, `cluster_buy` 18d, `plan_exit` 24d. Expected moves: purchases 5%, sales 4%.
+
+The aggregation, corroboration, confidence and tier formulas are unchanged from AIX-1 below, except that crowding and alpha arrive from the definitions above.
+
+### Live additions
+
+- Every payload carries `source: "live"` and `as_of`.
+- A signal with no usable price at disclosure enters history but not the index until priced.
+- Amendments recompute the affected signal; the superseded row is retained with `superseded_by`.
+
+---
+
+## AIX-1 (fixtures, retained)
+
+
+## AIX-1 per-signal quality
+
+All AIX-1 constants live in `src/config.js` and are exported with the methodology version `aix-1`. Scores are deterministic given rows and `now`. Bounds are clamped.
 
 The model answers one question: **how much credible, still-unexploited asymmetry exists in this issuer right now?**
 
-## Per-signal quality
 
 ```
 reliability   = 0.35 + 0.65 × actor.alpha          (actor-backed signals)
