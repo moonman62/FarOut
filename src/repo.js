@@ -1,5 +1,6 @@
 // All SQL lives here. Routes never compose SQL.
 
+import { METHODOLOGY_VERSION } from "./config.js";
 import { clamp } from "./scoring.js";
 
 const mapIssuer = (r) => ({
@@ -41,6 +42,17 @@ export function getMetaValue(db, key) {
 
 export function setMetaValue(db, key, value) {
   db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+}
+
+/** Every response's provenance comes from the selected database, never a constant. */
+export function dataMeta(db) {
+  const demo = (getMetaValue(db, "demo") ?? "true") === "true";
+  return {
+    demo,
+    source: getMetaValue(db, "source") ?? (demo ? "demo" : "live"),
+    as_of: getMetaValue(db, "as_of") || null,
+    methodology_version: getMetaValue(db, "methodology_version") ?? METHODOLOGY_VERSION
+  };
 }
 
 export function countIssuers(db) {

@@ -1,6 +1,6 @@
-import { APP_NAME, APP_TAGLINE, KINDS, LENSES, METHODOLOGY_VERSION, TIERS, RATE_LIMIT } from "../config.js";
+import { APP_NAME, APP_TAGLINE, KINDS, LENSES, RATE_LIMIT, TIERS } from "../config.js";
 import { currentKey, isLoopback } from "../auth.js";
-import { countIssuers, countSignals, sectors } from "../repo.js";
+import { countIssuers, countSignals, dataMeta, sectors } from "../repo.js";
 import { sendJson, sendText, sendError } from "../http.js";
 
 export function register(router) {
@@ -8,20 +8,21 @@ export function register(router) {
     if (!isLoopback(req)) return sendError(res, 403, "loopback_only", "Key bootstrap is available on loopback only.");
     sendJson(res, 200, {
       api_key: currentKey(),
-      demo: true,
-      methodology_version: METHODOLOGY_VERSION,
+      ...dataMeta(db),
       seeded_at: db.prepare("SELECT value FROM meta WHERE key='seeded_at'").get()?.value ?? null
     });
   });
 
-  router.get("/health", ({ res }) => sendJson(res, 200, { ok: true }));
+  router.get("/health", ({ res, db }) => sendJson(res, 200, { ok: true, ...dataMeta(db) }));
 
   router.get("/api/v1/meta", ({ res, db }) => {
+    const data = dataMeta(db);
+    const counts = { issuers: countIssuers(db), signals: countSignals(db) };
+    const empty = data.source === "live" && counts.issuers === 0 && counts.signals === 0;
     sendJson(res, 200, {
       app: APP_NAME,
       tagline: APP_TAGLINE,
-      demo: true,
-      methodology_version: METHODOLOGY_VERSION,
+      ...data,
       rate_limit: `${RATE_LIMIT.max}/${RATE_LIMIT.windowMs / 1000}s`,
       lenses: Object.entries(LENSES).map(([id, l]) => ({ id, ...l })),
       kinds: Object.entries(KINDS).map(([id, k]) => ({
@@ -29,12 +30,22 @@ export function register(router) {
       })),
       tiers: TIERS,
       sectors: sectors(db),
-      counts: { issuers: countIssuers(db), signals: countSignals(db) },
-      disclaimers: [
-        "Synthetic demo events on real tickers. Not investment advice.",
-        "Scores describe unexploited informed activity, not future prices.",
-        "Actor alpha is seeded history, not live performance."
-      ]
+      counts,
+      empty,
+      ingest_hint: empty
+        ? "The live desk has no filings yet. Run `pnpm ingest` to poll EDGAR for the committed universe, then reload."
+        : null,
+      disclaimers: data.demo
+        ? [
+            "Synthetic demo events on real tickers. Not investment advice.",
+            "Scores describe unexploited informed activity, not future prices.",
+            "Actor alpha is seeded history, not live performance."
+          ]
+        : [
+            "Live EDGAR Form 4 activity on a bounded universe. Not investment advice.",
+            "Scores describe unexploited informed activity, not future prices.",
+            "Actor alpha learns from the paper ledger and is thin early."
+          ]
     });
   });
 
