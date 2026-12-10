@@ -204,7 +204,10 @@ export async function runDaily(db, {
     }
   }
 
-  const failed = report.errors.length && report.errors.length === report.issuers_polled;
+  // A ledger failure is reported but never counted as an issuer failure: the ingest itself may
+  // still have been complete.
+  const issuerErrors = report.errors.filter((error) => error.cik !== "ledger").length;
+  const failed = issuerErrors > 0 && issuerErrors === report.issuers_polled;
   const errorText = report.errors.length
     ? report.errors.map((e) => `${e.ticker ?? "issuer"} (${e.cik}): ${e.message}`).join("; ").slice(0, 2000)
     : null;

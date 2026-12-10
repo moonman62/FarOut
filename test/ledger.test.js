@@ -361,6 +361,49 @@ test("outcomes carry excess against SPY and the sector ETF plus drawdown and IC"
   }
 });
 
+test("the engine read reports IC, hit rate and drawdown over closed rows only", async () => {
+  const db = liveDb();
+  try {
+    const stamp = NOW.toISOString();
+    for (const day of [DAY, "2026-12-11", "2026-12-18"]) {
+      db.prepare("INSERT INTO ledger_days(d, created_at, rules_version) VALUES(?,?,'ledger-1')").run(day, stamp);
+    }
+    // Two closed cohorts with opposite excess: AIX ranks against the outcome, IC = -1.
+    for (const [ticker, aix, excess] of [["AAA", 60, 0.05], ["BBB", 90, -0.02]]) {
+      db.prepare(`INSERT INTO cohorts(row_key, ticker, direction, kind, observed_at, entry_date,
+        entry_close, horizon_days, exit_date, exit_close, state, created_at, aix, excess_return,
+        rules_version) VALUES(?,?,'bullish','open_market_buy',?,?,100,5,?,110,'closed',?,?,?,'ledger-1')`)
+        .run(`rk-${ticker}`, ticker, DAY, DAY, "2026-12-18", stamp, aix, excess);
+    }
+    db.prepare(`INSERT INTO cohorts(row_key, ticker, direction, kind, observed_at, entry_date,
+      entry_close, horizon_days, state, created_at, excess_return, rules_version)
+      VALUES('rk-CCC','CCC','bullish','open_market_buy',?,?,NULL,5,'unpriced',?,0.9,'ledger-1')`)
+      .run(DAY, DAY, stamp);
+
+    // One winning and one losing long position on one book: the curve has a drawdown.
+    db.prepare("INSERT INTO paper_books(d, side, rules_version, created_at) VALUES(?, 'long', 'ledger-1', ?)").run(DAY, stamp);
+    const bookId = db.prepare("SELECT id FROM paper_books").get().id;
+    for (const [ticker, exitClose, excess] of [["AAA", 110, 0.08], ["BBB", 90, -0.12]]) {
+      db.prepare(`INSERT INTO paper_positions(book_id, ticker, rank, aix, direction, entry_date,
+        entry_close, horizon_days, exit_date, exit_close, state, created_at, excess_return,
+        issuer_return, rules_version) VALUES(?,?,1,90,'bullish',?,100,5,?,?,'closed',?,?,?,'ledger-1')`)
+        .run(bookId, ticker, DAY, "2026-12-18", exitClose, stamp, excess, exitClose / 100 - 1);
+      db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES(?,?,?,?)").run(ticker, DAY, 100, stamp);
+      db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES(?,?,?,?)").run(ticker, "2026-12-18", exitClose, stamp);
+    }
+
+    const metrics = ledgerMetrics(db);
+    assert.equal(metrics.cohorts[5].n, 2, "the unpriced cohort is excluded");
+    assert.equal(metrics.cohorts[5].hit_rate, 0.5);
+    assert.equal(metrics.cohorts[5].ic, -1);
+    assert.equal(metrics.cohorts[5].ic_n, 2);
+    assert.ok(metrics.books.long.drawdown > 0);
+    assert.ok(metrics.books.long.n === 2);
+  } finally {
+    db.close();
+  }
+});
+
 test("the demo desk stays out of the ledger", async () => {
   const db = openDb(":memory:");
   try {

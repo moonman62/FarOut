@@ -121,7 +121,7 @@ function closeRow(db, row, day, { kind }) {
     issuer_return: issuerReturn,
     benchmark_return: benchmarkReturn,
     excess_return: excess,
-    hit: hit(excess),
+    hit: excess == null ? null : hit(excess),
     benchmark_symbol: row.benchmark_symbol ?? null,
     sector_symbol: row.sector_symbol ?? null,
     sector_return: sectorReturn,

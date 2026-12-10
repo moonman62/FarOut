@@ -105,8 +105,7 @@ export function marketClosedReason(now) {
 
 /* ------------------------------------------------- ledger scheduling */
 
-const DAY = 86_400_000;
-const addDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + DAY).toISOString().slice(0, 10);
+const addDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
 
 /** A regular trading session: a weekday that is not an observed exchange holiday. */
 export function isTradingDay(day) {
