@@ -82,7 +82,9 @@ CREATE TABLE IF NOT EXISTS signals (
   price_usd REAL,
   value_usd REAL,
   price_fallback INTEGER NOT NULL DEFAULT 0,
-  ingest_run_id INTEGER REFERENCES ingest_runs(id) ON DELETE SET NULL,
+  -- Bare integers: the runtime migration adds these to older tables without an FK, so a fresh
+  -- schema must not enforce one either.
+  ingest_run_id INTEGER,
   raw_pruned_at TEXT,
   calibration INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1)),
   calibration_run INTEGER,
@@ -125,7 +127,7 @@ CREATE TABLE IF NOT EXISTS alerts (
   count INTEGER NOT NULL DEFAULT 1,
   source_url TEXT,
   amends_accession TEXT,
-  run_id INTEGER REFERENCES ingest_runs(id) ON DELETE SET NULL
+  run_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_unread ON alerts(read_at, created_at DESC);
 -- The one-alert-per-(ticker, day) guard lives in db.js, after an older table has gained `day`.
