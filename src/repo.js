@@ -1,7 +1,7 @@
 // All SQL lives here. Routes never compose SQL.
 
-import { METHODOLOGY_VERSION } from "./config.js";
-import { clamp } from "./scoring.js";
+import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
+import { clamp, entryPrice, isPriced } from "./scoring.js";
 
 const mapIssuer = (r) => ({
   ticker: r.ticker, name: r.name, sector: r.sector, industry: r.industry, cik: r.cik,
@@ -31,6 +31,9 @@ const mapSignal = (r) => ({
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
   shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
   price_fallback: Boolean(r.price_fallback),
+  entry_price: entryPrice(r),
+  raw_entry_price: entryPrice(r),
+  priced: isPriced({ ...r, source: r.source ?? "demo" }),
   lag_days: r.informed_at && r.observed_at
     ? Math.max(0, Math.round((Date.parse(r.observed_at) - Date.parse(r.informed_at)) / 86_400_000))
     : 0,
@@ -60,7 +63,7 @@ export function dataMeta(db) {
     demo,
     source: getMetaValue(db, "source") ?? (demo ? "demo" : "live"),
     as_of: getMetaValue(db, "as_of") || null,
-    methodology_version: getMetaValue(db, "methodology_version") ?? METHODOLOGY_VERSION
+    methodology_version: getMetaValue(db, "methodology_version") ?? (demo ? METHODOLOGY_VERSION : LIVE_METHODOLOGY_VERSION)
   };
 }
 
@@ -78,16 +81,56 @@ export function listIssuers(db, { q, sector, limit = 50, offset = 0 } = {}) {
   if (q) { where.push("(ticker LIKE ? OR name LIKE ?)"); params.push(`%${q}%`, `%${q}%`); }
   if (sector) { where.push("sector = ?"); params.push(sector); }
   const sql = `SELECT * FROM issuers ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ticker LIMIT ? OFFSET ?`;
-  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map(mapIssuer);
+  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map((row) => withPriceNow(db, mapIssuer(row)));
 }
 
 export function getIssuer(db, ticker) {
   const row = db.prepare("SELECT * FROM issuers WHERE ticker = ?").get(String(ticker).toUpperCase());
-  return row ? mapIssuer(row) : null;
+  return row ? withPriceNow(db, mapIssuer(row)) : null;
 }
 
 export function allIssuers(db) {
-  return db.prepare("SELECT * FROM issuers ORDER BY ticker").all().map(mapIssuer);
+  return db.prepare("SELECT * FROM issuers ORDER BY ticker").all().map((row) => withPriceNow(db, mapIssuer(row)));
+}
+
+/** Latest cached close, or null when the name has never printed one. */
+export function latestClose(db, ticker, onOrBefore = null) {
+  const symbol = String(ticker).toUpperCase();
+  const row = onOrBefore
+    ? db.prepare("SELECT close FROM price_bars WHERE ticker = ? AND d <= ? ORDER BY d DESC LIMIT 1").get(symbol, onOrBefore)
+    : db.prepare("SELECT close FROM price_bars WHERE ticker = ? ORDER BY d DESC LIMIT 1").get(symbol);
+  return row?.close ?? null;
+}
+
+/**
+ * A live issuer row keeps its price at 0; the current close comes from the cache. Demo rows keep
+ * their authored price. `price_now` is what scoring reads, so drift works on both desks.
+ */
+function withPriceNow(db, issuer) {
+  if (!issuer) return issuer;
+  return { ...issuer, price_now: issuer.price > 0 ? issuer.price : latestClose(db, issuer.ticker) ?? 0 };
+}
+
+/**
+ * Split-adjust the disclosure prices of a live row so drift compares today's close with a
+ * like-for-like price. The stored share count and value are already split-invariant, so only the
+ * prices move; `raw_entry_price` keeps the reported figure for value derivation.
+ */
+function withAdjustedPrices(db, signal) {
+  if (!signal || signal.source !== "live" || !signal.informed_at) return signal;
+  const today = new Date().toISOString().slice(0, 10);
+  if (signal.informed_at.slice(0, 10) >= today) return signal;
+  const factor = splitFactor(db, signal.ticker, signal.informed_at.slice(0, 10), today);
+  if (factor === 1) return signal;
+  // A 2:1 split multiplies the split factor by 2; the pre-split price in today's units is / 2.
+  const adjust = (value) => (value == null ? value : value / factor);
+  return {
+    ...signal,
+    price_at_disclosure: adjust(signal.price_at_disclosure),
+    price_usd: adjust(signal.price_usd),
+    entry_price: adjust(signal.entry_price),
+    split_factor: factor
+  };
 }
 
 export function priceHistory(db, ticker, days = 60) {
@@ -95,11 +138,13 @@ export function priceHistory(db, ticker, days = 60) {
 }
 
 export function signalsForIssuer(db, ticker) {
-  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase()).map(mapSignal);
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase())
+    .map((r) => withAdjustedPrices(db, mapSignal(r)));
 }
 
 export function allSignals(db) {
-  return db.prepare(`${SIGNAL_SELECT} ORDER BY s.observed_at DESC, s.id DESC`).all().map(mapSignal);
+  return db.prepare(`${SIGNAL_SELECT} ORDER BY s.observed_at DESC, s.id DESC`).all()
+    .map((r) => withAdjustedPrices(db, mapSignal(r)));
 }
 
 export function issuerSignalGroups(db) {
@@ -119,12 +164,13 @@ export function filterSignals(db, { lens, kind, direction, ticker, since, min_st
   if (since) { where.push("s.observed_at >= ?"); params.push(since); }
   if (min_strength) { where.push("s.strength >= ?"); params.push(Number(min_strength)); }
   const sql = `${SIGNAL_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY s.observed_at DESC, s.id DESC LIMIT ? OFFSET ?`;
-  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map(mapSignal);
+  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset)
+    .map((r) => withAdjustedPrices(db, mapSignal(r)));
 }
 
 export function getSignal(db, id) {
   const row = db.prepare(`${SIGNAL_SELECT} WHERE s.id = ?`).get(id);
-  return row ? mapSignal(row) : null;
+  return row ? withAdjustedPrices(db, mapSignal(row)) : null;
 }
 
 export function listActors(db, { kind, sort = "alpha", limit = 50, offset = 0 } = {}) {
@@ -143,6 +189,61 @@ export function getActor(db, id) {
   if (!row) return null;
   const signals = db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.observed_at DESC LIMIT 20`).all(id).map(mapSignal);
   return { ...mapActor(row), signals };
+}
+
+/**
+ * Per-actor 20-day closed cohort evidence: one row per cohort with its `hit`. Cohorts carry the
+ * signal link and the direction-signed excess return; `outcomes.hit` wins when the ledger wrote one.
+ */
+export function actorEvidence(db) {
+  const rows = db.prepare(`
+    SELECT s.actor_id AS actor_id, c.id AS cohort_id,
+           MAX(COALESCE(o.hit, CASE WHEN c.excess_return > 0 THEN 1 ELSE 0 END)) AS hit
+    FROM cohorts c
+    JOIN signals s ON s.id = c.signal_id
+    LEFT JOIN outcomes o ON o.cohort_id = c.id AND o.horizon_days = 20
+    WHERE c.horizon_days = 20 AND c.state = 'closed' AND s.actor_id IS NOT NULL
+      AND (o.hit IS NOT NULL OR c.excess_return IS NOT NULL)
+    GROUP BY c.id`).all();
+  const map = new Map();
+  for (const row of rows) {
+    const entry = map.get(row.actor_id) ?? { n: 0, hits: 0 };
+    entry.n += 1;
+    if (row.hit) entry.hits += 1;
+    map.set(row.actor_id, entry);
+  }
+  return map;
+}
+
+/** Actors with their cohort evidence attached, ready for posterior alpha. */
+export function actorsWithEvidence(db, options = {}) {
+  const evidence = actorEvidence(db);
+  return listActors(db, options).map((actor) => {
+    const row = evidence.get(actor.id);
+    return { ...actor, cohort_n: row?.n ?? 0, cohort_hits: row?.hits ?? 0 };
+  });
+}
+
+/**
+ * Live signals of one direction on one ticker since a day, with the actor role joined. The store
+ * uses this to derive cluster and repeat evidence it cannot see from a single filing.
+ */
+export function recentSameDirectionSignals(db, { ticker, direction, sinceDay, excludeRowKey = null }) {
+  return db.prepare(`
+    SELECT s.id, s.row_key, s.accession, s.kind, s.direction, s.observed_at, s.value_usd, s.shares,
+           s.price_usd, s.price_at_disclosure, s.price_fallback, s.plan_flag, s.provenance_quality,
+           s.source, s.title, s.strength, a.role AS actor_role
+    FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
+    WHERE s.ticker = ? AND s.direction = ? AND s.source = 'live' AND s.observed_at >= ?
+      AND (? IS NULL OR s.row_key <> ?)
+    ORDER BY s.observed_at DESC`)
+    .all(String(ticker).toUpperCase(), direction, sinceDay, excludeRowKey, excludeRowKey);
+}
+
+/** Refresh the derived columns of a row a later filing changed the evidence for. */
+export function updateSignalDerived(db, rowKey, { strength, kind, crowding, title = null }) {
+  db.prepare("UPDATE signals SET strength = ?, kind = ?, crowding = ?, title = COALESCE(?, title) WHERE row_key = ?")
+    .run(strength, kind, crowding, title, rowKey);
 }
 
 export function listNotes(db, ticker) {

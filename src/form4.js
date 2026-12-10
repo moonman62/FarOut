@@ -6,6 +6,8 @@
 // Parsing is deliberately permissive about schema drift: aff10b5One and transactionTimeliness are
 // absent before the 2023 schema and are tolerated.
 
+import { deriveStrength, inferCrowding } from "./scoring.js";
+
 /** The XSD transaction-code picklist, verbatim. Codes outside it are unknown, not merely unsupported. */
 export const TRANSACTION_CODES = new Set("ACDEFGHIJLMOP S UWXZ".replace(/ /g, "").split(""));
 
@@ -337,7 +339,15 @@ export function parseForm4(xml, context) {
     const kind = isSale ? (planFlag ? "plan_exit" : "open_market_sell") : "open_market_buy";
     const [lead, ...others] = owners;
     const rowKey = `${accession}|${TABLE}|${row.rowIndex}`;
+    // A reported price is nullable; the target price stays 0 so the store can fall back to the
+    // day's cached close and flag it. Strength is derived here (value tier + role + sale + plan),
+    // never authored; the store adds the cluster it alone can see across filings.
     const price = row.price ?? 0;
+    const valueUsd = row.price != null ? row.shares * row.price : null;
+    const derived = deriveStrength(
+      { kind, direction: isSale ? "bearish" : "bullish", value_usd: valueUsd, shares: row.shares, price_usd: row.price, price_at_disclosure: price, plan_flag: planFlag ? 1 : 0, observed_at: context.acceptanceAt },
+      { role: lead.role }
+    );
     const detailParts = [
       `${described(lead)} ${isSale ? "sold" : "bought"} ${row.shares} ${ticker} shares${row.price != null ? ` at $${row.price}` : " at an unreported price"} on ${row.date}.`,
       `Holding after: ${row.sharesAfter ?? "unreported"} shares, ${row.directOrIndirect === "I" ? "indirect" : "direct"}.`
@@ -357,7 +367,7 @@ export function parseForm4(xml, context) {
       direction: isSale ? "bearish" : "bullish",
       title: `${lead.name} ${kind === "plan_exit" ? "10b5-1 plan sale" : isSale ? "open-market sale" : "open-market purchase"}`,
       detail: detailParts.join(" "),
-      strength: isSale ? 2 : 3,
+      strength: derived.strength,
       informed_at: row.date,
       observed_at: context.acceptanceAt,
       source_kind: "sec_form4",
@@ -365,13 +375,13 @@ export function parseForm4(xml, context) {
       source_url: filingUrl(context, issuerCik, accession),
       excerpt: `${row.security || "Security"}: ${row.shares} shares ${row.acquiredDisposed === "A" ? "acquired" : "disposed"}${row.price != null ? ` at $${row.price}` : ""}; owners: ${owners.map(described).join(", ")}.`,
       provenance_quality: 1,
-      crowding: 0,
+      crowding: inferCrowding({ driftRatio: 0, repeatFilings: 1 }),
       price_at_disclosure: price,
       // The transaction value ticket 07 scores. A null price keeps the target price honest; the
       // store falls back to that day's cached close and sets price_fallback.
       shares: row.shares,
       price_usd: row.price,
-      value_usd: row.price != null ? row.shares * row.price : null,
+      value_usd: valueUsd,
       price_fallback: row.price == null ? 1 : 0,
       cluster_key: null,
       status: "open",
