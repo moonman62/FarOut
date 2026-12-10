@@ -9,21 +9,24 @@ export function register(router) {
     const limit = intParam(q.limit, 25, { min: 1, max: 100 });
     const offset = intParam(q.offset, 0, { min: 0, max: 10_000 });
     const actors = actorsMap(db);
+    const now = new Date();
     const rows = filterSignals(db, {
       lens: q.lens, kind: q.kind, direction: q.direction, ticker: q.ticker,
-      since: q.since, min_strength: q.min_strength, limit, offset
+      since: q.since, min_strength: q.min_strength, limit, offset,
+      today: now.toISOString().slice(0, 10)
     });
-    const items = rows.map((s) => withEvidence(db, s, actors, new Date(), data.methodology_version));
+    const items = rows.map((s) => withEvidence(db, s, actors, now, data.methodology_version));
     sendJson(res, 200, { ...data, items, limit, offset, count: items.length });
   });
 
   router.get("/api/v1/signals/:id", ({ db, res, params }) => {
-    const signal = getSignal(db, Number(params.id));
+    const now = new Date();
+    const signal = getSignal(db, Number(params.id), { today: now.toISOString().slice(0, 10) });
     if (!signal) return sendError(res, 404, "signal_not_found", "No such signal.");
     const data = dataMeta(db);
     sendJson(res, 200, {
       ...data,
-      ...withEvidence(db, signal, actorsMap(db), new Date(), data.methodology_version)
+      ...withEvidence(db, signal, actorsMap(db), now, data.methodology_version)
     });
   });
 }
@@ -36,7 +39,7 @@ const actorsMap = (db) => new Map(actorsWithEvidence(db, { limit: 100 }).map((a)
  */
 export function withEvidence(db, signal, actors, now, version) {
   const actor = signal.actor_id ? actors.get(signal.actor_id) : null;
-  const peers = signalsForIssuer(db, signal.ticker);
+  const peers = signalsForIssuer(db, signal.ticker, { today: now.toISOString().slice(0, 10) });
   const scored = scoreSignal(signal, actor, now, signal.entry_price ?? signal.price_at_disclosure, { version, peers });
   return {
     ...signal,

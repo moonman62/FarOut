@@ -30,7 +30,7 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 
 ## Lenses and kinds
 
-- `insiders`: `open_market_buy`, `open_market_sell`, `cluster_buy`, `plan_exit`, `option_exercise_hold`
+- `insiders`: `open_market_buy`, `open_market_sell`, `cluster_buy`, `cluster_sell`, `plan_exit`, `option_exercise_hold`
 - `disclosures`: `risk_factor_added`, `risk_factor_removed`, `guidance_tone_shift`, `customer_concentration`, `segment_disclosure_shift`, `mdna_hedge_added`
 - `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`
 
@@ -88,7 +88,7 @@ The parser also applies the v5.4 structural checks the spec names: a single `own
 
 ## Ingest universe
 
-Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed S&P 500 plus Nasdaq-100 membership snapshot with provenance in its header. Tickers are data; CIK is identity after `pnpm universe` resolves them through the official `company_tickers_exchange.json`. The watchlist is folded in even outside the committed file. A name that leaves the exchange file is marked `delisted_at` and kept; `activeUniverse`/`universeForPricing` are the only row sets a discovery or price pass should use, so a delisted symbol never carries a stale close forward. `pnpm universe:dry` validates and reports unmatched names without writing.
+Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed S&P 500 plus Nasdaq-100 membership snapshot with provenance in its header. Each line is `TICKER|broad GICS sector`; the sector is resolved onto the universe row, copied onto a discovered issuer stub and mapped to the ledger's sector ETF, so a live filing still gets its secondary benchmark. Tickers are data; CIK is identity after `pnpm universe` resolves them through the official `company_tickers_exchange.json`. The watchlist is folded in even outside the committed file, without a sector of its own. A name that leaves the exchange file is marked `delisted_at` and kept; `activeUniverse`/`universeForPricing` are the only row sets a discovery or price pass should use, so a delisted symbol never carries a stale close forward. `pnpm universe:dry` validates and reports unmatched names without writing.
 
 ## Filing discovery
 

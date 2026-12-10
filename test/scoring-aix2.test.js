@@ -131,14 +131,14 @@ test("filings more than five trading days away do not cluster", () => {
   assert.equal(derived.cluster, false);
 });
 
-test("a sale cluster keeps the sale kind but is floored like any cluster", () => {
+test("a sale cluster takes cluster_sell and is floored like any cluster", () => {
   const target = signal({ direction: "bearish", kind: "open_market_sell", value_usd: 60_000, observed_at: "2026-12-03" });
   const derived = deriveStrength(target, {
     peers: [target, peer(2, { direction: "bearish", kind: "open_market_sell" }), peer(3, { direction: "bearish", kind: "open_market_sell" })]
   });
   assert.equal(derived.cluster, true);
   assert.equal(derived.cluster_bonus, 1);
-  assert.equal(derived.kind, "open_market_sell");
+  assert.equal(derived.kind, "cluster_sell");
   assert.equal(derived.strength, 4);
 });
 
@@ -191,6 +191,10 @@ test("half-lives and expected moves differ for purchases and sales", () => {
   assert.equal(kindParams("open_market_sell", VERSION).halfLife, 24);
   assert.equal(kindParams("plan_exit", VERSION).expected, 0.04);
   assert.equal(kindParams("cluster_buy", VERSION).halfLife, 18);
+  assert.equal(kindParams("cluster_buy", VERSION).expected, 0.05);
+  assert.equal(kindParams("cluster_sell", VERSION).halfLife, 18);
+  assert.equal(kindParams("cluster_sell", VERSION).expected, 0.04);
+  assert.equal(kindParams("cluster_sell", VERSION).label, "Cluster insider sale");
 });
 
 /* ------------------------------------------------------ signal component */

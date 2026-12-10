@@ -124,11 +124,14 @@ export async function runDaily(db, {
       fetched: extra.fetched ?? 0,
       stored: extra.stored ?? 0,
       rejects: extra.rejects ?? 0,
-      error: extra.error ?? null
+      error: extra.error ?? null,
+      // Stage timings are kept on the run so the status payload can show a slow or failed stage.
+      stages: report.stages
     });
-    // Every payload's `as_of` dates the prices and scores the run left behind. Only a run that
-    // actually produced usable prices and scores moves it; skips, failures and dry runs do not.
-    if (!dryRun && extra.asOf) setMetaValue(db, "as_of", at);
+    // Every payload's `as_of` dates the prices and scores the run left behind. Only a clean `ok`
+    // night that actually produced usable prices and scores moves it: skips, dry runs, partials
+    // and failures leave the previous truthful stamp in place.
+    if (!dryRun && status === "ok" && extra.asOf) setMetaValue(db, "as_of", at);
     report.status = status;
     return report;
   };

@@ -4,7 +4,7 @@
 
 Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
 
-> Demo build: synthetic events on real tickers. Actor reliability is seeded history. Not investment advice.
+> v0.2 live mode: a nightly, polite EDGAR Form 4 ingest on a committed ~500-name universe, scored by AIX-2 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
 
 ## Quick start
 
@@ -132,8 +132,8 @@ No runtime dependencies. See `docs/ARCHITECTURE.md` and the ADRs.
 
 ## Limits
 
-No execution, no intraday ticks, no learned ranker, no live feeds yet. Scores compare only within this 26-issuer demo universe. Crowding is authored in demo mode. Adapter contract and honesty rules are in `docs/DATA.md`.
+No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/DATA.md`.
 
 ## License
 
-MIT. Demo fixtures only; verify any live data before risking capital.
+MIT. Live data is fetched from public primary sources; verify it before risking capital.

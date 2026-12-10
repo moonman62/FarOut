@@ -25,7 +25,8 @@ export function register(router) {
         continue;
       }
       const score = scoreIssuer(
-        issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price_now ?? issuer.price, actors,
+        issuer, signalsForIssuer(db, issuer.ticker, { today: now.toISOString().slice(0, 10) }), now,
+        issuer.price_now ?? issuer.price, actors,
         { version: data.methodology_version }
       );
       items.push({

@@ -451,6 +451,8 @@ test("the SPA ships the ledger page, its mode gate, its health strip and its emp
     assert.match(view, /Results arrive after the first horizon/);
     assert.match(view, /Ingest health/);
     assert.match(view, /Last success/);
+    assert.match(view, /throttled/);
+    assert.match(view, /Never run/);
     assert.match(view, /rejects/);
     assert.match(view, /Unpriced days/);
     assert.match(view, /Correction events/);

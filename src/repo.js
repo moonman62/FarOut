@@ -129,12 +129,15 @@ function withPriceNow(db, issuer) {
  * Split-adjust the disclosure prices of a live row so drift compares today's close with a
  * like-for-like price. The stored share count and value are already split-invariant, so only the
  * prices move; `raw_entry_price` keeps the reported figure for value derivation.
+ *
+ * `today` is the clock's reference day (default: the wall clock), so a backdated run adjusts only
+ * the splits it could have seen.
  */
-function withAdjustedPrices(db, signal) {
+function withAdjustedPrices(db, signal, today = null) {
   if (!signal || signal.source !== "live" || !signal.informed_at) return signal;
-  const today = new Date().toISOString().slice(0, 10);
-  if (signal.informed_at.slice(0, 10) >= today) return signal;
-  const factor = splitFactor(db, signal.ticker, signal.informed_at.slice(0, 10), today);
+  const reference = today ?? new Date().toISOString().slice(0, 10);
+  if (signal.informed_at.slice(0, 10) >= reference) return signal;
+  const factor = splitFactor(db, signal.ticker, signal.informed_at.slice(0, 10), reference);
   if (factor === 1) return signal;
   // A 2:1 split multiplies the split factor by 2; the pre-split price in today's units is / 2.
   const adjust = (value) => (value == null ? value : value / factor);
@@ -151,25 +154,25 @@ export function priceHistory(db, ticker, days = 60) {
   return db.prepare("SELECT d, close FROM price_points WHERE ticker = ? ORDER BY d DESC LIMIT ?").all(String(ticker).toUpperCase(), days).reverse();
 }
 
-export function signalsForIssuer(db, ticker, { currentOnly = true } = {}) {
+export function signalsForIssuer(db, ticker, { currentOnly = true, today = null } = {}) {
   const where = currentOnly ? `AND ${CURRENT_SIGNAL}` : "";
   return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ${where} ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase())
-    .map((r) => withAdjustedPrices(db, mapSignal(r)));
+    .map((r) => withAdjustedPrices(db, mapSignal(r), today));
 }
 
-export function allSignals(db) {
+export function allSignals(db, { today = null } = {}) {
   return db.prepare(`${SIGNAL_SELECT} WHERE ${CURRENT_SIGNAL} ORDER BY s.observed_at DESC, s.id DESC`).all()
-    .map((r) => withAdjustedPrices(db, mapSignal(r)));
+    .map((r) => withAdjustedPrices(db, mapSignal(r), today));
 }
 
-export function issuerSignalGroups(db) {
+export function issuerSignalGroups(db, { today = null } = {}) {
   const issuers = allIssuers(db);
   const byTicker = new Map(issuers.map((i) => [i.ticker, []]));
-  for (const s of allSignals(db)) byTicker.get(s.ticker)?.push(s);
+  for (const s of allSignals(db, { today })) byTicker.get(s.ticker)?.push(s);
   return issuers.map((issuer) => ({ issuer, signals: byTicker.get(issuer.ticker) ?? [] }));
 }
 
-export function filterSignals(db, { lens, kind, direction, ticker, since, min_strength, limit = 50, offset = 0 }) {
+export function filterSignals(db, { lens, kind, direction, ticker, since, min_strength, limit = 50, offset = 0, today = null }) {
   const where = [CURRENT_SIGNAL];
   const params = [];
   if (lens) { where.push("s.lens = ?"); params.push(lens); }
@@ -180,12 +183,12 @@ export function filterSignals(db, { lens, kind, direction, ticker, since, min_st
   if (min_strength) { where.push("s.strength >= ?"); params.push(Number(min_strength)); }
   const sql = `${SIGNAL_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY s.observed_at DESC, s.id DESC LIMIT ? OFFSET ?`;
   return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset)
-    .map((r) => withAdjustedPrices(db, mapSignal(r)));
+    .map((r) => withAdjustedPrices(db, mapSignal(r), today));
 }
 
-export function getSignal(db, id) {
+export function getSignal(db, id, { today = null } = {}) {
   const row = db.prepare(`${SIGNAL_SELECT} WHERE s.id = ?`).get(id);
-  return row ? withAdjustedPrices(db, mapSignal(row)) : null;
+  return row ? withAdjustedPrices(db, mapSignal(row), today) : null;
 }
 
 export function listActors(db, { kind, sort = "alpha", limit = 50, offset = 0 } = {}) {
@@ -313,18 +316,19 @@ export function removeWatch(db, ticker) {
 
 // --- Ingest universe. Tickers are data; CIK is the key. ---
 
-export function upsertUniverse(db, { cik, ticker, name, exchange, source }, at) {
+export function upsertUniverse(db, { cik, ticker, name, exchange, source, sector = null }, at) {
   db.prepare(`
-    INSERT INTO universe(cik, ticker, name, exchange, source, added_at, refreshed_at, delisted_at)
-    VALUES(?,?,?,?,?,?,?,NULL)
+    INSERT INTO universe(cik, ticker, name, exchange, sector, source, added_at, refreshed_at, delisted_at)
+    VALUES(?,?,?,?,?,?,?,?,NULL)
     ON CONFLICT(cik) DO UPDATE SET
       ticker = excluded.ticker,
       name = excluded.name,
       exchange = excluded.exchange,
+      sector = COALESCE(excluded.sector, universe.sector),
       refreshed_at = excluded.refreshed_at,
       delisted_at = NULL,
       source = CASE WHEN universe.source = 'committed' THEN 'committed' ELSE excluded.source END`)
-    .run(cik, ticker, name, exchange, source, at, at);
+    .run(cik, ticker, name, exchange, sector, source, at, at);
 }
 
 export function activeUniverse(db) {
@@ -513,17 +517,22 @@ export function ingestSignal(db, signal) {
 
 /* ------------------------------------------------------------- filing store */
 
-/** A discovered issuer stub that never clobbers a priced row. */
+/**
+ * A discovered issuer stub that never clobbers a priced row. The universe's committed broad sector
+ * is copied on, so the ledger's sector benchmark is not lost to a stub's `Unknown` fallback.
+ */
 export function upsertIssuerStub(db, { ticker, name, cik }) {
   db.prepare(`
     INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
       price, price_5d_ago, description)
-    VALUES(?, ?, 'Unknown', 'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
+    VALUES(?, ?, COALESCE((SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL), 'Unknown'),
+      'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
     ON CONFLICT(ticker) DO UPDATE SET
       cik = excluded.cik,
+      sector = excluded.sector,
       name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
     WHERE issuers.market_cap = 0`)
-    .run(ticker, name || ticker, cik);
+    .run(ticker, name || ticker, cik, cik);
 }
 
 export function upsertActor(db, { id, name, role, org }) {
@@ -732,19 +741,25 @@ const mapRun = (row) => ({
   filings_fetched: row.filings_fetched,
   signals_stored: row.signals_stored,
   rejects: row.rejects,
-  error: row.error
+  error: row.error,
+  stages: parseStages(row.stages_json)
 });
+
+const parseStages = (json) => {
+  if (!json) return {};
+  try { return JSON.parse(json); } catch { return {}; }
+};
 
 export function startIngestRun(db, { at, trigger, dryRun = false }) {
   return db.prepare("INSERT INTO ingest_runs(started_at, status, trigger, dry_run) VALUES(?, 'running', ?, ?)")
     .run(at, trigger, dryRun ? 1 : 0).lastInsertRowid;
 }
 
-export function finishIngestRun(db, id, { at, status, issuersPolled = 0, fetched = 0, stored = 0, rejects = 0, error = null }) {
+export function finishIngestRun(db, id, { at, status, issuersPolled = 0, fetched = 0, stored = 0, rejects = 0, error = null, stages = null }) {
   db.prepare(`
     UPDATE ingest_runs SET finished_at = ?, status = ?, issuers_polled = ?, filings_fetched = ?,
-      signals_stored = ?, rejects = ?, error = ? WHERE id = ?`)
-    .run(at, status, issuersPolled, fetched, stored, rejects, error, id);
+      signals_stored = ?, rejects = ?, error = ?, stages_json = ? WHERE id = ?`)
+    .run(at, status, issuersPolled, fetched, stored, rejects, error, stages ? JSON.stringify(stages) : null, id);
 }
 
 export function latestIngestRun(db, statuses = null) {
@@ -1111,23 +1126,23 @@ export function unprunedRawPathCount(db) {
  * Current, non-superseded, non-withdrawn live signals. Calibration backfill rows stay out: they
  * inform priors and half-lives, but the forward ledger must start empty at go-live.
  */
-export function currentLiveSignals(db, { direction = null } = {}) {
+export function currentLiveSignals(db, { direction = null, today = null } = {}) {
   const params = [];
   let where = `s.source = 'live' AND s.calibration = 0 AND ${CURRENT_SIGNAL}`;
   if (direction) { where += " AND s.direction = ?"; params.push(direction); }
   return db.prepare(`${SIGNAL_SELECT} WHERE ${where} ORDER BY s.observed_at, s.id`).all(...params)
-    .map((row) => withAdjustedPrices(db, mapSignal(row)));
+    .map((row) => withAdjustedPrices(db, mapSignal(row), today));
 }
 
 /**
  * Current live signals that have never opened a cohort; the ledger opens both horizons. A
  * calibration backfill row is prior evidence and stays out of the forward ledger.
  */
-export function signalsWithoutCohorts(db) {
+export function signalsWithoutCohorts(db, { today = null } = {}) {
   return db.prepare(`${SIGNAL_SELECT} WHERE s.source = 'live' AND s.calibration = 0 AND ${CURRENT_SIGNAL}
     AND NOT EXISTS (SELECT 1 FROM cohorts c WHERE c.signal_id = s.id)
     ORDER BY s.observed_at, s.id`).all()
-    .map((row) => withAdjustedPrices(db, mapSignal(row)));
+    .map((row) => withAdjustedPrices(db, mapSignal(row), today));
 }
 
 /** The day's stored AIX snapshot row for an issuer, if the day was materialised. */

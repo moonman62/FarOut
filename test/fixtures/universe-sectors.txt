@@ -1,0 +1,4 @@
+# Fixture universe with broad sectors: `TICKER|sector` lines.
+AAA|Information technology
+BBB|Energy
+BRK.B|Financials

@@ -318,6 +318,8 @@ test("llms.txt and the API page explain live mode, the ledger and retention", as
   try {
     const llms = await app.call("/llms.txt");
     assert.equal(llms.status, 200);
+    assert.match(llms.text, /Live is the default/);
+    assert.match(llms.text, /FAROUT_MODE=demo/);
     assert.match(llms.text, /demo: false/);
     assert.match(llms.text, /\/api\/v1\/ledger/);
     assert.match(llms.text, /90 days/);

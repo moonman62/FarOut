@@ -8,7 +8,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { parseForm4 } from "../src/form4.js";
 import { storeFiling } from "../src/filings.js";
 import { openDb } from "../src/db.js";
-import { ingestSignal } from "../src/repo.js";
+import { currentLiveSignals, ingestSignal } from "../src/repo.js";
 import { seed } from "../scripts/seed.js";
 import { createApp } from "../src/server.js";
 import { loadOrCreateKey, currentKey } from "../src/auth.js";
@@ -133,14 +133,15 @@ test("two purchases do not cluster and keep their own strength", () => {
   db.close();
 });
 
-test("a sale cluster keeps the sale kind and is floored at 4", () => {
+test("a sale cluster takes cluster_sell and is floored at 4", () => {
   const db = liveDb();
   store(db, { filedAt: "2026-12-01T22:00:00.000Z", xml: form4({ rows: [rowXml({ code: "S", price: 600, shares: 100 })] }) });
   store(db, { filedAt: "2026-12-02T22:00:00.000Z", xml: form4({ rows: [rowXml({ code: "S", price: 600, shares: 100, date: "2026-12-02" })] }) });
   const third = store(db, { filedAt: "2026-12-03T22:00:00.000Z", xml: form4({ rows: [rowXml({ code: "S", price: 600, shares: 100, date: "2026-12-03" })] }) });
   const row = signalRow(db, third.row_keys[0].split("|")[0]);
-  assert.equal(row.kind, "open_market_sell");
+  assert.equal(row.kind, "cluster_sell");
   assert.equal(row.strength, 4);        // $60k tier 2, sale −1, cluster +1, floored at 4
+  assert.match(row.title, /cluster sale/);
   db.close();
 });
 
@@ -224,6 +225,26 @@ test("a split after disclosure keeps drift honest without touching the transacti
   } finally {
     await stop(server, db);
   }
+});
+
+test("split adjustment stops at the injected day, not the wall clock", async () => {
+  const db = liveDb();
+  addIssuer(db, "SPL", 50);
+  addSignal(db, "SPL", {
+    price_usd: 100, value_usd: 100_000, accession: "SPL-1", row_key: "SPL-1|non_derivative|0",
+    external_id: "SPL-1", informed_at: "2026-12-01", observed_at: "2026-12-02"
+  });
+  db.prepare(`INSERT INTO price_bars(ticker, d, close, events_json, retrieved_at) VALUES('SPL', '2026-12-03', 50, ?, ?)`)
+    .run(JSON.stringify([{ type: "split", numerator: 2, denominator: 1 }]), AT);
+
+  const before = currentLiveSignals(db, { today: "2026-12-02" });
+  assert.equal(before[0].price_at_disclosure, 100);
+  assert.equal(before[0].split_factor, undefined, "a split after the given day is not applied");
+
+  const after = currentLiveSignals(db, { today: "2026-12-09" });
+  assert.equal(after[0].price_at_disclosure, 50);
+  assert.equal(after[0].split_factor, 2);
+  db.close();
 });
 
 test("live payloads are stamped aix-2 on every score surface", async () => {

@@ -125,9 +125,9 @@ const money = (value) =>
 
 /**
  * AIX-2 strength: value tier, role bonus, sale and plan penalties, cluster bonus, clamped 1–5.
- * A derived purchase cluster takes kind `cluster_buy` and never scores below 4. Unknown values are
- * unknown, not zero: they hold the midpoint, and a value is computed from shares × entry price when
- * the transaction price is unreported but a close exists.
+ * A derived cluster takes `cluster_buy` or `cluster_sell` from its direction and never scores
+ * below 4. Unknown values are unknown, not zero: they hold the midpoint, and a value is computed
+ * from shares × entry price when the transaction price is unreported but a close exists.
  */
 export function deriveStrength(signal, { role = null, peers = [] } = {}) {
   const given = Number(signal.value_usd);
@@ -154,9 +154,9 @@ export function deriveStrength(signal, { role = null, peers = [] } = {}) {
   const cluster = sameDirection5d >= AIX2.clusterFilings;
   const clusterBonus = cluster ? 1 : 0;
   const raw = base + roleBonus - salePenalty - planPenalty + clusterBonus;
-  // The floor belongs to every cluster, whichever direction formed it. A sale cluster keeps the
-  // sale kind (so its half-life and plan semantics survive) but is still floored.
-  const kind = cluster && !sale ? "cluster_buy" : signal.kind;
+  // The kind follows the direction of the cluster and the floor belongs to every cluster. A sale
+  // cluster gets its own kind so its sale-sized decay and expected move survive the cluster label.
+  const kind = cluster ? (sale ? "cluster_sell" : "cluster_buy") : signal.kind;
   const strength = clamp(cluster ? Math.max(AIX2.clusterStrengthFloor, raw) : raw, 1, 5);
 
   return {
