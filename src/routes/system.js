@@ -18,7 +18,7 @@ export function register(router) {
   router.get("/api/v1/meta", ({ res, db }) => {
     const data = dataMeta(db);
     const counts = { issuers: countIssuers(db), signals: countSignals(db) };
-    const empty = data.source === "live" && counts.issuers === 0 && counts.signals === 0;
+    const empty = data.source === "live" && counts.signals === 0;
     sendJson(res, 200, {
       app: APP_NAME,
       tagline: APP_TAGLINE,
@@ -33,7 +33,7 @@ export function register(router) {
       counts,
       empty,
       ingest_hint: empty
-        ? "The live desk has no filings yet. Run `pnpm ingest` to poll EDGAR for the committed universe, then reload."
+        ? "The live desk has no filings yet. Run pnpm ingest to poll EDGAR for the committed universe, then reload."
         : null,
       disclaimers: data.demo
         ? [
@@ -50,17 +50,17 @@ export function register(router) {
   });
 
   router.get("/openapi.json", ({ res }) => sendJson(res, 200, openapi()));
-  router.get("/llms.txt", ({ res }) => sendText(res, 200, llms()));
+  router.get("/llms.txt", ({ res, db }) => sendText(res, 200, llms(dataMeta(db).methodology_version)));
 }
 
-function llms() {
+function llms(version) {
   return `# ${APP_NAME}
 ${APP_TAGLINE}
 
 Local information-asymmetry desk for US equities. \`FAROUT_MODE=live\` serves real EDGAR Form 4 data from a separate database; demo is the default and is synthetic. Every payload carries \`source\`, \`as_of\` and \`demo\`.
 
 Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
-Methodology: ${METHODOLOGY_VERSION} (docs/SCORING.md).
+Methodology: ${version} (docs/SCORING.md).
 
 Read this first:
 - GET /api/v1/meta

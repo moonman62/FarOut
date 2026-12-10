@@ -35,6 +35,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const raw = signalsForIssuer(db, issuer.ticker);
   const signals = raw.map((s) => enrich(s, actorById, issuer, now));
   const score = scoreIssuer(issuer, raw, now, issuer.price, actorById);
+  score.methodology_version = meta.methodology_version;
 
   const counters = signals.filter((s) => s.direction !== score.direction && s.direction !== "neutral").slice(0, 4);
   const notes = listNotes(db, issuer.ticker);

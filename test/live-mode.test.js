@@ -278,6 +278,12 @@ test("an empty live desk answers empty reads and explains ingest", async () => {
     const opportunities = await call(base, "/api/v1/opportunities");
     assert.equal(opportunities.json.total, 0);
     assert.deepEqual(opportunities.json.items, []);
+
+    db.prepare(`INSERT INTO issuers(ticker,name,sector,industry,cik,market_cap,float_shares,avg_volume,price,price_5d_ago,description)
+      VALUES('EMPTY','Empty Co','Software','Testing','999998',1e9,1e7,1e6,10,10,'no signals')`).run();
+    const stillEmpty = await call(base, "/api/v1/meta");
+    assert.equal(stillEmpty.json.counts.issuers, 1);
+    assert.equal(stillEmpty.json.empty, true, "an issuer without filings is still an empty desk");
   } finally {
     await stop(server, db);
   }
@@ -366,6 +372,11 @@ test("the SPA ships a live banner and an ingest empty state", async () => {
     assert.match(ui, /liveEmpty/);
     const css = await (await fetch(`${base}/styles.css`)).text();
     assert.match(css, /\.live-banner/);
+    for (const path of ["/llms.txt", "/openapi.json"]) {
+      assert.equal((await fetch(`${base}${path}`)).status, 200, path);
+    }
+    const llms = await (await fetch(`${base}/llms.txt`)).text();
+    assert.match(llms, /FAROUT_MODE=live/);
   } finally {
     await stop(server, db);
   }
