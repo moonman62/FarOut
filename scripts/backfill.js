@@ -9,6 +9,7 @@
 
 import { parseArgs } from "node:util";
 import { BACKFILL_MONTHS, DB_PATH, MODE, RAW_DIR } from "../src/config.js";
+import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
 import { calibrationReport } from "../src/calibration.js";
 import { createYahooTransport } from "../src/prices.js";
@@ -91,6 +92,13 @@ try {
   if (options.report) {
     printReport(calibrationReport(db));
   } else {
+    // The report path is offline; the walk needs the declared contact before any call.
+    try {
+      requireContact();
+    } catch (err) {
+      console.error(err.message);
+      process.exit(2);
+    }
     const report = await runBackfill(db, {
       transport: { ...createSecTransport(), ...createYahooTransport() },
       dryRun: options["dry-run"],

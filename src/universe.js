@@ -6,11 +6,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   SEC_TICKER_FILE_URL,
-  SEC_USER_AGENT,
   UNIVERSE_EXCHANGES,
   UNIVERSE_FILE_PATH,
   UNIVERSE_MIN_NAMES
 } from "./config.js";
+import { requireContact, secUserAgent } from "./contact.js";
 import { transaction } from "./db.js";
 import {
   activeUniverse,
@@ -128,9 +128,9 @@ export function resolveUniverse({ committed, watchlist, exchange }) {
   };
 }
 
-export async function fetchExchangeFile({ fetchImpl = fetch, userAgent = SEC_USER_AGENT, url = SEC_TICKER_FILE_URL } = {}) {
+export async function fetchExchangeFile({ fetchImpl = fetch, userAgent = null, url = SEC_TICKER_FILE_URL } = {}) {
   const res = await fetchImpl(url, {
-    headers: { "User-Agent": userAgent, Accept: "application/json" },
+    headers: { "User-Agent": userAgent ?? secUserAgent(requireContact()), Accept: "application/json" },
     signal: AbortSignal.timeout(20_000)
   });
   if (!res.ok) throw new Error(`The SEC ticker file returned HTTP ${res.status}.`);

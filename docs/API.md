@@ -27,7 +27,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/actors/:id` | profile + recent signals |
 | GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `run_id`, `source_url`, `dossier_url` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
-| GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, filing/signal/run counts, current errors |
+| GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, filing/signal/run counts, current errors, throttle cooldown and its `resume_command` |
 | GET | `/api/v1/ledger` | rules version, counts, metrics, five 60-day thresholds, kill clock, corrections |
 | GET | `/api/v1/ledger/books` | `side=long\|short`, `state=all\|open\|closed\|unpriced\|superseded`, `limit` |
 | GET | `/api/v1/ledger/cohorts` | `horizon=5\|20`, `state`, `limit` |

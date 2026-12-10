@@ -7,15 +7,25 @@ pnpm seed         # demo fixtures into data/farout.db
 pnpm start        # http://127.0.0.1:8787 (demo default)
 pnpm test
 pnpm smoke
+pnpm contact --email=you@example.com  # the one SEC contact; ingest refuses while unset
 pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
 pnpm universe:dry # the same without writing
 pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist, then prices, snapshot and ledger
-pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing
+pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing (no prices, no ledger)
+pnpm ingest:resume # clear a 403/429 cooldown and resume from the cursors
 pnpm backfill     # live, manual: 12 months of Form 4 history as calibration only
 pnpm backfill:dry # the same walk, counts what would be fetched, stores nothing
 pnpm backfill:report # print role-prior evidence and its biases, no network
 pnpm prices       # live: cache one Yahoo chart file per active ticker; delisted names are skipped
+pnpm ledger       # read-only success verdict against the ADR-0006 thresholds
+pnpm filings:retry <accession>  # re-open one rejected filing after a fix
+pnpm schedule     # register the nightly 23:30 ET Windows task; :show / :unregister manage it
+pnpm nightly      # run the nightly wrapper once now, windowless
 ```
+
+Operator procedures live in `docs/RUNBOOK.md` (throttle recovery, rejections, unpriced days,
+`partial` nights, the verdict, stopping the task). `pnpm schedule:show` prints the task definition
+without registering it.
 
 The backfill is for calibration before go-live and creates no ledger pick or cohort. It keeps its
 own progress (`backfill_progress`), so the nightly cursor stays on its seven-day window; an

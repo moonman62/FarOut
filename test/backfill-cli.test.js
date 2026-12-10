@@ -7,13 +7,14 @@ import { fileURLToPath } from "node:url";
 import { openDb } from "../src/db.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const contact = fileURLToPath(new URL("./fixtures/contact.txt", import.meta.url));
 const tag = () => randomBytes(4).toString("hex");
 const fileFor = (name) => new URL(`../data/test-${name}-${tag()}.db`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 
 function run(dbFile, args = [], mode = "live") {
   return spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "scripts/backfill.js", ...args], {
     cwd: root,
-    env: { ...process.env, FAROUT_MODE: mode, FAROUT_DB: dbFile },
+    env: { ...process.env, FAROUT_MODE: mode, FAROUT_DB: dbFile, FAROUT_CONTACT_FILE: contact },
     encoding: "utf8"
   });
 }
