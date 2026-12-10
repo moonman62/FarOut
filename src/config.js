@@ -4,6 +4,11 @@ import { fileURLToPath } from "node:url";
 // Demo desks keep the aix-1 fixture methodology. The live desk selects aix-2 at the DB.
 export const METHODOLOGY_VERSION = "aix-1";
 export const LIVE_METHODOLOGY_VERSION = "aix-2";
+
+/** The version a database of `mode` scores under. Never compare scores across versions. */
+export function methodologyFor(mode) {
+  return mode === "live" ? LIVE_METHODOLOGY_VERSION : METHODOLOGY_VERSION;
+}
 export const APP_NAME = "FarOut";
 export const APP_TAGLINE = "Who knew before the market did.";
 
@@ -117,6 +122,46 @@ export const WEIGHTS = {
   freshnessSpan: 0.25,
   scaleDivisor: 2.2,
   tanhDivisor: 2.4
+};
+
+/**
+ * AIX-2 live constants, exactly ADR-0007. The aix-1 constants above stay untouched so the demo
+ * desk keeps scoring its authored rows the same way forever.
+ *
+ * Value tiers are upper-exclusive edges: `< $50k` 1, `$50k–$150k` 2, `$150k–$500k` 3,
+ * `$500k–$2M` 4, `> $2M` 5. An unknown value holds `unknownValueBase` (the 1–5 midpoint) rather
+ * than the bottom tier, because unknown is not zero.
+ */
+export const AIX2 = {
+  valueTiers: [50_000, 150_000, 500_000, 2_000_000],
+  unknownValueBase: 3,
+  roleBonusRoles: ["ceo", "cfo", "ten_percent_owner"],
+  clusterFilings: 3,
+  clusterWindowTradingDays: 5,
+  clusterStrengthFloor: 4,
+  repeatWindowDays: 30,
+  crowdingBase: 0.1,
+  crowdingDrift: 0.45,
+  crowdingRepeat: 0.1,
+  crowdingMin: 0.05,
+  crowdingMax: 0.95,
+  alphaShrinkage: 20,
+  alphaMin: 0.15,
+  alphaMax: 0.9,
+  alphaUsableCohorts: 5,
+  rolePriorDefault: 0.5,
+  rolePriors: { ceo: 0.65, cfo: 0.55, director: 0.5, ten_percent_owner: 0.6 }
+};
+
+/**
+ * AIX-2 decay and expected moves. Purchases 21d/5%, sales 24d/4%, derived clusters 18d/5%.
+ * Kinds outside this table (demo-only lenses) fall back to their `KINDS` entry.
+ */
+export const AIX2_KINDS = {
+  open_market_buy: { halfLife: 21, expected: 0.05 },
+  open_market_sell: { halfLife: 24, expected: 0.04 },
+  cluster_buy: { halfLife: 18, expected: 0.05 },
+  plan_exit: { halfLife: 24, expected: 0.04 }
 };
 
 export const CORROBORATION_WINDOW_DAYS = 45;
