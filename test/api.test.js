@@ -178,10 +178,12 @@ test("static files and SPA shell serve", async () => {
 });
 
 test("path traversal does not escape public", async () => {
-  const r = await fetch(`${base}/..%2f..%2fpackage.json`, { headers: { Accept: "text/html" } });
-  assert.equal(r.status, 200);
-  const body = await r.text();
-  assert.ok(!body.includes("__never__"));
+  const outside = await fetch(`${base}/%2e%2e/%2e%2e/package.json`, { headers: { Accept: "application/json" } });
+  assert.equal(outside.status, 404);
+  const css = await fetch(`${base}/styles.css`);
+  assert.equal(css.status, 200);
+  const text = await css.text();
+  assert.match(text, /--brass/);
 });
 
 test("unknown API route is JSON 404", async () => {
