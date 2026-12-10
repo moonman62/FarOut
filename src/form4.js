@@ -388,6 +388,7 @@ export function parseForm4(xml, context) {
       source: "live",
       as_of: context.acceptanceAt ?? null,
       superseded_by: null,
+      withdrawn_at: null,
       co_owner_json: JSON.stringify(others.map((o) => ({ cik: o.cik, name: o.name, role: o.role }))),
       accession,
       table: TABLE,

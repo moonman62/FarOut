@@ -10,6 +10,7 @@ const SIGNAL_COLUMNS = {
   source: "TEXT NOT NULL DEFAULT 'demo' CHECK (source IN ('demo','live'))",
   as_of: "TEXT",
   superseded_by: "TEXT",
+  withdrawn_at: "TEXT",
   row_key: "TEXT",
   co_owner_json: "TEXT NOT NULL DEFAULT '[]'",
   accession: "TEXT",
@@ -25,10 +26,14 @@ const SIGNAL_COLUMNS = {
   price_fallback: "INTEGER NOT NULL DEFAULT 0"
 };
 
-// Columns added to the inbox after ticket 03 drafted it.
+// Columns added to the inbox after ticket 03 drafted it. The amendment columns let a 4/A be
+// matched to the filing it restates; `deleted_at` dates a tolerated post-acceptance deletion.
 const INBOX_COLUMNS = {
   note: "TEXT",
-  document_url: "TEXT"
+  document_url: "TEXT",
+  period_of_report: "TEXT",
+  original_submission_date: "TEXT",
+  deleted_at: "TEXT"
 };
 
 function addMissingColumns(db) {

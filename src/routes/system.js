@@ -124,7 +124,7 @@ function openapi() {
       "/api/v1/notes/{id}": { delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 204: { description: "Deleted" }, 404: err } } },
       "/api/v1/filings": {
         get: {
-          summary: "Filing inbox with parse state and rejection reasons",
+          summary: "Filing inbox with parse state, rejection reasons and amendment/deletion links",
           parameters: [
             { name: "state", in: "query", schema: { enum: ["fetched", "parsed", "rejected", "superseded", "deleted"] } },
             { name: "ticker", in: "query", schema: { type: "string" } },

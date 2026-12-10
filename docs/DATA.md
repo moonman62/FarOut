@@ -79,6 +79,8 @@ Rejection codes are stable and land on the inbox row: `missing_accession`, `abse
 | Plan-flagged sale | `test/fixtures/form4/plan-sale-908devices-0001836988-26-000033.xml` |
 | Late filing | `test/fixtures/form4/late-note-0001193125-25-220851.xml` |
 | Amendment | `test/fixtures/form4/amendment-gmrs-0001104659-26-134843.xml` |
+| Amendment original (hand-written) | `test/fixtures/form4/gmrs-original.xml` |
+| Withdrawing amendment plus original (hand-written) | `test/fixtures/form4/withdrawal-original.xml`, `withdrawal-amendment.xml` |
 | Exercise plus sale | `test/fixtures/form4/exercise-sale-htfl.xml` |
 | Malformed / absent / unknown | `malformed.xml`, `unknown-code.xml`, `mixed-unknown.xml`, `no-supported-rows.xml`, `holding-only.xml`, `pre-2023-no-flags.xml` |
 
@@ -92,7 +94,11 @@ Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed 
 
 The transport is `src/sec.js`. It declares `User-Agent: FarOut/0.2 (personal desk; <contact>)` on every request, paces one request per second, and backs off exponentially on 403/429 and 5xx. Discovery is the documented `data.sec.gov/submissions/CIK##########.json`, filtered to forms `4` and `4/A` with an `acceptanceDateTime` strictly past the issuer's cursor. With no cursor the window is the last seven days, so downtime heals without turning a manual run into a backfill. One request per issuer per run; the accession directory is fetched only for a filing that is actually new.
 
-Every fetched accession is stored in `filings_inbox` exactly once and its signal rows are keyed by `(accession, table, row_index)`, so a rerun never duplicates. The cursor advances only after the filing is stored or rejected. A 403/404 on the accession is recorded as a tolerated rejection; a transport failure stops that issuer and leaves its cursor alone. Raw XML is written under `data/raw/<accession>.xml` (retained 90 days per ADR-0005) and its path is recorded on the signal and inbox row.
+Every fetched accession is stored in `filings_inbox` exactly once and its signal rows are keyed by `(accession, table, row_index)`, so a rerun never duplicates. The cursor advances only after the filing is stored or rejected. A transport failure stops that issuer and leaves its cursor alone. Raw XML is written under `data/raw/<accession>.xml` (retained 90 days per ADR-0005) and its path is recorded on the signal and inbox row.
+
+A post-acceptance deletion (a 403/404 on an accession discovery offered again, for example after a backfill or a rewound cursor) is tolerated: the inbox row becomes `deleted` with a `deleted_at`, the accession's rows leave the index but stay in history, and the run still finishes `ok`. A first fetch that 403/404s is recorded the same way instead of as a rejection.
+
+A `4/A` supersedes the filing it restates. Candidates must agree on issuer, period, owner CIK set and `dateOfOriginalSubmission` and share at least one row; every candidate in the chain is retained, marked `superseded` with a `superseded_by` accession, and the amendment points back through `amendment_of`. Rows the amendment does not repeat are withdrawn. Scoring and ledger builds read only rows with `superseded_by` and `withdrawn_at` both null, so an original plus its amendment never sum into extra conviction. A same-owner, same-period `4/A` without a matching row does not supersede, and a brief states how many amended or withdrawn rows are excluded from the index.
 
 `GET /api/v1/ingest/status` exposes the last run, the last success, per-state filing counts, live signal count, run counts and the current errors. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only.
 

@@ -165,18 +165,56 @@ test("the cursor advances after a rejected filing so it is not fetched again", a
   }
 });
 
-test("a 404 on a selected accession is tolerated and recorded", async () => {
+test("a 404 on a selected accession is tolerated as a deletion and the run stays ok", async () => {
   const db = liveDb();
   const transport = fakeSec({ submissions: { [CVCO]: feed([{ accession: ACCESSION }]) }, documents: {} });
   try {
     const report = await runDaily(db, baseOptions(transport));
     assert.equal(report.status, "ok");
-    assert.equal(report.rejects, 1);
+    assert.equal(report.deletions, 1);
+    assert.equal(report.rejects, 0);
     const inbox = db.prepare("SELECT * FROM filings_inbox").get();
-    assert.equal(inbox.state, "rejected");
-    assert.match(inbox.reject_reason, /404/);
+    assert.equal(inbox.state, "deleted");
+    assert.match(inbox.note, /404/);
+    assert.ok(inbox.deleted_at);
     assert.equal(db.prepare("SELECT last_accession FROM ingest_cursors WHERE cik = ?").get(CVCO).last_accession, ACCESSION);
   } finally {
+    db.close();
+  }
+});
+
+test("re-fetching a parsed accession that now 404s withdrawals its rows without failing the run", async () => {
+  const db = liveDb();
+  const documents = { [ACCESSION]: XML };
+  const transport = fakeSec({ submissions: { [CVCO]: feed([{ accession: ACCESSION }]) }, documents });
+  const server = createApp({ db });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await runDaily(db, baseOptions(transport));
+    assert.equal(db.prepare("SELECT state FROM filings_inbox").get().state, "parsed");
+
+    // A backfill or rewound cursor offers the accession again; EDGAR now answers 404.
+    db.prepare("DELETE FROM ingest_cursors").run();
+    delete documents[ACCESSION];
+    transport.calls.length = 0;
+    const second = await runDaily(db, baseOptions(transport));
+    assert.equal(second.status, "ok");
+    assert.equal(second.deletions, 1);
+    assert.deepEqual(transport.calls, [{ kind: "submissions", cik: CVCO }, { kind: "accession", cik: CVCO, accession: ACCESSION }]);
+
+    const inbox = db.prepare("SELECT * FROM filings_inbox").get();
+    assert.equal(inbox.state, "deleted");
+    assert.match(inbox.note, /404/);
+    const signal = db.prepare("SELECT * FROM signals").get();
+    assert.ok(signal.withdrawn_at, "the row is withdrawn from the index but kept");
+    assert.equal(signal.superseded_by, null);
+
+    const listed = await (await fetch(`${base}/api/v1/signals?ticker=CVCO`, { headers: { "X-API-Key": currentKey() } })).json();
+    assert.equal(listed.items.length, 0);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
     db.close();
   }
 });

@@ -26,6 +26,34 @@ async function call(base, path) {
 }
 
 const saleXml = readFileSync(new URL("./fixtures/form4/plan-sale-908devices-0001836988-26-000033.xml", import.meta.url), "utf8");
+const amendmentXml = readFileSync(new URL("./fixtures/form4/amendment-gmrs-0001104659-26-134843.xml", import.meta.url), "utf8");
+const amendedOriginalXml = readFileSync(new URL("./fixtures/form4/gmrs-original.xml", import.meta.url), "utf8");
+
+const ORIGINAL_ACCESSION = "0001104659-26-120001";
+const AMENDMENT_ACCESSION = "0001104659-26-134843";
+
+function amended() {
+  const db = openDb(":memory:", { mode: "live" });
+  storeFiling(db, {
+    accession: ORIGINAL_ACCESSION,
+    cik: "0001898718",
+    ticker: "GMRS",
+    formType: "4",
+    filedAt: "2026-09-15T20:00:00.000Z",
+    fetchedAt: "2026-12-10T18:00:00.000Z",
+    rawXml: amendedOriginalXml
+  });
+  storeFiling(db, {
+    accession: AMENDMENT_ACCESSION,
+    cik: "0001898718",
+    ticker: "GMRS",
+    formType: "4/A",
+    filedAt: "2026-12-04T21:00:00.000Z",
+    fetchedAt: "2026-12-10T18:01:00.000Z",
+    rawXml: amendmentXml
+  });
+  return db;
+}
 
 function seeded() {
   const db = openDb(":memory:", { mode: "live" });
@@ -79,6 +107,59 @@ test("the filings inbox lists parsed and rejected filings with reasons and prove
   }
 });
 
+test("the inbox shows an amendment and both accessions, with the original marked superseded", async () => {
+  const db = amended();
+  const { server, base } = await serve(db);
+  try {
+    const all = await call(base, "/api/v1/filings");
+    assert.equal(all.status, 200);
+    assert.equal(all.json.counts.parsed, 1);
+    assert.equal(all.json.counts.superseded, 1);
+
+    const amendment = all.json.items.find((item) => item.accession === AMENDMENT_ACCESSION);
+    assert.equal(amendment.state, "parsed");
+    assert.equal(amendment.amendment_of, ORIGINAL_ACCESSION);
+    assert.equal(amendment.original_submission_date, "2026-09-15");
+    assert.match(amendment.note, /Amends 0001104659-26-120001: 1 row\(s\) restated, 0 withdrawn/);
+
+    const original = all.json.items.find((item) => item.accession === ORIGINAL_ACCESSION);
+    assert.equal(original.state, "superseded");
+    assert.equal(original.superseded_by, AMENDMENT_ACCESSION);
+    assert.match(original.provenance_url, new RegExp(ORIGINAL_ACCESSION.replaceAll("-", "")));
+
+    const superseded = await call(base, "/api/v1/filings?state=superseded");
+    assert.deepEqual(superseded.json.items.map((item) => item.accession), [ORIGINAL_ACCESSION]);
+  } finally {
+    await stop(server, db);
+  }
+});
+
+test("a deleted accession is listed with its deletion note and date", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    const { recordDeletedFiling } = await import("../src/filings.js");
+    recordDeletedFiling(db, {
+      accession: "0001555279-26-000404",
+      cik: "0001555279",
+      ticker: "MASS",
+      formType: "4",
+      filedAt: "2026-12-04T21:30:00.000Z",
+      fetchedAt: "2026-12-10T18:00:00.000Z",
+      status: 404
+    });
+    const res = await call(base, "/api/v1/filings?state=deleted");
+    assert.equal(res.status, 200);
+    assert.equal(res.json.counts.deleted, 1);
+    assert.equal(res.json.items.length, 1);
+    assert.match(res.json.items[0].note, /404/);
+    assert.equal(res.json.items[0].reject_reason, null);
+    assert.ok(res.json.items[0].deleted_at);
+  } finally {
+    await stop(server, db);
+  }
+});
+
 test("an empty filing inbox answers empty, in both modes", async () => {
   for (const mode of ["live", "demo"]) {
     const db = openDb(":memory:", { mode });
@@ -111,6 +192,11 @@ test("the SPA serves the filings inbox page and route", async () => {
     assert.match(source, /renderFilings/);
     assert.match(source, /"filings"/);
     assert.match(source, /Filings/);
+
+    const text = await (await fetch(`${base}/views/filings.js`)).text();
+    assert.match(text, /Amends /);
+    assert.match(text, /Superseded by /);
+    assert.match(text, /superseded_by/);
   } finally {
     await stop(server, db);
   }
