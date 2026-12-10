@@ -1,6 +1,6 @@
-# FarOut
+﻿# FarOut
 
-**The asymmetry desk.** A local information platform that ranks US equities by *who knew what before the market did* — not by chart patterns.
+**The asymmetry desk.** A local information platform that ranks US equities by *who knew what before the market did* â€” not by chart patterns.
 
 Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
 
@@ -8,7 +8,7 @@ Prices are the last place information shows up. FarOut scores the gap between an
 
 ## Quick start
 
-Requires Node ≥ 22.5 (built-in `node:sqlite`), no install step and no cloud account.
+Requires Node â‰¥ 22.5 (built-in `node:sqlite`), no install step and no cloud account.
 
 ```bash
 pnpm start          # live desk (data/live.db), http://127.0.0.1:8787
@@ -73,25 +73,24 @@ The nightly task logs to a rotating `data/logs/ingest.log`; the masthead meta st
 health. `docs/RUNBOOK.md` covers throttle recovery, rejections, unpriced days, `partial` nights,
 the success verdict and stopping the task.
 
-The desk is an editorial memo: masthead, dense evidence tables, document dossiers, day default with a
-saved night toggle. The direction is normative in `docs/DESIGN.md`.
+The desk is a measured tape: a bright field, one latency axis per row, semantic data colour, day default with a saved night toggle. The direction is normative in `docs/DESIGN.md`.
 
 Live desk after the first full 515-name ingest (2026-12-10):
 
-![Live opportunities, day](shots/ui/live-front-day.png)
+![Live tape, day](shots/ui/app-live-front.png)
 
-![Live opportunities, night](shots/ui/live-front-night.png)
+![Live tape, night](shots/ui/app-live-night.png)
 
 ## What is here
 
-- **Opportunities** — AIX-ranked issuers, filtered by lens, tier and direction.
-- **Issuer dossier** — document layout, score components, evidence with margin sources, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
-- **Signals** — the raw sourced feed.
-- **Actors** — insider/fund/politician reliability leaderboard.
-- **Watchlist and alerts** — local tracking; new high-strength signals raise alerts.
-- **Methodology** — the entire formula, half-lives and known limits.
-- **Agent API** — same contract as the UI, OpenAPI schema, `llms.txt`, per-issuer briefs.
-- **Day and night** — day by default, a persisted toggle, no flash of wrong theme.
+- **Opportunities** â€” AIX-ranked issuers, filtered by lens, tier and direction.
+- **Issuer dossier** â€” document layout, score components, evidence with margin sources, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
+- **Signals** â€” the raw sourced feed.
+- **Actors** â€” insider/fund/politician reliability leaderboard.
+- **Watchlist and alerts** â€” local tracking; new high-strength signals raise alerts.
+- **Methodology** â€” the entire formula, half-lives and known limits.
+- **Agent API** â€” same contract as the UI, OpenAPI schema, `llms.txt`, per-issuer briefs.
+- **Day and night** â€” day by default, a persisted toggle, no flash of wrong theme.
 
 ## Why asymmetry
 
@@ -107,7 +106,7 @@ Read `docs/VISION.md` for the argument and `docs/SCORING.md` for the model.
 
 ## The score
 
-AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-2` on the live desk (strength and crowding derived from the filing), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
+AIX (0â€“100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-2` on the live desk (strength and crowding derived from the filing), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
 
 ## API in one screen
 
@@ -119,7 +118,7 @@ curl -s "http://127.0.0.1:8787/api/v1/issuers/VST/brief" -H "X-API-Key: $KEY" | 
 
 Full contract: `docs/API.md`, `/openapi.json`, `/llms.txt`. Auth is the local key; bootstrap is loopback-only. Rate limit 120/min.
 
-![Live issuer dossier](shots/ui/live-dossier.png)
+![Live issuer dossier](shots/ui/app-live-dossier.png)
 
 ## Layout
 
@@ -145,3 +144,4 @@ No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bound
 ## License
 
 MIT. Live data is fetched from public primary sources; verify it before risking capital.
+
