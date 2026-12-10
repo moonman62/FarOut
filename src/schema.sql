@@ -81,7 +81,10 @@ CREATE TABLE IF NOT EXISTS signals (
   shares REAL,
   price_usd REAL,
   value_usd REAL,
-  price_fallback INTEGER NOT NULL DEFAULT 0
+  price_fallback INTEGER NOT NULL DEFAULT 0,
+  calibration INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1)),
+  calibration_run INTEGER,
+  actor_role TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals(ticker, observed_at DESC);
@@ -189,6 +192,16 @@ CREATE TABLE IF NOT EXISTS price_unpriced_days (
   PRIMARY KEY (ticker, d)
 );
 
+-- Historical windows already requested from the price provider. A backfill resume reuses a
+-- covered window instead of spending the provider's rate again; a failed window is not recorded.
+CREATE TABLE IF NOT EXISTS price_history_ranges (
+  ticker TEXT NOT NULL,
+  from_d TEXT NOT NULL,
+  to_d TEXT NOT NULL,
+  retrieved_at TEXT NOT NULL,
+  PRIMARY KEY (ticker, from_d, to_d)
+);
+
 CREATE TABLE IF NOT EXISTS daily_ranks (
   d TEXT NOT NULL,
   ticker TEXT NOT NULL,
@@ -284,4 +297,55 @@ CREATE TABLE IF NOT EXISTS actor_roles (
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
   PRIMARY KEY (actor_cik, issuer_cik, role)
+);
+
+-- A calibration backfill keeps its own progress so the nightly cursor keeps its seven-day window.
+-- One row per issuer; `pages_done` is the resume point and `finished_at` skips a completed name.
+CREATE TABLE IF NOT EXISTS backfill_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','ok','partial','failed','skipped')),
+  dry_run INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0,1)),
+  trigger TEXT NOT NULL DEFAULT 'manual',
+  window_from TEXT NOT NULL,
+  window_to TEXT NOT NULL,
+  issuers_total INTEGER NOT NULL DEFAULT 0,
+  issuers_done INTEGER NOT NULL DEFAULT 0,
+  filings_seen INTEGER NOT NULL DEFAULT 0,
+  filings_fetched INTEGER NOT NULL DEFAULT 0,
+  signals_stored INTEGER NOT NULL DEFAULT 0,
+  rejects INTEGER NOT NULL DEFAULT 0,
+  deletions INTEGER NOT NULL DEFAULT 0,
+  priced INTEGER NOT NULL DEFAULT 0,
+  unpriced INTEGER NOT NULL DEFAULT 0,
+  evaluated INTEGER NOT NULL DEFAULT 0,
+  pending INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_backfill_runs_started ON backfill_runs(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS backfill_progress (
+  cik TEXT PRIMARY KEY,
+  pages_done INTEGER NOT NULL DEFAULT 0,
+  filings_seen INTEGER NOT NULL DEFAULT 0,
+  filings_fetched INTEGER NOT NULL DEFAULT 0,
+  signals_stored INTEGER NOT NULL DEFAULT 0,
+  rejects INTEGER NOT NULL DEFAULT 0,
+  deletions INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+-- Per-role empirical evidence from backfilled signals, inspectable before go-live. This is not a
+-- ledger: no cohort or pick row is written, so the forward record starts empty at go-live.
+CREATE TABLE IF NOT EXISTS calibration_evidence (
+  role TEXT NOT NULL,
+  horizon_days INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  hits INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  run_id INTEGER,
+  PRIMARY KEY (role, horizon_days)
 );

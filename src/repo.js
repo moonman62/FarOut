@@ -31,6 +31,8 @@ const mapSignal = (r) => ({
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
   shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
   price_fallback: Boolean(r.price_fallback),
+  calibration: Boolean(r.calibration),
+  calibration_run: r.calibration_run ?? null,
   entry_price: entryPrice(r),
   raw_entry_price: entryPrice(r),
   priced: isPriced({ ...r, source: r.source ?? "demo" }),
@@ -38,13 +40,13 @@ const mapSignal = (r) => ({
     ? Math.max(0, Math.round((Date.parse(r.observed_at) - Date.parse(r.informed_at)) / 86_400_000))
     : 0,
   actor: r.actor_name ? {
-    id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role,
+    id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role_now ?? r.actor_role,
     org: r.actor_org, alpha: r.actor_alpha
   } : null
 });
 
 const SIGNAL_SELECT = `
-  SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role,
+  SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role_now,
          a.org AS actor_org, a.alpha AS actor_alpha
   FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
 
@@ -239,7 +241,7 @@ export function recentSameDirectionSignals(db, { ticker, direction, sinceDay, ex
   return db.prepare(`
     SELECT s.id, s.row_key, s.accession, s.kind, s.direction, s.observed_at, s.value_usd, s.shares,
            s.price_usd, s.price_at_disclosure, s.price_fallback, s.plan_flag, s.provenance_quality,
-           s.source, s.title, s.strength, a.role AS actor_role
+           s.source, s.title, s.strength, COALESCE(s.actor_role, a.role) AS actor_role
     FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
     WHERE s.ticker = ? AND s.direction = ? AND s.source = 'live' AND s.observed_at >= ?
       AND ${CURRENT_SIGNAL}
@@ -368,14 +370,17 @@ export function ingestSignal(db, signal) {
       informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
-      shares, price_usd, value_usd, price_fallback)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
       shares = excluded.shares, price_usd = excluded.price_usd,
       value_usd = excluded.value_usd, price_fallback = excluded.price_fallback,
-      superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at`)
+      superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at,
+      calibration = MAX(signals.calibration, excluded.calibration),
+      calibration_run = COALESCE(excluded.calibration_run, signals.calibration_run),
+      actor_role = COALESCE(excluded.actor_role, signals.actor_role)`)
     .run(
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
@@ -386,7 +391,8 @@ export function ingestSignal(db, signal) {
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
       signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
-      signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0
+      signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
+      signal.calibration ? 1 : 0, signal.calibration_run ?? null, signal.actor_role ?? null
     );
 }
 
@@ -537,6 +543,189 @@ export function ingestRunCounts(db) {
 export function countLiveSignals(db) {
   return db.prepare("SELECT COUNT(*) AS n FROM signals WHERE source = 'live'").get().n;
 }
+
+/* ------------------------------------------------------------- backfill */
+
+/**
+ * The issuer set a calibration backfill walks: every resolved universe row, active or delisted.
+ * Including delisted names is the point; the nightly pass alone sees only the active file.
+ */
+export function backfillUniverse(db) {
+  return db.prepare("SELECT cik, ticker, name, delisted_at FROM universe ORDER BY ticker").all();
+}
+
+export function backfillProgress(db, cik) {
+  return db.prepare("SELECT * FROM backfill_progress WHERE cik = ?").get(String(cik)) ?? null;
+}
+
+export function startBackfillIssuer(db, cik, at) {
+  db.prepare(`
+    INSERT INTO backfill_progress(cik, started_at, updated_at) VALUES(?,?,?)
+    ON CONFLICT(cik) DO UPDATE SET started_at = COALESCE(backfill_progress.started_at, excluded.started_at),
+      updated_at = excluded.updated_at, finished_at = NULL`)
+    .run(String(cik), at, at);
+}
+
+/** Record a completed page and its counters; this is the resume point. */
+export function advanceBackfillPage(db, cik, { at, seen = 0, fetched = 0, stored = 0, rejects = 0, deletions = 0 }) {
+  db.prepare(`
+    UPDATE backfill_progress SET pages_done = pages_done + 1,
+      filings_seen = filings_seen + ?, filings_fetched = filings_fetched + ?,
+      signals_stored = signals_stored + ?, rejects = rejects + ?, deletions = deletions + ?,
+      updated_at = ? WHERE cik = ?`)
+    .run(seen, fetched, stored, rejects, deletions, at, String(cik));
+}
+
+export function finishBackfillIssuer(db, cik, at) {
+  db.prepare("UPDATE backfill_progress SET finished_at = ?, updated_at = ? WHERE cik = ?")
+    .run(at, at, String(cik));
+}
+
+export function resetBackfillProgress(db) {
+  return db.prepare("DELETE FROM backfill_progress").run().changes;
+}
+
+export function backfillCoverage(db) {
+  const issuers = db.prepare(`SELECT COUNT(*) AS total,
+    COALESCE(SUM(finished_at IS NOT NULL), 0) AS finished FROM backfill_progress`).get();
+  const signals = db.prepare(`
+    SELECT COUNT(*) AS calibration,
+      COALESCE(SUM(price_usd IS NOT NULL AND price_usd > 0), 0) AS priced
+    FROM signals WHERE calibration = 1`).get();
+  return {
+    issuers: issuers.total,
+    issuers_finished: issuers.finished,
+    calibration_signals: signals.calibration,
+    priced_signals: signals.priced
+  };
+}
+
+/** Price state of an accession's still-current rows, for the backfill's priced/unpriced counters. */
+export function accessionPriceCounts(db, accession) {
+  const row = db.prepare(`
+    SELECT COALESCE(SUM(s.price_usd IS NOT NULL AND s.price_usd > 0), 0) AS priced,
+           COALESCE(SUM(s.price_usd IS NULL OR s.price_usd <= 0), 0) AS unpriced
+    FROM signals s WHERE s.accession = ? AND ${CURRENT_SIGNAL}`).get(String(accession));
+  return { priced: row.priced, unpriced: row.unpriced };
+}
+
+/* --------------------------------------------------------- backfill runs */
+
+const mapBackfillRun = (row) => ({
+  id: row.id,
+  started_at: row.started_at,
+  finished_at: row.finished_at,
+  status: row.status,
+  dry_run: Boolean(row.dry_run),
+  trigger: row.trigger,
+  window_from: row.window_from,
+  window_to: row.window_to,
+  issuers_total: row.issuers_total,
+  issuers_done: row.issuers_done,
+  filings_seen: row.filings_seen,
+  filings_fetched: row.filings_fetched,
+  signals_stored: row.signals_stored,
+  rejects: row.rejects,
+  deletions: row.deletions,
+  priced: row.priced,
+  unpriced: row.unpriced,
+  evaluated: row.evaluated,
+  pending: row.pending,
+  error: row.error
+});
+
+export function startBackfillRun(db, { at, window, dryRun = false, trigger = "manual" }) {
+  return db.prepare(`
+    INSERT INTO backfill_runs(started_at, status, dry_run, trigger, window_from, window_to)
+    VALUES(?, 'running', ?, ?, ?, ?)`)
+    .run(at, dryRun ? 1 : 0, trigger, window.from, window.to).lastInsertRowid;
+}
+
+export function finishBackfillRun(db, id, counts) {
+  db.prepare(`
+    UPDATE backfill_runs SET finished_at = ?, status = ?, issuers_total = ?, issuers_done = ?,
+      filings_seen = ?, filings_fetched = ?, signals_stored = ?, rejects = ?, deletions = ?,
+      priced = ?, unpriced = ?, evaluated = ?, pending = ?, error = ? WHERE id = ?`)
+    .run(
+      counts.at, counts.status, counts.issuersTotal ?? 0, counts.issuersDone ?? 0,
+      counts.seen ?? 0, counts.fetched ?? 0, counts.stored ?? 0, counts.rejects ?? 0,
+      counts.deletions ?? 0, counts.priced ?? 0, counts.unpriced ?? 0,
+      counts.evaluated ?? 0, counts.pending ?? 0, counts.error ?? null, id
+    );
+}
+
+export function latestBackfillRun(db, statuses = null) {
+  const row = statuses?.length
+    ? db.prepare(`SELECT * FROM backfill_runs WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY started_at DESC, id DESC LIMIT 1`).get(...statuses)
+    : db.prepare("SELECT * FROM backfill_runs ORDER BY started_at DESC, id DESC LIMIT 1").get();
+  return row ? mapBackfillRun(row) : null;
+}
+
+export function backfillRunCounts(db) {
+  const counts = { running: 0, ok: 0, partial: 0, failed: 0, skipped: 0 };
+  for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM backfill_runs GROUP BY status").all()) {
+    if (row.status in counts) counts[row.status] = row.n;
+  }
+  return counts;
+}
+
+/* ---------------------------------------------------------- calibration */
+
+/** Backfilled, still-current signals of one issuer from one run, with the actor role joined. */
+export function calibrationSignalsForTicker(db, ticker, runId) {
+  return db.prepare(`
+    SELECT s.row_key, s.ticker, s.direction, s.informed_at, s.actor_id, s.actor_role,
+           a.role AS actor_role_now
+    FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
+    WHERE s.ticker = ? AND s.calibration = 1 AND s.calibration_run = ?
+      AND ${CURRENT_SIGNAL}
+    ORDER BY s.informed_at`).all(String(ticker).toUpperCase(), Number(runId));
+}
+
+/** All still-current calibration rows since a floor, with the actor role joined. */
+export function calibrationSignals(db, { since } = {}) {
+  const where = ["s.calibration = 1", CURRENT_SIGNAL];
+  const params = [];
+  if (since) { where.push("s.informed_at >= ?"); params.push(String(since).slice(0, 10)); }
+  return db.prepare(`
+    SELECT s.row_key, s.ticker, s.direction, s.informed_at, s.actor_id, s.actor_role,
+           a.role AS actor_role_now
+    FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
+    WHERE ${where.join(" AND ")}
+    ORDER BY s.ticker, s.informed_at`).all(...params);
+}
+
+/** The close of the `days`-th stored bar strictly after `from`, or null when the horizon is open. */
+export function closeAfterTradingDays(db, ticker, from, days) {
+  const rows = db.prepare("SELECT d, close FROM price_bars WHERE ticker = ? AND d > ? ORDER BY d LIMIT ?")
+    .all(String(ticker).toUpperCase(), from, Number(days));
+  return rows.length >= days ? rows[days - 1] : null;
+}
+
+export function clearCalibrationEvidence(db) {
+  db.prepare("DELETE FROM calibration_evidence").run();
+}
+
+export function upsertCalibrationEvidence(db, { role, horizonDays, n, hits, at, runId = null }) {
+  db.prepare(`
+    INSERT INTO calibration_evidence(role, horizon_days, n, hits, updated_at, run_id)
+    VALUES(?,?,?,?,?,?)
+    ON CONFLICT(role, horizon_days) DO UPDATE SET
+      n = excluded.n, hits = excluded.hits, updated_at = excluded.updated_at, run_id = excluded.run_id`)
+    .run(role, Number(horizonDays), Number(n), Number(hits), at, runId);
+}
+
+export function calibrationEvidence(db) {
+  return db.prepare("SELECT * FROM calibration_evidence ORDER BY role").all();
+}
+
+/** Counts behind a calibration read: total calibration rows and how many are attributed to a run. */
+export function calibrationCoverage(db) {
+  const row = db.prepare(`
+    SELECT COUNT(*) AS calibration, COALESCE(SUM(calibration_run IS NOT NULL), 0) AS attributed
+    FROM signals WHERE calibration = 1`).get();
+  return { calibration_signals: row.calibration, attributed_signals: row.attributed };
+}
 // --- Daily price cache. Raw bars only; adjusted and raw never share a figure. ---
 
 export function upsertPriceBar(db, bar) {
@@ -576,6 +765,27 @@ export function getUnpricedDay(db, ticker, d) {
 
 export function clearUnpricedDay(db, ticker, d) {
   db.prepare("DELETE FROM price_unpriced_days WHERE ticker = ? AND d = ?").run(String(ticker).toUpperCase(), d);
+}
+
+/** A stored window that fully contains `from..to`; a backfill resume reuses it. */
+export function priceRangeCovering(db, ticker, from, to) {
+  return db.prepare(`
+    SELECT * FROM price_history_ranges
+    WHERE ticker = ? AND from_d <= ? AND to_d >= ? LIMIT 1`)
+    .get(String(ticker).toUpperCase(), from, to) ?? null;
+}
+
+export function recordPriceRange(db, { ticker, from, to, retrieved_at }) {
+  db.prepare(`
+    INSERT INTO price_history_ranges(ticker, from_d, to_d, retrieved_at) VALUES(?,?,?,?)
+    ON CONFLICT(ticker, from_d, to_d) DO UPDATE SET
+      to_d = MAX(price_history_ranges.to_d, excluded.to_d),
+      retrieved_at = excluded.retrieved_at`)
+    .run(String(ticker).toUpperCase(), from, to, retrieved_at);
+}
+
+export function priceHistoryRangeCount(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM price_history_ranges").get().n;
 }
 
 export function priceHealth(db) {

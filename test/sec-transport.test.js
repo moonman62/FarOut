@@ -110,3 +110,13 @@ test("an accession directory with no XML yields a null document", async () => {
   const document = await transport.fetchAccession(CIK, ACCESSION);
   assert.deepEqual(document, { xml: null, name: null, url: null });
 });
+
+test("a submissions history page is fetched by its verbatim EDGAR name", async () => {
+  const fetched = [];
+  const { transport } = transportWith(async (url) => {
+    fetched.push(url);
+    return jsonResponse({ filings: [] });
+  });
+  await transport.submissionsPage(CIK, "CIK0001555279-filings-2025.json");
+  assert.deepEqual(fetched, ["https://data.sec.gov/submissions/CIK0001555279-filings-2025.json"]);
+});
