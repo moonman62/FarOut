@@ -33,6 +33,7 @@ Terms are normative. Code must use these names.
 | **Rejected filing** | A fetched Form 4 that failed parsing or validation; kept visible with a reason. |
 | **Age** | `now − observed_at`. Old news decays. |
 | **Half-life** | Per-kind decay constant for recency. |
+| **Cluster** | Three or more same-direction filings on one issuer within five trading days. A purchase cluster is `cluster_buy`, a sale cluster `cluster_sell`; both are floored at strength 4. |
 | **Crowding** | 0–1 how much the information is already public, covered or reflected in price. Penalises the index. Live: inferred from drift and repeat filings, not supplied. |
 | **Realized drift** | Direction-signed price move since disclosure. Reduces remaining edge. |
 | **Edge remaining** | 0–1 estimate of unexploited move left, from realized drift against an expected move. |

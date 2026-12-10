@@ -134,10 +134,11 @@ function driftRatioFor(db, ticker, signal) {
 }
 
 /**
- * Finish the derived strength, crowding and cluster once the store can see the issuer's recent
- * filings. A purchase that becomes the third same-direction filing inside five trading days is a
- * `cluster_buy` floored at 4; the earlier rows of the cluster are refreshed too, so the result does
- * not depend on arrival order. Crowding uses realized drift and the 30-day same-direction count.
+ * Keep the derived strength, crowding and cluster once the store can see the issuer's recent
+ * filings. A third same-direction filing inside five trading days becomes a cluster — `cluster_buy`
+ * for purchases, `cluster_sell` for sales — floored at 4; the earlier rows of the cluster are
+ * refreshed too, so the result does not depend on arrival order. Crowding uses realized drift and
+ * the 30-day same-direction count.
  */
 function applyClusterAndCrowding(db, ticker, group, leadRole) {
   const byDirection = new Map();
@@ -176,8 +177,10 @@ function applyClusterAndCrowding(db, ticker, group, leadRole) {
 }
 
 function clusterTitle(title, kind) {
-  if (kind !== "cluster_buy" || !title) return title;
-  return title.replace(/open-market purchase/, "cluster purchase");
+  if (!title) return title;
+  if (kind === "cluster_buy") return title.replace(/open-market purchase/, "cluster purchase");
+  if (kind === "cluster_sell") return title.replace(/open-market sale|10b5-1 plan sale/, "cluster sale");
+  return title;
 }
 
 /**
