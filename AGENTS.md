@@ -50,7 +50,7 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 
 - Bind loopback. Never log the API key.
 - Keep the demo disclaimer in `meta`, footer and briefs.
-- `pnpm check` must pass before commit.
+- `pnpm check` must pass before commit. Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
 ## Agent skills
 
@@ -65,3 +65,4 @@ Five canonical roles. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Single-context. Glossary at `GLOSSARY.md`, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
