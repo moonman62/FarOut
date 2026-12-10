@@ -1,54 +1,49 @@
 import { api } from "../api.js";
-import { el, mount, empty, skeletonRows, dataTable, detailBlock, pageHead } from "../ui.js";
+import { el, mount, empty, skeletonRows, dataTable, detailBlock } from "../ui.js";
 
 export async function renderActors(ctx) {
   const state = { kind: ctx.query.kind ?? "" };
 
-  const head = pageHead({
-    eyebrow: "Source reliability",
-    title: "Who has been right.",
-    standfirst: "Actor alpha weights every signal. Insiders, funds and committee-relevant politicians are ranked by seeded hit rate and sample size, not by fame."
-  });
-
   const kindToggles = el("div", { class: "filters", role: "group", "aria-label": "Actor kind" },
-    el("span", { class: "filter-label" }, "Kind"),
-    [["", "All"], ["insider", "Insiders"], ["fund", "Funds"], ["politician", "Politicians"]].map(([v, l]) =>
+    [["", "all"], ["insider", "insiders"], ["fund", "funds"], ["politician", "politicians"]].map(([v, t]) =>
       el("button", {
         class: "text-toggle", type: "button", "aria-pressed": String(state.kind === v),
         onclick: () => { state.kind = v; location.hash = `#/actors${v ? `?kind=${v}` : ""}`; }
-      }, l)),
-    el("span", { class: "count-note" }, "α = seeded reliability, qualified by n"));
+      }, t)));
 
   const list = el("div", {}, skeletonRows(6));
 
   async function load() {
     const data = await api.actors({ kind: state.kind, sort: "alpha", limit: 100 });
+    ctx.setCount(`${data.items.length} actors`);
     mount(list);
     if (!data.items.length) return mount(list, empty("No actors", "Clear the filter."));
     mount(list, dataTable("Actors ranked by alpha", [
-      { label: "Rank" },
-      { label: "Actor" },
-      { label: "Role" },
-      { label: "Alpha", numeric: true },
-      { label: "Hit rate", numeric: true },
-      { label: "Sample", numeric: true },
-      { label: "Signals", numeric: true }
-    ], data.items.map((a, i) => ({
+      { label: "rank" },
+      { label: "actor" },
+      { label: "role" },
+      { label: "alpha", class: "num" },
+      { label: "hit rate", class: "num" },
+      { label: "sample", class: "num" },
+      { label: "signals", class: "num" }
+    ], data.items.map((actor, i) => ({
       cells: [
         el("span", { class: "rank" }, String(i + 1).padStart(2, "0")),
-        el("a", { class: "ticker", href: `#/actor/${encodeURIComponent(a.id)}` }, a.name),
-        el("div", {}, a.role, a.org ? el("div", { class: "sub" }, a.org) : null, a.committee ? el("div", { class: "sub" }, a.committee) : null),
-        `α ${a.alpha.toFixed(2)}`,
-        `${Math.round(a.hit_rate * 100)}%`,
-        String(a.sample_size),
-        String(a.signal_count)
+        el("a", { class: "actor-name", href: `#/actor/${encodeURIComponent(actor.id)}` }, actor.name),
+        el("div", {}, actor.role, actor.org ? el("div", { class: "sub" }, actor.org) : null,
+          actor.committee ? el("div", { class: "sub" }, actor.committee) : null),
+        `α ${actor.alpha.toFixed(2)}`,
+        `${Math.round(actor.hit_rate * 100)}%`,
+        String(actor.sample_size),
+        String(actor.signal_count)
       ],
       detail: detailBlock(
-        el("div", {}, a.bio),
-        el("div", {}, "kind ", a.kind, " · party ", a.party ?? "—", " · committee ", a.committee ?? "—", " · cohort hits ", `${a.cohort_hits}/${a.cohort_n}`))
+        el("div", {}, actor.bio),
+        el("div", {}, "kind ", actor.kind, " · party ", actor.party ?? "—", " · committee ", actor.committee ?? "—",
+          " · cohort hits ", `${actor.cohort_hits}/${actor.cohort_n}`))
     }))));
   }
 
   load().catch((err) => mount(list, empty("Actors failed", err.message)));
-  return el("div", {}, head, kindToggles, list);
+  return el("div", {}, kindToggles, list);
 }

@@ -1,10 +1,10 @@
 import { api, currentKey } from "../api.js";
 import {
-  el, aixMark, tierLabel, dirLabel, componentBars, sparkline,
-  sectionHead, empty, toast, copy, fmt
+  el, arrow, fmt, axis, tableHead, expandToggle, detailBlock,
+  label, empty, toast, copy
 } from "../ui.js";
 
-const LENS_LABELS = { insiders: "Informed holders", disclosures: "Disclosure texture", positioning: "Positioning" };
+const LENS_LABELS = { insiders: "informed holders", disclosures: "disclosure texture", positioning: "positioning" };
 
 export async function renderIssuer(ctx) {
   const ticker = ctx.params.ticker.toUpperCase();
@@ -13,158 +13,153 @@ export async function renderIssuer(ctx) {
     dossier = await api.dossier(ticker);
   } catch (err) {
     return el("div", {}, empty(err.status === 404 ? `No ${ticker} in the universe` : "Dossier failed", err.message,
-      el("a", { class: "btn", href: "#/opportunities" }, "Back to opportunities")));
+      el("a", { class: "act", href: "#/opportunities" }, "Back to the tape")));
   }
 
   const s = dossier.score;
+  const lag = s.components?.lag_days ?? 0;
   const fiveDay = dossier.price / dossier.price_5d_ago - 1;
   const brief = dossier.brief;
+  const top = dossier.signals[0] ?? null;
+  const owner = top?.actor?.name ?? "market";
+  const role = top?.actor?.role ?? "structural";
+  ctx.setCount(`${dossier.signals.length} signals`);
 
   const watchBtn = el("button", {
-    class: "btn btn-primary", type: "button", "aria-pressed": String(dossier.watched),
+    class: "act", type: "button", "aria-pressed": String(dossier.watched),
     onclick: async () => {
       try {
         if (dossier.watched) await api.unwatch(dossier.ticker);
         else await api.watch(dossier.ticker);
         dossier.watched = !dossier.watched;
-        watchBtn.textContent = dossier.watched ? "Tracking" : "Track issuer";
+        watchBtn.textContent = dossier.watched ? "watching" : "watch";
         watchBtn.setAttribute("aria-pressed", String(dossier.watched));
-        toast(dossier.watched ? `${dossier.ticker} added to watchlist` : `${dossier.ticker} removed`);
+        toast(dossier.watched ? `${dossier.ticker} watched` : `${dossier.ticker} removed`);
         ctx.refreshAlerts();
       } catch (err) { toast(err.message, "error"); }
     }
-  }, dossier.watched ? "Tracking" : "Track issuer");
+  }, dossier.watched ? "watching" : "watch");
 
-  const head = el("header", { class: "dossier-head" },
-    el("p", { class: "eyebrow" }, dossier.sector, " · ", dossier.industry, " · CIK ", dossier.cik),
-    el("h1", { class: "display" }, dossier.name, " ", el("span", { class: "ticker-mark" }, dossier.ticker)),
-    el("p", { class: "standfirst" }, dossier.description),
-    el("p", { class: "facts-line" },
-      el("b", {}, fmt.price(dossier.price)),
-      el("span", { class: fiveDay >= 0 ? "positive" : "negative" }, `${fmt.pct(fiveDay)} 5d`),
-      "avg vol ", el("b", {}, fmt.money(dossier.avg_volume)),
-      "mkt cap ", el("b", {}, fmt.money(dossier.market_cap))),
-    dossier.tags.length ? el("p", { class: "tag-list" }, dossier.tags.join(" · ")) : null
-  );
+  const poster = el("article", { class: "poster" },
+    el("div", { class: "kicker" },
+      el("span", { class: "tick" }, dossier.ticker), ` / ${dossier.sector} / `,
+      top?.actor ? el("a", { href: `#/actor/${encodeURIComponent(top.actor.id)}` }, owner) : owner,
+      ` / ${role}`),
+    el("div", { class: "poster-grid" },
+      el("div", {},
+        el("h1", {}, dossier.name),
+        el("p", { class: "signal" }, top?.title ?? "No current signal"),
+        top?.detail ? el("p", { class: "detail" }, top.detail) : null),
+      el("div", { class: "poster-scores" },
+        el("div", { class: "blind", "aria-label": `${Math.round(lag)} days blind` },
+          String(Math.round(lag)), el("small", {}, "days blind")),
+        el("div", { class: `poster-aix tier-${s.tier}`, "aria-label": `AIX ${s.aix} of 100, ${s.tier}` },
+          String(s.aix), el("small", {}, "AIX")))),
+    axis(lag, 14, true));
 
-  const scoreBand = el("div", { class: "score-band" },
-    aixMark(s.aix, s.tier, { large: true, caption: "AIX / 100" }),
-    el("div", {},
-      el("div", { class: "score-labels" }, tierLabel(s.tier), dirLabel(s.direction)),
-      el("div", { class: "score-facts" },
-        el("span", {}, "confidence ", Math.round(s.confidence * 100), "%"),
-        el("span", {}, "consensus gap ", s.consensus_gap),
-        el("span", {}, s.methodology_version, " · AIX ", s.aix, " / 100")),
-      el("ul", { class: "reasons" }, s.reasons.map((reason) => el("li", {}, reason))),
-      el("div", { style: { "margin-top": "14px" } }, componentBars(s.components)))
-  );
+  const fields = el("dl", { class: "fields" },
+    field("sector", dossier.sector),
+    field("industry", dossier.industry),
+    field("cik", dossier.cik),
+    field("price", fmt.price(dossier.price)),
+    field("5d", el("span", { class: fiveDay >= 0 ? "up" : "down" }, `${fmt.pct(fiveDay)}`)),
+    field("avg volume", fmt.money(dossier.avg_volume)),
+    field("market cap", fmt.money(dossier.market_cap)),
+    field("confidence", `${Math.round(s.confidence * 100)}%`),
+    field("consensus gap", s.consensus_gap),
+    field("conviction", Number(s.components?.conviction ?? 0).toFixed(2)),
+    field("edge left", `${Math.round((s.components?.edge ?? 0) * 100)}%`),
+    field("crowding", `${Math.round((s.components?.crowding ?? 0) * 100)}%`),
+    field("corroboration", `${s.components?.corroborating_actors ?? 0} actors`),
+    field("version", s.methodology_version));
 
-  const priceSection = el("section", { class: "section" },
-    sectionHead("Price context", "40 sessions — one sparkline, not a chart suite"),
-    sparkline(dossier.price_history),
-    el("p", { class: "facts-line", style: { "margin-top": "6px" } },
-      "realized drift since first disclosure ", el("b", { class: toneClass(s.priced_since) }, fmt.pct(s.priced_since)),
-      " · edge left ", el("b", {}, `${Math.round((s.components.edge ?? 0) * 100)}%`))
-  );
+  const actions = el("div", { class: "actions", "aria-label": "Dossier actions" },
+    watchBtn,
+    el("button", { class: "act", type: "button", onclick: () => copy(JSON.stringify(brief, null, 2), "brief copied") }, "copy brief"),
+    el("a", { class: "act", href: `/api/v1/issuers/${encodeURIComponent(dossier.ticker)}?key=${encodeURIComponent(currentKey())}`, target: "_blank", rel: "noopener" }, "raw JSON"),
+    el("button", { class: "act", type: "button", onclick: () => copy(`#/issuer/${dossier.ticker}`, "link copied") }, "copy link"));
 
-  const grouped = ["insiders", "disclosures", "positioning"].map((lens) => ({
-    lens,
-    items: dossier.signals.filter((x) => x.lens === lens)
-  })).filter((g) => g.items.length);
+  const evidence = el("section", { "aria-label": "Evidence" },
+    label(`evidence · ${dossier.signals.length}`),
+    dossier.signals.length
+      ? evidenceTable(dossier, dossier.signals, "Evidence")
+      : empty("No evidence", "No signals survived the index window."));
 
-  let exhibitNo = 0;
-  const exhibits = [];
-  for (const group of grouped) {
-    exhibits.push(el("p", { class: "filter-label", style: { "margin-top": "14px" } }, LENS_LABELS[group.lens], ` · ${group.items.length}`));
-    for (const signal of group.items) exhibits.push(exhibit(signal, ++exhibitNo));
-  }
-
-  const signalsSection = el("section", { class: "section" },
-    sectionHead(`Exhibits (${dossier.signals.length})`, "newest first, decay-adjusted; source line in the margin"),
-    exhibits.length ? exhibits : empty("No evidence", "No signals survived the index window.")
-  );
-
-  const counterSection = el("section", { class: "section" },
-    sectionHead(`Counter-exhibits (${dossier.counters.length})`, "the other side of the book"),
+  const counters = el("section", { "aria-label": "Counters" },
+    label(`counters · ${dossier.counters.length}`),
     dossier.counters.length
-      ? dossier.counters.map((signal) => exhibit(signal, ++exhibitNo, { counter: true }))
-      : el("p", { class: "sub" }, "No opposing signals. That is itself a thinness signal.")
-  );
+      ? evidenceTable(dossier, dossier.counters, "Counter-evidence")
+      : el("p", { class: "sub" }, "No opposing signals. That is itself a thinness signal."));
 
-  const notesSection = el("section", { class: "section" },
-    sectionHead(`Desk notes (${dossier.notes.length})`, "your provenance, your confidence"),
+  const notes = el("section", { "aria-label": "Desk notes" },
+    label(`notes · ${dossier.notes.length}`),
     el("div", { class: "notes", id: "notes" }, dossier.notes.length
       ? dossier.notes.map((note) => noteNode(note, ctx))
       : el("p", { class: "sub" }, "No notes yet.")),
-    noteForm(dossier, ctx)
-  );
+    noteForm(dossier, ctx));
 
-  const margin = el("aside", { class: "dossier-margin", "aria-label": "Dossier actions and agent brief" },
-    el("div", { class: "margin-panel" },
-      el("div", { class: "panel-block" },
-        el("h3", {}, "Watch"),
-        el("div", { class: "actions" },
-          watchBtn,
-          el("button", { class: "btn", type: "button", onclick: () => copy(`#/issuer/${dossier.ticker}`, "Link copied") }, "Copy link")),
-        el("p", { class: "sub", style: { "margin-top": "6px" } }, `${dossier.signals.length} exhibits · AIX ${s.aix}`)),
-      el("div", { class: "panel-block" },
-        el("h3", {}, "Agent brief"),
-        el("p", {}, brief.thesis),
-        el("div", { class: "actions" },
-          el("button", { class: "btn btn-sm", type: "button", onclick: () => copy(JSON.stringify(brief, null, 2), "Brief JSON copied") }, "Copy JSON")),
-        el("h3", { style: { "margin-top": "12px" } }, "Facts"),
-        el("ul", {}, brief.facts.map((fact) => el("li", {}, fact))),
-        el("h3", { class: "unknowns", style: { "margin-top": "12px" } }, "Unknowns — read first"),
-        el("ul", { class: "unknowns" }, brief.unknowns.map((unknown) => el("li", {}, unknown))),
-        brief.counters.length ? el("div", {}, el("h3", { style: { "margin-top": "12px" } }, "Counters"), el("ul", {}, brief.counters.map((c) => el("li", {}, c)))) : null,
-        el("h3", { style: { "margin-top": "12px" } }, "Questions for an agent"),
-        el("ul", {}, brief.questions_for_agent.map((q) => el("li", {}, q))),
-        el("h3", { style: { "margin-top": "12px" } }, "Provenance"),
-        el("ul", {}, brief.provenance.map((p) => el("li", {},
-          el("a", { href: p.source_url, target: "_blank", rel: "noopener noreferrer" }, p.source_ref),
-          ` · ${fmt.dateFull(p.observed_at)} · q${p.provenance_quality.toFixed(2)}`))),
-        el("p", { class: "disclaimer" }, brief.disclaimer)),
-      el("div", { class: "panel-block" },
-        el("h3", {}, "Raw JSON"),
-        el("a", { href: `/api/v1/issuers/${dossier.ticker}?key=${encodeURIComponent(currentKey())}`, target: "_blank", rel: "noopener" }, "Open the dossier payload"))
-    )
-  );
-
-  return el("article", { class: "dossier" },
-    head, scoreBand,
-    el("div", { class: "dossier-grid" },
-      el("div", { class: "dossier-main" },
-        priceSection, signalsSection, counterSection, notesSection,
-        ctx.meta.demo ? el("p", { class: "disclaimer" }, "Demo fixtures. Actor α is seeded history. Cross-check the source before risking capital.") : null),
-      margin)
-  );
+  return el("article", {},
+    poster, fields, actions, evidence, counters, notes,
+    ctx.meta.demo ? el("p", { class: "sub" }, "Demo fixtures. Actor alpha is seeded history. Cross-check the source before risking capital.") : null);
 }
 
-function toneClass(value) {
-  return value > 0 ? "positive" : value < 0 ? "negative" : "";
+function field(term, value) {
+  return el("div", { class: "field" }, el("dt", {}, term), el("dd", {}, value));
 }
 
-/** One numbered exhibit: body on the page, source line in the right margin. */
-function exhibit(signal, number, { counter = false } = {}) {
-  return el("figure", { class: "exhibit" },
-    el("div", { class: "exhibit-body" },
-      el("p", { class: `exhibit-no${counter ? " counter-mark" : ""}` }, `${counter ? "Counter-exhibit" : "Exhibit"} ${number}`),
-      el("figcaption", { class: "exhibit-title" }, signal.title),
-      el("p", { class: "exhibit-detail" }, signal.detail),
-      el("p", { class: "exhibit-meta" },
-        dirLabel(signal.direction),
-        el("span", {}, `strength ${signal.strength}/5`),
-        el("span", {}, `lag ${signal.lag_days}d`),
-        signal.components?.crowding != null ? el("span", {}, `${Math.round(signal.components.crowding * 100)}% public`) : null,
-        signal.components?.priced === false || signal.priced === false ? el("span", { class: "positive" }, "unpriced") : null,
-        signal.actor ? el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name, signal.actor.alpha != null ? ` · α${signal.actor.alpha.toFixed(2)}` : "") : null)),
-    el("div", { class: "exhibit-source" },
-      el("span", { class: "source-label" }, "Source"),
-      el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind),
-      el("div", {}, "observed ", fmt.dateFull(signal.observed_at)),
-      el("div", {}, "signal #", String(signal.id)),
-      el("div", {}, `q${Number(signal.provenance_quality).toFixed(2)}`))
-  );
+function sourceLink(dossier, signal) {
+  const accession = signal.accession;
+  const href = accession
+    ? `https://www.sec.gov/Archives/edgar/data/${Number(dossier.cik)}/${String(accession).replace(/-/g, "")}/`
+    : signal.source_url;
+  const text = accession ?? signal.source_ref ?? signal.source_kind;
+  return el("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
+}
+
+function evidenceDetail(dossier, signal) {
+  return detailBlock(
+    el("div", {}, "accession ", sourceLink(dossier, signal)),
+    el("div", {}, "source ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind),
+      ` · q${Number(signal.provenance_quality).toFixed(2)}`),
+    el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)}`),
+    signal.actor ? el("div", {}, "actor ", el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null,
+    el("blockquote", { class: "excerpt" }, `“${signal.excerpt}”`),
+    ...(signal.reasons ?? []).map((reason) => el("div", {}, reason)));
+}
+
+function evidenceTable(dossier, signals, caption) {
+  const body = el("tbody");
+  for (const signal of signals) {
+    const detail = el("tr", { class: "detail-row", hidden: true },
+      el("td", { colspan: "6" }, evidenceDetail(dossier, signal)));
+    body.append(
+      el("tr", {},
+        el("td", { class: "lens", "data-label": "lens" }, el("span", { class: "sub" }, LENS_LABELS[signal.lens] ?? signal.lens)),
+        el("td", { "data-label": "signal" },
+          el("div", { class: "evidence-title" }, signal.title),
+          el("div", { class: "evidence-meta" },
+            arrow(signal.direction),
+            el("span", {}, "strength ", signal.strength, "/5"),
+            el("span", {}, `${Number(signal.evidence?.lag_days ?? signal.lag_days ?? 0)}d lag`))),
+        el("td", { "data-label": "detail" }, el("div", { class: "evidence-detail" }, signal.detail)),
+        el("td", { class: "num", "data-label": "strength" }, `${signal.strength}/5`),
+        el("td", { class: "num", "data-label": "lag" }, `${Number(signal.evidence?.lag_days ?? signal.lag_days ?? 0)}d`),
+        el("td", { class: "expand-cell", "data-label": "source" }, expandToggle(detail, "source"))),
+      detail);
+  }
+
+  return el("div", { class: "table-wrap" },
+    el("table", { class: "table evidence" },
+      el("caption", { class: "visually-hidden" }, caption),
+      tableHead([
+        { label: "lens" },
+        { label: "signal" },
+        { label: "detail" },
+        { label: "strength", class: "num" },
+        { label: "lag", class: "num" },
+        { label: "source", class: "expand-cell" }
+      ]),
+      body));
 }
 
 function noteNode(n, ctx) {
@@ -187,30 +182,29 @@ function noteNode(n, ctx) {
 
 function noteForm(dossier, ctx) {
   const body = el("textarea", {
-    class: "field", rows: "3", placeholder: "What did you verify? Cite the artifact.",
+    class: "field-input", rows: "3", placeholder: "What did you verify? Cite the artifact.",
     "aria-label": "Note body"
   });
-  const source = el("input", { class: "field", type: "url", placeholder: "Source URL (optional)", "aria-label": "Source URL" });
+  const source = el("input", { class: "field-input", type: "url", placeholder: "source URL (optional)", "aria-label": "Source URL" });
   const confidence = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0.6", "aria-label": "Confidence" });
   const out = el("span", { class: "sub" }, "60%");
   confidence.addEventListener("input", () => { out.textContent = `${Math.round(confidence.value * 100)}%`; });
   const status = el("span", { class: "sub" }, "");
-  const submit = el("button", { class: "btn btn-primary btn-sm", type: "submit" }, "Add note");
+  const submit = el("button", { class: "act", type: "submit" }, "add note");
 
-  const form = el("form", { class: "note-form", title: "Notes stay local and do not feed AIX yet" },
+  const form = el("form", { class: "note-form" },
     body,
     el("div", { class: "form-row" },
-      source, el("label", {}, "conf ", confidence, " ", out), submit, status)
-  );
+      source, el("label", {}, "conf ", confidence, " ", out), submit, status));
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (body.value.trim().length < 3) { status.textContent = "Write a little more."; return; }
+    if (body.value.trim().length < 3) { status.textContent = "write a little more"; return; }
     submit.disabled = true;
     try {
       const note = await api.addNote({ ticker: dossier.ticker, body: body.value, source_url: source.value || null, confidence: Number(confidence.value) });
       document.getElementById("notes").append(noteNode(note, ctx));
-      body.value = ""; source.value = ""; status.textContent = "Saved.";
+      body.value = ""; source.value = ""; status.textContent = "saved";
       toast("Note saved");
       ctx.refreshAlerts();
     } catch (err) {

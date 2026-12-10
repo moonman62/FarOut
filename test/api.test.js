@@ -183,10 +183,10 @@ test("path traversal does not escape public", async () => {
   const css = await fetch(`${base}/styles.css`);
   assert.equal(css.status, 200);
   const text = await css.text();
-  assert.match(text, /--brass/);
+  assert.match(text, /--cobalt/);
 });
 
-test("the shell boots the saved theme before paint and carries no rail", async () => {
+test("the shell boots the saved theme before paint and carries the measured tape system", async () => {
   const theme = await fetch(`${base}/theme.js`);
   assert.equal(theme.status, 200);
   assert.match(theme.headers.get("content-type"), /javascript/);
@@ -203,14 +203,26 @@ test("the shell boots the saved theme before paint and carries no rail", async (
 
   const styles = await (await fetch(`${base}/styles.css`)).text();
   assert.match(styles, /\[data-theme="night"\]/);
-  assert.match(styles, /--paper/);
+  assert.match(styles, /--field/);
+  assert.match(styles, /--ember/);
   assert.match(styles, /prefers-reduced-motion/);
   assert.doesNotMatch(styles, /\.rail\b/);
-  assert.doesNotMatch(styles, /\.opp-card/);
+  assert.doesNotMatch(styles, /\.opp-card\b/);
+  assert.doesNotMatch(styles, /\.lede\b/);
+  assert.doesNotMatch(styles, /\.standfirst\b/);
 
   const app = await (await fetch(`${base}/app.js`)).text();
   assert.match(app, /theme-toggle/);
   assert.match(app, /aria-pressed/);
+  assert.match(app, /setCount/);
+
+  const ui = await (await fetch(`${base}/ui.js`)).text();
+  assert.match(ui, /export function axis/);
+  assert.match(ui, /export function arrow/);
+  assert.match(ui, /export function drift/);
+  assert.match(ui, /export function tableHead/);
+  assert.doesNotMatch(ui, /function pageHead/);
+  assert.doesNotMatch(ui, /function aixMark/);
 });
 
 test("unknown API route is JSON 404", async () => {

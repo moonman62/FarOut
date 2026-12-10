@@ -450,12 +450,12 @@ test("the SPA ships the ledger page, its mode gate, its health strip and its emp
     assert.match(view, /Demo mode has no ledger/);
     assert.match(view, /Results arrive after the first horizon/);
     assert.match(view, /Ingest health/);
-    assert.match(view, /Last success/);
+    assert.match(view, /last success/);
     assert.match(view, /throttled/);
-    assert.match(view, /Never run/);
+    assert.match(view, /never run/);
     assert.match(view, /rejects/);
-    assert.match(view, /Unpriced days/);
-    assert.match(view, /Correction events/);
+    assert.match(view, /unpriced days/);
+    assert.match(view, /correction events/);
     assert.match(view, /rules_version/);
 
     const app = await (await fetch(`${base}/app.js`)).text();

@@ -1,18 +1,18 @@
 import { currentKey } from "../api.js";
-import { el, copy, pageHead } from "../ui.js";
+import { el, copy } from "../ui.js";
 
 export async function renderApiDocs(ctx) {
   const key = currentKey();
   let revealed = false;
   const keyOut = el("code", { id: "keyout" }, mask(key));
   const reveal = el("button", {
-    class: "btn btn-sm", type: "button",
+    class: "act", type: "button",
     onclick: () => {
       revealed = !revealed;
       keyOut.textContent = revealed ? key : mask(key);
-      reveal.textContent = revealed ? "Hide" : "Reveal";
+      reveal.textContent = revealed ? "hide" : "reveal";
     }
-  }, "Reveal");
+  }, "reveal");
 
   const endpoints = [
     ["GET", "/api/v1/meta", "Universe, lenses, kinds, tiers, disclaimers."],
@@ -36,18 +36,18 @@ export async function renderApiDocs(ctx) {
 
 curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
   -H "X-API-Key: ${key}" | jq '{thesis, unknowns, provenance}'`;
+  ctx.setCount(`${endpoints.length} endpoints`);
 
   return el("div", {},
-    pageHead({
-      eyebrow: "Agent interface",
-      title: "The same desk, machine-readable.",
-      standfirst: "Humans and agents share one contract. Every UI datum comes from these endpoints, and every response carries source, as_of and the methodology version."
-    }),
+    el("div", { class: "ledger-meta" },
+      el("span", {}, "agent interface"),
+      el("span", {}, "key in sessionStorage"),
+      el("span", {}, "rate limit ", ctx.meta.rate_limit)),
     el("div", { class: "prose" },
       el("h2", {}, "API key"),
       el("div", { class: "api-key" }, keyOut, reveal,
-        el("button", { class: "btn btn-sm", type: "button", onclick: () => copy(key, "Key copied") }, "Copy"),
-        el("button", { class: "btn btn-sm", type: "button", onclick: () => copy("http://127.0.0.1:8787", "Base URL copied") }, "Copy base URL")),
+        el("button", { class: "act", type: "button", onclick: () => copy(key, "key copied") }, "copy"),
+        el("button", { class: "act", type: "button", onclick: () => copy("http://127.0.0.1:8787", "base URL copied") }, "copy base URL")),
       el("p", { class: "small muted" }, "Send it as ", el("code", {}, "X-API-Key"), " or ", el("code", {}, "?key="), ". The file is ", el("code", {}, "data/api-key.txt"), ". Bootstrap at ", el("code", {}, "/api/bootstrap"), " is loopback-gated."),
 
       el("h2", {}, "Machines"),
@@ -60,7 +60,7 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
       el("h2", {}, "Endpoints"),
       el("div", {}, endpoints.map(([method, path, desc]) =>
         el("div", { class: "endpoint" },
-          el("span", { class: `method ${method.toLowerCase()}` }, method),
+          el("span", { class: "method" }, method),
           el("div", {}, el("code", {}, path), el("p", {}, desc))))),
 
       el("h2", {}, "Live mode and the ledger"),
@@ -79,9 +79,7 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
         el("li", {}, "In live mode read ", el("code", {}, "as_of"), " and ", el("code", {}, "ingest_run"), " before trusting a score; together they date the evidence and say whether the night was clean."),
         el("li", {}, "Read the scoreboard through ", el("code", {}, "/api/v1/ledger"), " rather than re-deriving it; the thresholds are pre-registered and the rules version is on every response.")),
 
-      el("p", { class: "meta-tail" }, "The key lives in this browser's sessionStorage only; it is never logged by the server. No cloud dependency. No execution. JSON only.")
-    )
-  );
+      el("p", { class: "meta-tail" }, "The key lives in this browser's sessionStorage only; it is never logged by the server. No cloud dependency. No execution. JSON only.")));
 }
 
 function mask(key) {

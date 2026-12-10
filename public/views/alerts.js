@@ -1,65 +1,60 @@
 import { api } from "../api.js";
-import { el, mount, empty, fmt, toast, dataTable, detailBlock, pageHead } from "../ui.js";
+import { el, mount, empty, fmt, toast, dataTable, detailBlock, tier } from "../ui.js";
 
 export async function renderAlerts(ctx) {
-  const head = pageHead({
-    eyebrow: "Watchlist events",
-    title: "What changed.",
-    standfirst: "Alerts are generated when a tracked issuer receives a high-strength signal. Severity follows the signal, not the price."
-  });
-
-  const list = el("div", {}, el("div", { class: "skeleton", style: { height: "90px" } }));
+  const list = el("div", {}, el("div", { class: "skeleton" }));
   const markAll = el("button", {
-    class: "btn btn-sm", type: "button",
+    class: "text-toggle", type: "button",
     onclick: async () => {
       try { await api.readAlerts({ all: true }); toast("All alerts read"); load(); ctx.refreshAlerts(); }
       catch (err) { toast(err.message, "error"); }
     }
-  }, "Mark all read");
+  }, "mark all read");
 
   async function load() {
     const data = await api.alerts();
+    ctx.setCount(`${data.items.length} alerts`);
     mount(list);
     if (!data.items.length) return mount(list, empty("No alerts", "Track an issuer to start receiving them."));
     mount(list, dataTable("Watchlist alerts", [
-      { label: "When" },
-      { label: "Ticker" },
-      { label: "Level" },
-      { label: "Alert" },
-      { label: "State" },
-      { label: "Actions" }
-    ], data.items.map((a) => {
-      const actions = el("div", { class: "actions" });
-      if (a.source_url) actions.append(el("a", { href: a.source_url, target: "_blank", rel: "noopener" }, "Filing"));
-      if (!a.read_at) {
+      { label: "when" },
+      { label: "ticker" },
+      { label: "level" },
+      { label: "alert" },
+      { label: "state" },
+      { label: "action" }
+    ], data.items.map((alert) => {
+      const actions = el("div", { class: "actions inline" });
+      if (alert.source_url) actions.append(el("a", { class: "act", href: alert.source_url, target: "_blank", rel: "noopener" }, "filing"));
+      if (!alert.read_at) {
         actions.append(el("button", {
-          class: "expand", type: "button",
+          class: "toggle", type: "button",
           onclick: async () => {
-            try { await api.readAlerts({ ids: [a.id] }); load(); ctx.refreshAlerts(); }
+            try { await api.readAlerts({ ids: [alert.id] }); load(); ctx.refreshAlerts(); }
             catch (err) { toast(err.message, "error"); }
           }
-        }, "Mark read"));
+        }, "mark read"));
       }
-      actions.append(el("a", { href: a.dossier_url ?? `#/issuer/${encodeURIComponent(a.ticker)}` }, "Open"));
+      actions.append(el("a", { class: "act", href: alert.dossier_url ?? `#/issuer/${encodeURIComponent(alert.ticker)}` }, "open"));
       return {
-        className: a.read_at ? "row-read" : null,
+        className: alert.read_at ? "row-read" : null,
         cells: [
-          el("span", { class: "sub" }, fmt.stamp(a.created_at)),
-          el("a", { class: "ticker", href: a.dossier_url ?? `#/issuer/${encodeURIComponent(a.ticker)}` }, a.ticker),
-          a.level,
-          a.title,
-          a.read_at ? "read" : "unread",
+          el("span", { class: "sub" }, fmt.stamp(alert.created_at)),
+          el("a", { class: "tick", href: alert.dossier_url ?? `#/issuer/${encodeURIComponent(alert.ticker)}` }, alert.ticker),
+          tier(alert.level),
+          alert.title,
+          alert.read_at ? "read" : "unread",
           actions
         ],
         detail: detailBlock(
-          el("div", {}, a.body),
-          el("div", {}, a.amends_accession ? `amends ${a.amends_accession}` : "original filing"))
+          el("div", {}, alert.body),
+          el("div", {}, alert.amends_accession ? `amends ${alert.amends_accession}` : "original filing"))
       };
     })));
   }
 
   load().catch((err) => mount(list, empty("Alerts failed", err.message)));
-  return el("div", {}, head,
-    el("div", { class: "filters" }, el("span", { class: "spacer" }), markAll),
+  return el("div", {},
+    el("div", { class: "filters" }, markAll),
     list);
 }

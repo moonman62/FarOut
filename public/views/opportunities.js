@@ -1,8 +1,5 @@
 import { api } from "../api.js";
-import {
-  el, mount, aixMark, tierLabel, dirLabel, fmt, dataTable, skeletonRows,
-  pageHead, empty, liveEmpty, toast
-} from "../ui.js";
+import { el, mount, fmt, axis, aix, arrow, drift, tableHead, skeletonRows, empty, liveEmpty, toast } from "../ui.js";
 
 export async function renderOpportunities(ctx) {
   const { query } = ctx;
@@ -15,47 +12,35 @@ export async function renderOpportunities(ctx) {
     limit: 25
   };
 
-  const head = pageHead({
-    eyebrow: "Ranked by unexploited asymmetry",
-    title: "Where the room is still wrong.",
-    standfirst: "Issuers with sourced informed activity that has not become consensus. AIX weighs actor reliability, disclosure lag, corroboration, crowding and remaining edge."
-  });
-
-  const lensToggles = el("div", { class: "filters", role: "group", "aria-label": "Filter by lens" },
-    el("span", { class: "filter-label" }, "Lens"),
-    [["", "All"], ...ctx.meta.lenses.map((l) => [l.id, l.label])].map(([value, label]) =>
+  const lensGroup = el("div", { class: "lens-group", role: "group", "aria-label": "Filter by lens" },
+    [["", "all"], ...ctx.meta.lenses.map((l) => [l.id, l.label])].map(([value, text]) =>
       el("button", {
         class: "text-toggle", type: "button", "aria-pressed": String(state.lens === value),
         dataset: { lens: value }, onclick: () => set("lens", value)
-      }, label)));
+      }, text)));
 
   const tierSel = el("select", { class: "select-plain", "aria-label": "Filter by tier" },
-    [["", "All tiers"], ["critical", "Critical"], ["high", "High"], ["watch", "Watch"], ["ambient", "Ambient"]]
-      .map(([v, l]) => el("option", { value: v, selected: state.tier === v }, l)));
+    [["", "all tiers"], ["critical", "critical"], ["high", "high"], ["watch", "watch"], ["ambient", "ambient"]]
+      .map(([v, t]) => el("option", { value: v, selected: state.tier === v }, t)));
   tierSel.addEventListener("change", () => set("tier", tierSel.value));
 
   const dirSel = el("select", { class: "select-plain", "aria-label": "Filter by direction" },
-    [["", "Both directions"], ["bullish", "Bullish"], ["bearish", "Bearish"]]
-      .map(([v, l]) => el("option", { value: v, selected: state.direction === v }, l)));
+    [["", "both directions"], ["bullish", "bullish"], ["bearish", "bearish"]]
+      .map(([v, t]) => el("option", { value: v, selected: state.direction === v }, t)));
   dirSel.addEventListener("change", () => set("direction", dirSel.value));
 
   const sortSel = el("select", { class: "select-plain", "aria-label": "Sort" },
-    [["aix", "Sort: AIX"], ["freshness", "Sort: freshness"], ["lag", "Sort: disclosure lag"]]
-      .map(([v, l]) => el("option", { value: v, selected: state.sort === v }, l)));
+    [["aix", "AIX"], ["freshness", "freshness"], ["lag", "lag"]]
+      .map(([v, t]) => el("option", { value: v, selected: state.sort === v }, `sort ${t}`)));
   sortSel.addEventListener("change", () => set("sort", sortSel.value));
 
-  const clearBtn = el("button", { class: "text-toggle", type: "button", onclick: () => { location.hash = "#/opportunities"; } }, "Reset");
-  const countNote = el("span", { class: "count-note" }, "");
-  const searchNote = state.q ? el("span", { class: "sub" }, `search “${state.q}”`) : null;
-
   const filters = el("div", { class: "filters" },
-    el("span", { class: "filter-label" }, "Tier"), tierSel,
-    el("span", { class: "filter-label" }, "Direction"), dirSel,
-    sortSel, searchNote, clearBtn, countNote);
+    lensGroup, tierSel, dirSel, sortSel,
+    state.q ? el("span", { class: "search-note" }, `q “${state.q}”`) : null,
+    el("button", { class: "text-toggle", type: "button", onclick: () => { location.hash = "#/opportunities"; } }, "reset"));
 
-  const memos = el("div", { class: "memos" });
-  const grid = el("div", {}, skeletonRows(6));
-  const more = el("div", { style: { "margin-top": "18px" } });
+  const tableSlot = el("div", {}, skeletonRows(6));
+  const more = el("div", { class: "more" });
 
   function set(key, value) {
     const next = { ...state, [key]: value, limit: 25 };
@@ -65,95 +50,78 @@ export async function renderOpportunities(ctx) {
     location.hash = `#/opportunities${usp.toString() ? `?${usp}` : ""}`;
   }
 
+  const axisHead = el("span", {},
+    el("span", { class: "axis-head" },
+      el("span", {}, "informed"), el("span", {}, "accepted"), el("span", {}, "now")),
+    el("span", { class: "axis-cap" }, "days public"));
+
   async function load() {
     const data = await api.opportunities({
       lens: state.lens, tier: state.tier, direction: state.direction,
       sort: state.sort, q: state.q, limit: state.limit
     });
-    countNote.textContent = `${data.total} ranked`;
-    mount(grid);
-    mount(memos);
+    ctx.setCount(`${data.total} ranked`);
     if (!data.items.length) {
-      mount(grid, ctx.meta.empty
+      mount(tableSlot, ctx.meta.empty
         ? liveEmpty(ctx.meta)
         : empty("Nothing matches", "Loosen a filter or clear the search."));
       mount(more);
       return;
     }
-    data.items.slice(0, 3).forEach((item, i) => memos.append(memo(item, i + 1)));
-    mount(grid, dataTable("Ranked issuers", [
-      { label: "Rank" },
-      { label: "AIX", numeric: true },
-      { label: "Ticker" },
-      { label: "Issuer" },
-      { label: "Signal" },
-      { label: "Tier" },
-      { label: "Direction" },
-      { label: "Lenses" },
-      { label: "Drift", numeric: true },
-      { label: "Conf", numeric: true },
-      { label: "Signals", numeric: true },
-      { label: "Watch" }
-    ], data.items.map((item, i) => ({
-      cells: [
-        el("span", { class: "rank" }, String(i + 1).padStart(2, "0")),
-        aixMark(item.aix, item.tier),
-        el("a", { class: "ticker", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker),
-        el("div", {}, item.name, el("div", { class: "sub" }, item.sector)),
-        el("div", {}, item.top_signal ?? "No current signal",
-          item.reasons?.[0] ? el("div", { class: "sub" }, item.reasons[0]) : null),
-        tierLabel(item.tier),
-        dirLabel(item.direction),
-        item.lenses.map((l) => ctx.meta.lenses.find((m) => m.id === l)?.label ?? l).join(" · "),
-        Math.abs(item.priced_since) >= 0.005
-          ? el("span", { class: item.priced_since > 0 ? "positive" : "negative" }, fmt.pct(item.priced_since))
-          : "—",
-        `${Math.round(item.confidence * 100)}%`,
-        String(item.signal_count),
-        watchButton(item)
-      ]
-    }))));
-    mount(more, state.limit < data.total
-      ? el("button", { class: "btn", type: "button", onclick: () => { state.limit += 25; load(); } }, `Load ${Math.min(25, data.total - state.limit)} more`)
-      : null);
-  }
 
-  function memo(item, rank) {
-    return el("article", { class: "memo" },
-      el("div", { class: "memo-rank", "aria-hidden": "true" }, String(rank)),
-      el("div", { class: "memo-body" },
-        el("div", { class: "memo-head" },
-          el("a", { class: "ticker", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker),
-          tierLabel(item.tier), dirLabel(item.direction)),
-        el("h2", { class: "memo-headline" },
-          el("a", { href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.top_signal ?? item.name)),
-        el("p", { class: "memo-facts" },
-          `${item.name} · ${item.sector} · ${Math.round(item.confidence * 100)}% conf · ${item.signal_count} sig`),
-        item.reasons?.[0] ? el("p", { class: "memo-reason" }, item.reasons[0]) : null),
-      aixMark(item.aix, item.tier)
-    );
+    const table = el("table", { class: "table tape" },
+      el("caption", { class: "visually-hidden" }, "Ranked issuers"),
+      tableHead([
+        { label: "", node: el("span", { class: "visually-hidden" }, "rank") },
+        { label: "issuer and filing" },
+        { label: "days public", class: "axis-col", node: axisHead },
+        { label: "AIX", class: "score" },
+        { label: "drift", class: "facts" }
+      ]),
+      el("tbody", {}, data.items.map((item, i) => {
+        const lag = item.components?.lag_days ?? 0;
+        return el("tr", {},
+          el("td", { class: "rank" }, String(i + 1).padStart(2, "0")),
+          el("td", { class: "issuer", "data-label": "issuer and filing" },
+            el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker),
+            el("div", {}, el("a", { class: "issuer-name", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.name)),
+            el("div", { class: "signal", title: item.top_signal ?? "No current signal" }, item.top_signal ?? "No current signal"),
+            el("div", { class: "ev" },
+              `${item.signal_count} filing${item.signal_count === 1 ? "" : "s"} · `,
+              watchButton(item))),
+          el("td", { class: "lat", "data-label": "days public" }, axis(lag)),
+          el("td", { class: "score", "data-label": "AIX" }, aix(item.aix, item.tier)),
+          el("td", { class: "facts", "data-label": "drift" },
+            arrow(item.direction), drift(item.priced_since, item.direction)));
+      })));
+
+    mount(tableSlot, el("div", { class: "table-wrap" }, table));
+    mount(more, state.limit < data.total
+      ? el("button", { class: "act", type: "button", onclick: () => { state.limit += 25; load(); } },
+        `load ${Math.min(25, data.total - state.limit)} more`)
+      : null);
   }
 
   function watchButton(item) {
     const btn = el("button", {
-      class: "expand", type: "button", "aria-pressed": String(item.watched),
-      onclick: async (e) => {
-        e.preventDefault();
+      class: "watch", type: "button", "aria-pressed": String(item.watched),
+      onclick: async () => {
         try {
           if (item.watched) await api.unwatch(item.ticker);
           else await api.watch(item.ticker);
           item.watched = !item.watched;
-          btn.textContent = item.watched ? "Tracking" : "Track";
+          btn.textContent = item.watched ? "watching" : "watch";
           btn.setAttribute("aria-pressed", String(item.watched));
-          toast(item.watched ? `${item.ticker} added to watchlist` : `${item.ticker} removed`);
+          toast(item.watched ? `${item.ticker} watched` : `${item.ticker} removed`);
           ctx.refreshAlerts();
         } catch (err) { toast(err.message, "error"); }
       }
-    }, item.watched ? "Tracking" : "Track");
+    }, item.watched ? "watching" : "watch");
     return btn;
   }
 
-  load().catch((err) => mount(grid, empty("Could not load", err.message, el("button", { class: "btn", onclick: load }, "Retry"))));
-  const view = el("div", {}, head, lensToggles, filters, memos, grid, more);
-  return view;
+  load().catch((err) => mount(tableSlot, empty("Could not load", err.message,
+    el("button", { class: "act", onclick: load }, "Retry"))));
+
+  return el("div", {}, filters, tableSlot, more);
 }
