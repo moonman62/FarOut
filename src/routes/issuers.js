@@ -8,7 +8,8 @@ export function register(router) {
     const data = dataMeta(db);
     const q = parseQuery(url);
     const actors = actorsWithEvidence(db, { limit: 100 });
-    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date(), { version: data.methodology_version });
+    const now = new Date();
+    let ranked = rankIssuers(issuerSignalGroups(db, { today: now.toISOString().slice(0, 10) }), actors, now, { version: data.methodology_version });
     if (q.q) {
       const needle = q.q.toLowerCase();
       ranked = ranked.filter((r) => r.issuer.ticker.toLowerCase().includes(needle) || r.issuer.name.toLowerCase().includes(needle));

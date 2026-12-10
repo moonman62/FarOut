@@ -42,7 +42,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const actorById = new Map(actors.map((a) => [a.id, a]));
   // A briefing cites the mode's own rows: a stray row from the other database mode never leaks
   // into a score, a fact or a provenance link.
-  const all = signalsForIssuer(db, issuer.ticker, { currentOnly: false });
+  const all = signalsForIssuer(db, issuer.ticker, { currentOnly: false, today: now.toISOString().slice(0, 10) });
   const signalsOfMode = all.filter((s) => s.source === meta.source);
   const foreign = all.length - signalsOfMode.length;
   const calibrationRows = signalsOfMode.filter((s) => s.calibration).length;

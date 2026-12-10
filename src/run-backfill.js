@@ -116,7 +116,7 @@ export async function runBackfill(db, {
 
   const finish = (status, extra = {}) => {
     finishBackfillRun(db, runId, {
-      at: new Date().toISOString(),
+      at: at,
       status,
       issuersTotal: report.issuers_total,
       issuersDone: report.issuers_done,
@@ -290,7 +290,7 @@ export async function runBackfill(db, {
   if (!dryRun) {
     try {
       calibration = computeCalibration(db, {
-        at: new Date().toISOString(), window, runId, horizonDays: CALIBRATION_HORIZON_TRADING_DAYS
+        at: at, window, runId, horizonDays: CALIBRATION_HORIZON_TRADING_DAYS
       });
       report.evaluated = calibration.evaluated;
       report.pending = calibration.pending;
@@ -300,7 +300,7 @@ export async function runBackfill(db, {
     if (notesPath) {
       try {
         writeBackfillNotes(notesPath, {
-          at: new Date().toISOString(), window, report,
+          at: at, window, report,
           calibrationNotes: calibrationNotes(calibration)
         });
       } catch (err) {

@@ -182,7 +182,8 @@ function storeSnapshot(db, { day, now, log }) {
   }
 
   const groups = new Map();
-  for (const signal of currentLiveSignals(db)) {
+  // Split adjustment reads the run's own day, so a backdated ledger day sees no later split.
+  for (const signal of currentLiveSignals(db, { today: day })) {
     if (!groups.has(signal.ticker)) groups.set(signal.ticker, []);
     groups.get(signal.ticker).push(signal);
   }
@@ -292,7 +293,7 @@ function createBooks(db, { day, now }) {
 /** Open the 5- and 20-day cohorts every current live signal is owed, at the next close. */
 function openCohorts(db, { day, now }) {
   let opened = 0;
-  for (const signal of signalsWithoutCohorts(db)) {
+  for (const signal of signalsWithoutCohorts(db, { today: day })) {
     const observedDay = dayOf(signal.observed_at);
     const entryDate = nextTradingDay(observedDay);
     const issuer = getIssuer(db, signal.ticker);
