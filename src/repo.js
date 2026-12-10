@@ -511,6 +511,88 @@ export function ingestSignal(db, signal) {
     );
 }
 
+/* ------------------------------------------------------------- filing store */
+
+/** A discovered issuer stub that never clobbers a priced row. */
+export function upsertIssuerStub(db, { ticker, name, cik }) {
+  db.prepare(`
+    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
+      price, price_5d_ago, description)
+    VALUES(?, ?, 'Unknown', 'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
+    ON CONFLICT(ticker) DO UPDATE SET
+      cik = excluded.cik,
+      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
+    WHERE issuers.market_cap = 0`)
+    .run(ticker, name || ticker, cik);
+}
+
+export function upsertActor(db, { id, name, role, org }) {
+  db.prepare(`
+    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
+    VALUES(?, ?, 'insider', ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live Form 4.')
+    ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
+    .run(id, name, role, org ?? null);
+}
+
+export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
+  db.prepare(`
+    INSERT INTO actor_roles(actor_cik, issuer_cik, role, first_seen_at, last_seen_at)
+    VALUES(?, ?, ?, ?, ?)
+    ON CONFLICT(actor_cik, issuer_cik, role) DO UPDATE SET last_seen_at = excluded.last_seen_at`)
+    .run(actorCik, issuerCik, role, at, at);
+}
+
+export function upsertInboxRow(db, filing, state, extra = {}) {
+  db.prepare(`
+    INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
+      reject_reason, note, raw_path, document_url, period_of_report, original_submission_date,
+      deleted_at, amendment_of)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(accession) DO UPDATE SET
+      cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
+      form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
+      state = CASE
+        WHEN excluded.state = 'parsed' AND filings_inbox.superseded_by IS NOT NULL
+        THEN 'superseded' ELSE excluded.state END,
+      reject_reason = excluded.reject_reason, note = excluded.note,
+      raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
+      raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE filings_inbox.raw_pruned_at END,
+      document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
+      period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
+      original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
+      deleted_at = excluded.deleted_at,
+      amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
+    .run(
+      filing.accession, filing.cik, filing.ticker ?? null, filing.formType ?? "4",
+      filing.filedAt ?? null, filing.fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
+      filing.rawPath ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
+      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null
+    );
+}
+
+export function setInboxTicker(db, accession, ticker) {
+  db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(ticker, accession);
+}
+
+export function filingRows(db, { state, ticker, limit = 50, offset = 0 }) {
+  const where = [];
+  const params = [];
+  if (state) { where.push("state = ?"); params.push(state); }
+  if (ticker) { where.push("ticker = ?"); params.push(String(ticker).toUpperCase()); }
+  return db.prepare(`
+    SELECT * FROM filings_inbox ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    ORDER BY fetched_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset);
+}
+
+export function filingStateCounts(db) {
+  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
+  for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
+    if (row.state in counts) counts[row.state] = row.n;
+  }
+  return counts;
+}
+
 /* ----------------------------------------------------------------- ingest */
 
 /**
@@ -595,6 +677,24 @@ export function accessionOwnerCiks(db, accession) {
 /** Row content used to tell a restated row from a withdrawn one; accession and index may shift. */
 export function accessionRowContent(db, accession) {
   return db.prepare(`SELECT "table", kind, informed_at, shares FROM signals WHERE accession = ? ORDER BY row_index`).all(accession);
+}
+
+/**
+ * Put a document back at the head of its amendment chain: its rows and inbox row stop pointing at a
+ * superseder. A document that was deleted stays `deleted`; only a `superseded` state is restored.
+ */
+export function restoreAccession(db, accession) {
+  db.prepare("UPDATE signals SET superseded_by = NULL WHERE accession = ? AND superseded_by IS NOT NULL")
+    .run(accession);
+  db.prepare(`UPDATE filings_inbox SET superseded_by = NULL,
+      state = CASE WHEN state = 'superseded' THEN 'parsed' ELSE state END
+    WHERE accession = ?`).run(accession);
+}
+
+/** Date the inbox row of an older document that arrived after a newer one. */
+export function setInboxSupersededBy(db, accession, supersededBy) {
+  db.prepare("UPDATE filings_inbox SET superseded_by = ?, state = 'superseded' WHERE accession = ?")
+    .run(supersededBy, accession);
 }
 
 export function supersedeAccession(db, { accession, supersededBy, note, at }) {
@@ -964,6 +1064,46 @@ export function splitFactor(db, ticker, from, to) {
   return splitEventsBetween(db, ticker, from, to)
     .reduce((factor, event) => factor * (event.numerator / event.denominator), 1);
 }
+
+/* --------------------------------------------------------------- retention */
+
+/** Raw paths older than `cutoff` that no open cohort or pick cites. */
+export function retentionCandidates(db, cutoff) {
+  return db.prepare(`
+    SELECT s.raw_path AS path
+    FROM signals s
+    WHERE s.raw_path IS NOT NULL AND s.raw_pruned_at IS NULL
+    GROUP BY s.raw_path
+    HAVING MAX(s.observed_at) < ?
+      AND SUM((SELECT COUNT(*) FROM cohorts c WHERE c.signal_id = s.id AND c.state = 'open')) = 0
+      AND SUM((SELECT COUNT(*) FROM paper_positions p WHERE p.signal_id = s.id AND p.state = 'open')) = 0
+    ORDER BY s.raw_path`).all(cutoff).map((row) => row.path);
+}
+
+/** Rejected or unparsed filings with no signal: they age out on fetch time only. */
+export function inboxOnlyRawPaths(db, cutoff) {
+  return db.prepare(`
+    SELECT DISTINCT i.raw_path AS path FROM filings_inbox i
+    WHERE i.raw_path IS NOT NULL AND i.raw_pruned_at IS NULL AND i.fetched_at < ?
+      AND NOT EXISTS (SELECT 1 FROM signals s WHERE s.raw_path = i.raw_path)
+    ORDER BY i.raw_path`).all(cutoff).map((row) => row.path);
+}
+
+export function markRawPrunedForSignals(db, path, at) {
+  db.prepare("UPDATE signals SET raw_pruned_at = ? WHERE raw_path = ? AND raw_pruned_at IS NULL").run(at, path);
+}
+
+export function markRawPrunedForInbox(db, path, at) {
+  db.prepare("UPDATE filings_inbox SET raw_pruned_at = ? WHERE raw_path = ? AND raw_pruned_at IS NULL").run(at, path);
+}
+
+export function unprunedRawPathCount(db) {
+  return db.prepare(`
+    SELECT COUNT(DISTINCT raw_path) AS n FROM signals
+    WHERE raw_path IS NOT NULL AND raw_pruned_at IS NULL`).get().n;
+}
+
+
 
 /* ----------------------------------------------------------------- ledger */
 

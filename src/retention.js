@@ -4,6 +4,10 @@
 
 import { existsSync, unlinkSync } from "node:fs";
 import { RAW_DIR, RAW_RETENTION_DAYS } from "./config.js";
+import {
+  inboxOnlyRawPaths, markRawPrunedForInbox, markRawPrunedForSignals, retentionCandidates,
+  unprunedRawPathCount
+} from "./repo.js";
 
 const DAY_MS = 86_400_000;
 
@@ -25,29 +29,13 @@ export function pruneRawXml(db, {
 
   const at = now.toISOString();
   const cutoff = new Date(now.getTime() - retentionDays * DAY_MS).toISOString();
-  const candidates = db.prepare(`
-    SELECT s.raw_path AS path
-    FROM signals s
-    WHERE s.raw_path IS NOT NULL AND s.raw_pruned_at IS NULL
-    GROUP BY s.raw_path
-    HAVING MAX(s.observed_at) < ?
-      AND SUM((SELECT COUNT(*) FROM cohorts c WHERE c.signal_id = s.id AND c.state = 'open')) = 0
-      AND SUM((SELECT COUNT(*) FROM paper_positions p WHERE p.signal_id = s.id AND p.state = 'open')) = 0
-    ORDER BY s.raw_path`).all(cutoff).map((row) => row.path);
+  const candidates = retentionCandidates(db, cutoff);
 
   // A rejected or unparsed filing has raw XML too, but no signal to cite it. It ages out on its
   // fetch time and never keeps a shared file alive through a signal path.
-  const inboxOnly = db.prepare(`
-    SELECT DISTINCT i.raw_path AS path FROM filings_inbox i
-    WHERE i.raw_path IS NOT NULL AND i.raw_pruned_at IS NULL AND i.fetched_at < ?
-      AND NOT EXISTS (SELECT 1 FROM signals s WHERE s.raw_path = i.raw_path)
-    ORDER BY i.raw_path`).all(cutoff).map((row) => row.path);
+  const inboxOnly = inboxOnlyRawPaths(db, cutoff);
 
-  const markSignal = db.prepare("UPDATE signals SET raw_pruned_at = ? WHERE raw_path = ? AND raw_pruned_at IS NULL");
-  const markInbox = db.prepare("UPDATE filings_inbox SET raw_pruned_at = ? WHERE raw_path = ? AND raw_pruned_at IS NULL");
-  const total = db.prepare(`
-    SELECT COUNT(DISTINCT raw_path) AS n FROM signals
-    WHERE raw_path IS NOT NULL AND raw_pruned_at IS NULL`).get().n;
+  const total = unprunedRawPathCount(db);
   let pruned = 0;
   let missing = 0;
 
@@ -60,8 +48,8 @@ export function pruneRawXml(db, {
         if (err.code === "ENOENT") missing++;
         else continue; // a locked file is retried on the next pass
       }
-      markSignal.run(at, path);
-      markInbox.run(at, path);
+      markRawPrunedForSignals(db, path, at);
+      markRawPrunedForInbox(db, path, at);
     }
     pruned++;
   }

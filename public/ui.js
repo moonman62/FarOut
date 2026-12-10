@@ -30,7 +30,6 @@ function apply(node, attrs) {
     if (key === "class") node.className = value;
     else if (key === "dataset") Object.assign(node.dataset, value);
     else if (key === "style" && typeof value === "object") Object.assign(node.style, value);
-    else if (key === "html") node.innerHTML = value;
     else if (key.startsWith("on") && typeof value === "function") node.addEventListener(key.slice(2), value);
     else if (key === "checked" || key === "selected" || key === "disabled") node[key] = Boolean(value);
     else node.setAttribute(key, String(value));

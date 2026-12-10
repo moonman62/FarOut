@@ -30,6 +30,12 @@
                 <transactionPricePerShare><value>0</value></transactionPricePerShare>
                 <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
             </transactionAmounts>
+            <postTransactionAmounts>
+                <sharesOwnedFollowingTransaction><value>90000</value></sharesOwnedFollowingTransaction>
+            </postTransactionAmounts>
+            <ownershipNature>
+                <directOrIndirectOwnership><value>D</value></directOrIndirectOwnership>
+            </ownershipNature>
         </nonDerivativeTransaction>
         <nonDerivativeTransaction>
             <securityTitle><value>Common Stock</value></securityTitle>
@@ -43,6 +49,12 @@
                 <transactionPricePerShare><value>10</value></transactionPricePerShare>
                 <transactionAcquiredDisposedCode><value>D</value></transactionAcquiredDisposedCode>
             </transactionAmounts>
+            <postTransactionAmounts>
+                <sharesOwnedFollowingTransaction><value>90000</value></sharesOwnedFollowingTransaction>
+            </postTransactionAmounts>
+            <ownershipNature>
+                <directOrIndirectOwnership><value>D</value></directOrIndirectOwnership>
+            </ownershipNature>
         </nonDerivativeTransaction>
     </nonDerivativeTable>
 </ownershipDocument>

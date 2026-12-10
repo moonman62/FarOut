@@ -1,6 +1,6 @@
 # API v1
 
-Base URL: `http://127.0.0.1:8787`. All `/api/v1/*` calls need `X-API-Key` (or `?key=`). The key lives in `data/api-key.txt` and is shown on the app's API page. Errors: `{ "error": { "code": "...", "message": "..." } }`. Every successful payload includes `source` (`live`|`demo`), `as_of` (ISO timestamp or `null` before the first live ingest) and `demo`; every score payload also includes `methodology_version`. `FAROUT_MODE=live` serves `data/live.db`; demo is the default.
+Base URL: `http://127.0.0.1:8787`. All `/api/v1/*` calls need `X-API-Key` (or `?key=`). The key lives in `data/api-key.txt` and is shown on the app's API page. Errors: `{ "error": { "code": "...", "message": "..." } }`. Every successful payload includes `source` (`live`|`demo`), `as_of` (ISO timestamp or `null` before the first live ingest) and `demo`; every score payload also includes `methodology_version`. Unset `FAROUT_MODE` serves the live `data/live.db`; `FAROUT_MODE=demo` serves the seeded fixture desk.
 
 Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 
@@ -77,7 +77,7 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 ## Ingest status object
 
-`{ health, last_run, last_success, last_bad_night, running, stale_running, counts, errors[], source, as_of, demo }`. `health` is `never|running|stale|ok|degraded|failed|skipped`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error }` and `status` is `running|ok|partial|failed|skipped`. A `partial` run means a stage after discovery failed (the ledger stage is the usual one), so it sets `health: degraded`, is the `last_bad_night` and is never the `last_success`; `last_bad_night` persists after a later ok run so a bad night stays visible. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true, `health: stale`). A dry run is recorded with `dry_run: true` and zero fetch/store counts.
+`{ health, last_run, last_success, last_bad_night, running, stale_running, counts, errors[], source, as_of, demo }`. `health` is `never|running|stale|ok|partial|failed|skipped`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error }` and `status` is `running|ok|partial|failed|skipped`. A `partial` run means a stage after discovery failed (the ledger stage is the usual one), so it sets `health: partial`, is the `last_bad_night` and is never the `last_success`; `last_bad_night` persists after a later ok run so a bad night stays visible. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true, `health: stale`). A dry run is recorded with `dry_run: true` and zero fetch/store counts.
 
 ## Paper ledger object
 

@@ -41,6 +41,79 @@ test("a truncated document rejects as malformed_xml", () => {
   assert.match(result.rejection.message, /parsed/);
 });
 
+const owner = (cik = "0001837002", seq = 1) => `<reportingOwner><reportingOwnerId><rptOwnerCik>${cik}</rptOwnerCik>
+  <rptOwnerName>Owner ${seq}</rptOwnerName></reportingOwnerId>
+  <reportingOwnerRelationship><isDirector>true</isDirector></reportingOwnerRelationship></reportingOwner>`;
+
+const row = ({ code = "P", security = true, date = true, shares = true, price = true, post = true, nature = true } = {}) => `
+  <nonDerivativeTransaction>
+    ${security ? "<securityTitle><value>Common Stock</value></securityTitle>" : ""}
+    ${date ? '<transactionDate><value>2026-12-02</value></transactionDate>' : ""}
+    ${code == null ? "" : `<transactionCoding><transactionCode>${code}</transactionCode></transactionCoding>`}
+    <transactionAmounts>
+      ${shares ? "<transactionShares><value>500</value></transactionShares>" : ""}
+      ${price ? "<transactionPricePerShare><value>9.5</value></transactionPricePerShare>" : ""}
+      <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
+    </transactionAmounts>
+    ${post ? "<postTransactionAmounts><sharesOwnedFollowingTransaction><value>1000</value></sharesOwnedFollowingTransaction></postTransactionAmounts>" : ""}
+    ${nature ? "<ownershipNature><directOrIndirectOwnership><value>D</value></directOrIndirectOwnership></ownershipNature>" : ""}
+  </nonDerivativeTransaction>`;
+
+function document({ documentType = "4", owners = [owner()], rows = [row()], table = true, issuer = true } = {}) {
+  return `<ownershipDocument><schemaVersion>X0609</schemaVersion>
+    <documentType>${documentType}</documentType><periodOfReport>2026-12-02</periodOfReport>
+    ${issuer ? "<issuer><issuerCik>0001555279</issuerCik><issuerName>Struct Co</issuerName><issuerTradingSymbol>STR</issuerTradingSymbol></issuer>" : ""}
+    ${owners.join("")}
+    <aff10b5One>0</aff10b5One>
+    ${table ? `<nonDerivativeTable>${rows.join("")}</nonDerivativeTable>` : ""}
+  </ownershipDocument>`;
+}
+
+test("a document without a non-derivative table rejects structurally", () => {
+  const result = parseForm4(document({ table: false }), context());
+  assert.equal(result.ok, false);
+  assert.equal(result.rejection.code, "missing_non_derivative_table");
+});
+
+test("more than ten reporting owners rejects structurally", () => {
+  const owners = Array.from({ length: 11 }, (_, index) => owner(String(1000 + index).padStart(10, "0"), index));
+  const result = parseForm4(document({ owners }), context());
+  assert.equal(result.ok, false);
+  assert.equal(result.rejection.code, "too_many_owners");
+});
+
+test("a missing issuer CIK rejects when the context has none either", () => {
+  const result = parseForm4(document({ issuer: false }), context({ issuerCik: "" }));
+  assert.equal(result.ok, false);
+  assert.equal(result.rejection.code, "missing_issuer");
+});
+
+test("elements out of the v5.4 sequence reject", () => {
+  const issuer = "<issuer><issuerCik>0001555279</issuerCik><issuerName>Struct Co</issuerName><issuerTradingSymbol>STR</issuerTradingSymbol></issuer>";
+  const xml = `<ownershipDocument><documentType>4</documentType><periodOfReport>2026-12-02</periodOfReport>
+    <aff10b5One>0</aff10b5One><nonDerivativeTable>${row()}</nonDerivativeTable>${issuer}${owner()}
+  </ownershipDocument>`;
+  const result = parseForm4(xml, context());
+  assert.equal(result.ok, false);
+  assert.equal(result.rejection.code, "misordered_document");
+});
+
+for (const [label, field] of [
+  ["security title", { security: false }],
+  ["transaction date", { date: false }],
+  ["transaction code", { code: null }],
+  ["share count", { shares: false }],
+  ["post-transaction holding", { post: false }],
+  ["ownership nature", { nature: false }]
+]) {
+  test(`a transaction row without its ${label} rejects as malformed`, () => {
+    const result = parseForm4(document({ rows: [row(field)] }), context());
+    assert.equal(result.ok, false);
+    assert.equal(result.rejection.code, "malformed_row");
+    assert.match(result.rejection.message, /Row 0/);
+  });
+}
+
 test("a non-Form 4 root rejects as not_form4", () => {
   const result = parseForm4("<ownershipDocument><documentType>3</documentType></ownershipDocument>", context());
   assert.equal(result.ok, false);

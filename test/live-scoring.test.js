@@ -42,9 +42,9 @@ function rowXml({ code = "P", shares = 1000, price = 100, date = "2026-12-01" } 
 
 function form4({ owners = [ownerXml()], rows = [rowXml()], plan = false } = {}) {
   return `<ownershipDocument><documentType>4</documentType><periodOfReport>2026-12-01</periodOfReport>
-    <aff10b5One>${plan ? 1 : 0}</aff10b5One>
     <issuer><issuerCik>0000999999</issuerCik><issuerName>Test Co</issuerName><issuerTradingSymbol>TSTX</issuerTradingSymbol></issuer>
     ${owners.join("")}
+    <aff10b5One>${plan ? 1 : 0}</aff10b5One>
     <nonDerivativeTable>${rows.join("")}</nonDerivativeTable></ownershipDocument>`;
 }
 
@@ -133,14 +133,31 @@ test("two purchases do not cluster and keep their own strength", () => {
   db.close();
 });
 
-test("a sale cluster keeps the sale kind and takes the bonus without a floor", () => {
+test("a sale cluster keeps the sale kind and is floored at 4", () => {
   const db = liveDb();
   store(db, { filedAt: "2026-12-01T22:00:00.000Z", xml: form4({ rows: [rowXml({ code: "S", price: 600, shares: 100 })] }) });
   store(db, { filedAt: "2026-12-02T22:00:00.000Z", xml: form4({ rows: [rowXml({ code: "S", price: 600, shares: 100, date: "2026-12-02" })] }) });
   const third = store(db, { filedAt: "2026-12-03T22:00:00.000Z", xml: form4({ rows: [rowXml({ code: "S", price: 600, shares: 100, date: "2026-12-03" })] }) });
   const row = signalRow(db, third.row_keys[0].split("|")[0]);
   assert.equal(row.kind, "open_market_sell");
-  assert.equal(row.strength, 2);        // $60k tier 2, sale −1, cluster +1
+  assert.equal(row.strength, 4);        // $60k tier 2, sale −1, cluster +1, floored at 4
+  db.close();
+});
+
+test("stored crowding uses realized drift from a cached close, and stays base when unpriced", () => {
+  const db = liveDb();
+  db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES('TSTX', '2026-12-10', 110, ?)").run(AT);
+  const drifted = store(db, { xml: form4({ rows: [rowXml({ shares: 1000, price: 100 })] }) });
+  const priced = signalRow(db, drifted.row_keys[0].split("|")[0]);
+  // A 10% move against a 5% expected move saturates the drift term: 0.10 + 0.45 × 1.
+  assert.ok(priced.crowding > 0.5, `crowding ${priced.crowding}`);
+
+  const unpriced = store(db, {
+    ticker: "UPRC",
+    xml: form4({ rows: [rowXml({ shares: 1000, price: null })] }).replaceAll("TSTX", "UPRC")
+  });
+  const bare = signalRow(db, unpriced.row_keys[0].split("|")[0]);
+  assert.equal(bare.crowding, 0.1, "no usable price means the base crowding, never a guess");
   db.close();
 });
 

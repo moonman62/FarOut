@@ -5,7 +5,7 @@
 // excess against a benchmark. Every function is deterministic so a test can hold a worked example
 // still while the database moves underneath.
 
-import { LEDGER, SUCCESS_READ } from "./config.js";
+import { LEDGER } from "./config.js";
 import { directionSign } from "./scoring.js";
 
 const isFinitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
@@ -130,46 +130,4 @@ export function maxDrawdown(equity) {
 /** Direction sign applied to a signal's return: long pays when the price rises. */
 export function cohortNetReturn(direction, entryClose, exitClose, costRate = LEDGER.costRate) {
   return netReturn({ direction, entryClose, exitClose, costRate });
-}
-
-/**
- * The mechanical verdict against the pre-registered ADR-0006 thresholds.
- *
- * `sessions` is the number of recorded ledger trading days. Nothing is adjustable here: a missed
- * threshold is a fail, a missing IC is a fail (never a zero), and the kill clock reads 120.
- *
- * @param {{cohorts?: object, books?: object}} metrics The engine's raw ledger metrics.
- * @param {{sessions: number, thresholds?: typeof SUCCESS_READ}} options
- */
-export function successRead(metrics, { sessions, thresholds = SUCCESS_READ } = {}) {
-  const five = metrics?.cohorts?.[5] ?? {};
-  const longBook = metrics?.books?.long ?? {};
-  const value = (n) => (Number.isFinite(Number(n)) ? Number(n) : null);
-
-  const checks = [
-    { id: "cohorts", label: `Closed 5-day cohorts ≥ ${thresholds.minCohorts}`, pass: value(five.n) != null && value(five.n) >= thresholds.minCohorts, value: value(five.n) },
-    { id: "mean_excess", label: "Mean 5-day excess > 0 after costs", pass: value(five.mean_excess) != null && value(five.mean_excess) > 0, value: value(five.mean_excess) },
-    { id: "hit_rate", label: `Hit rate ≥ ${thresholds.minHit * 100}%`, pass: value(five.hit_rate) != null && value(five.hit_rate) >= thresholds.minHit, value: value(five.hit_rate) },
-    { id: "ic", label: `IC ≥ ${thresholds.minIc}`, pass: value(five.ic) != null && value(five.ic) >= thresholds.minIc, value: value(five.ic) },
-    { id: "portfolio", label: "Long book mean excess > 0", pass: value(longBook.mean_excess) != null && value(longBook.mean_excess) > 0, value: value(longBook.mean_excess) }
-  ];
-
-  const due = sessions >= thresholds.sessions;
-  const status = due ? (checks.every((check) => check.pass) ? "pass" : "fail") : "not_due";
-  return {
-    sessions,
-    status,
-    verdict: status === "pass" ? "keep" : status === "fail" ? "retire the thesis" : "too early to read",
-    kill: sessions >= thresholds.killSessions ? (status === "pass" ? "keep" : "kill") : "running",
-    due_in: Math.max(0, thresholds.sessions - sessions),
-    kill_in: Math.max(0, thresholds.killSessions - sessions),
-    checks,
-    thresholds: {
-      sessions: thresholds.sessions,
-      kill_sessions: thresholds.killSessions,
-      min_cohorts: thresholds.minCohorts,
-      min_hit_rate: thresholds.minHit,
-      min_ic: thresholds.minIc
-    }
-  };
 }

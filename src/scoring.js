@@ -154,9 +154,10 @@ export function deriveStrength(signal, { role = null, peers = [] } = {}) {
   const cluster = sameDirection5d >= AIX2.clusterFilings;
   const clusterBonus = cluster ? 1 : 0;
   const raw = base + roleBonus - salePenalty - planPenalty + clusterBonus;
-  // The floor and the `cluster_buy` kind belong to purchases; a sale cluster only takes the bonus.
+  // The floor belongs to every cluster, whichever direction formed it. A sale cluster keeps the
+  // sale kind (so its half-life and plan semantics survive) but is still floored.
   const kind = cluster && !sale ? "cluster_buy" : signal.kind;
-  const strength = clamp(kind === "cluster_buy" ? Math.max(AIX2.clusterStrengthFloor, raw) : raw, 1, 5);
+  const strength = clamp(cluster ? Math.max(AIX2.clusterStrengthFloor, raw) : raw, 1, 5);
 
   return {
     strength,

@@ -185,6 +185,89 @@ test("a refetch of both accessions after a backfill keeps one index row and the 
   }
 });
 
+/** Follow every supersession pointer to its terminus; a cycle would never terminate. */
+function assertAcyclic(db) {
+  const pointers = new Map(
+    db.prepare("SELECT accession, superseded_by FROM signals WHERE superseded_by IS NOT NULL").all()
+      .map((row) => [row.accession, row.superseded_by])
+  );
+  for (const start of pointers.keys()) {
+    const seen = new Set();
+    let cursor = start;
+    while (pointers.has(cursor)) {
+      assert.ok(!seen.has(cursor), `supersession cycle at ${cursor}`);
+      seen.add(cursor);
+      cursor = pointers.get(cursor);
+    }
+  }
+}
+
+function storeAmendmentAs(db, accession, filedAt) {
+  return storeFiling(db, {
+    accession,
+    cik: GMRS,
+    ticker: "GMRS",
+    formType: "4/A",
+    filedAt,
+    fetchedAt: NOW.toISOString(),
+    rawXml: AMENDMENT
+  });
+}
+
+test("refetching an older amendment leaves the newer one current and the pointers acyclic", () => {
+  const db = liveDb();
+  const OLDER = "0001104659-26-130001";
+  const NEWER = "0001104659-26-134843";
+  try {
+    storeOriginal(db);
+    storeAmendmentAs(db, OLDER, "2026-12-03T21:00:00.000Z");
+    storeAmendmentAs(db, NEWER, "2026-12-04T21:00:00.000Z");
+
+    // The backfill or a rewound cursor offers the older amendment again after the newer one landed.
+    storeAmendmentAs(db, OLDER, "2026-12-03T21:00:00.000Z");
+
+    const current = db.prepare("SELECT accession FROM signals WHERE superseded_by IS NULL ORDER BY accession").all();
+    assert.deepEqual(current.map((row) => row.accession), [NEWER], "only the newest document is current");
+    assert.equal(
+      db.prepare("SELECT superseded_by FROM signals WHERE accession = ?").get(OLDER).superseded_by,
+      NEWER,
+      "the older amendment stays superseded by the newer one"
+    );
+    assert.equal(
+      db.prepare("SELECT superseded_by FROM signals WHERE accession = ?").get(ORIGINAL_ACCESSION).superseded_by,
+      NEWER
+    );
+    assert.equal(getFiling(db, OLDER).state, "superseded");
+    assert.equal(getFiling(db, OLDER).superseded_by, NEWER);
+    assert.equal(getFiling(db, NEWER).state, "parsed");
+    assertAcyclic(db);
+  } finally {
+    db.close();
+  }
+});
+
+test("equal submission times settle deterministically: the higher accession wins and nothing cycles", () => {
+  const db = liveDb();
+  const LOWER = "0001104659-26-130001";
+  const HIGHER = "0001104659-26-130002";
+  const filedAt = "2026-12-04T21:00:00.000Z";
+  try {
+    storeOriginal(db);
+    storeAmendmentAs(db, LOWER, filedAt);
+    storeAmendmentAs(db, HIGHER, filedAt);
+    storeAmendmentAs(db, LOWER, filedAt);
+
+    const current = db.prepare("SELECT accession FROM signals WHERE superseded_by IS NULL ORDER BY accession").all();
+    assert.deepEqual(current.map((row) => row.accession), [HIGHER], "one current document, chosen deterministically");
+    assert.equal(db.prepare("SELECT superseded_by FROM signals WHERE accession = ?").get(LOWER).superseded_by, HIGHER);
+    assert.equal(getFiling(db, HIGHER).state, "parsed");
+    assert.equal(getFiling(db, LOWER).state, "superseded");
+    assertAcyclic(db);
+  } finally {
+    db.close();
+  }
+});
+
 test("original plus amendment never sum into extra conviction", () => {
   const paired = liveDb();
   const amendedOnly = liveDb();

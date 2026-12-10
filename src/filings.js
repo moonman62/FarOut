@@ -5,14 +5,16 @@
 
 import { ownerActorId, parseForm4 } from "./form4.js";
 import {
-  accessionAlertDays, accessionOwnerCiks, accessionRowContent, amendmentCandidates, inboxRow, ingestSignal,
-  markAccessionDeleted, rawClose, recentSameDirectionSignals, supersedeAccession, updateSignalDerived
+  accessionAlertDays, accessionOwnerCiks, accessionRowContent, amendmentCandidates, filingStateCounts,
+  filingRows, inboxRow, ingestSignal, latestClose, markAccessionDeleted, rawClose,
+  recentSameDirectionSignals, restoreAccession, setInboxSupersededBy, setInboxTicker,
+  supersedeAccession, updateSignalDerived, upsertActor, upsertActorRole, upsertInboxRow, upsertIssuerStub
 } from "./repo.js";
 import { recordWatchedAlert, refreshWatchedAlert } from "./alerts.js";
 import { transaction } from "./db.js";
-import { AIX2, ALERT_MIN_STRENGTH } from "./config.js";
+import { AIX2, ALERT_MIN_STRENGTH, LIVE_METHODOLOGY_VERSION } from "./config.js";
 import { etDate } from "./market-calendar.js";
-import { deriveStrength, inferCrowding, isPriced } from "./scoring.js";
+import { deriveStrength, directionSign, entryPrice, inferCrowding, isPriced, kindParams } from "./scoring.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
 
@@ -22,38 +24,17 @@ function directoryUrl(cik, accession) {
   return `${DOCUMENT_BASE}/${Number(cik)}/${String(accession).replace(/-/g, "")}/`;
 }
 
-/**
- * Keep the issuer row alive without clobbering a priced row a universe refresh or ticket 06 wrote.
- * A zero-price stub is not truth: it follows the newest filing's CIK, so ticker reuse does not
- * leave the desk pointing at the old issuer. Ticket 06 fills the prices and market cap in.
- */
-function ensureIssuer(db, { ticker, name, cik }) {
-  db.prepare(`
-    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
-      price, price_5d_ago, description)
-    VALUES(?, ?, 'Unknown', 'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
-    ON CONFLICT(ticker) DO UPDATE SET
-      cik = excluded.cik,
-      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
-    WHERE issuers.market_cap = 0`)
-    .run(ticker, name || ticker, cik);
+/** Keep the issuer row alive without clobbering a priced row a universe refresh wrote. */
+function ensureIssuer(db, issuer) {
+  upsertIssuerStub(db, issuer);
 }
 
 /** One actor per reporting-owner CIK; role and issuer stay on the signal and the role table. */
 function ensureActor(db, owner, issuerCik, issuerName, at) {
   const id = ownerActorId(owner);
-  db.prepare(`
-    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
-    VALUES(?, ?, 'insider', ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live Form 4.')
-    ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
-    .run(id, owner.name, owner.role, issuerName ?? null);
-
+  upsertActor(db, { id, name: owner.name, role: owner.role, org: issuerName });
   if (owner.cik) {
-    db.prepare(`
-      INSERT INTO actor_roles(actor_cik, issuer_cik, role, first_seen_at, last_seen_at)
-      VALUES(?, ?, ?, ?, ?)
-      ON CONFLICT(actor_cik, issuer_cik, role) DO UPDATE SET last_seen_at = excluded.last_seen_at`)
-      .run(owner.cik, padCik(issuerCik), owner.role, at, at);
+    upsertActorRole(db, { actorCik: owner.cik, issuerCik: padCik(issuerCik), role: owner.role, at });
   }
   return id;
 }
@@ -64,33 +45,12 @@ function ensureActors(db, owners, issuerCik, issuerName, at) {
 }
 
 function upsertInbox(db, filing, state, extra = {}) {
-  const fetchedAt = filing.fetchedAt;
-  db.prepare(`
-    INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
-      reject_reason, note, raw_path, document_url, period_of_report, original_submission_date,
-      deleted_at, amendment_of)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(accession) DO UPDATE SET
-      cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
-      form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
-      state = CASE
-        WHEN excluded.state = 'parsed' AND filings_inbox.superseded_by IS NOT NULL
-        THEN 'superseded' ELSE excluded.state END,
-      reject_reason = excluded.reject_reason, note = excluded.note,
-      raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
-      raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE filings_inbox.raw_pruned_at END,
-      document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
-      period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
-      original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
-      deleted_at = excluded.deleted_at,
-      amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
-    .run(
-      filing.accession.trim(), padCik(filing.cik), filing.ticker ?? null, filing.formType ?? "4",
-      filing.filedAt ?? null, fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
-      filing.rawPath ?? null, filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession),
-      extra.periodOfReport ?? null, extra.originalSubmissionDate ?? null, extra.deletedAt ?? null,
-      extra.amendmentOf ?? null
-    );
+  upsertInboxRow(db, {
+    ...filing,
+    accession: filing.accession.trim(),
+    cik: padCik(filing.cik),
+    sourceUrl: extra.sourceUrl ?? filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession)
+  }, state, extra);
 }
 
 const sameOwnerSet = (a, b) => a.size > 0 && a.size === b.size && [...a].every((cik) => b.has(cik));
@@ -119,6 +79,16 @@ function applyAmendment(db, { accession, document, signals, filedAt, at }) {
   const rows = new Map(candidates.map((candidate) => [candidate.accession, accessionRowContent(db, candidate.accession)]));
   if (!candidates.some((candidate) => rows.get(candidate.accession).some((row) => amended.has(rowSignature(row))))) return null;
 
+  // The newest document in the chain wins, ordered by submission (acceptance) time. A refetch of an
+  // older 4/A after a newer one already landed must not put its rows back; the accession breaks an
+  // equal-time tie deterministically. Every loser points at the winner, so the chain stays acyclic.
+  const chain = [
+    ...candidates.map((candidate) => ({ accession: candidate.accession, filed_at: candidate.filed_at })),
+    { accession, filed_at: filedAt ?? null }
+  ].sort((a, b) => (Date.parse(a.filed_at ?? "") || 0) - (Date.parse(b.filed_at ?? "") || 0)
+    || a.accession.localeCompare(b.accession));
+  const winner = chain.at(-1);
+
   let original = null;
   let restated = 0;
   let withdrawn = 0;
@@ -128,26 +98,46 @@ function applyAmendment(db, { accession, document, signals, filedAt, at }) {
     restated += matched;
     withdrawn += candidateRows.length - matched;
     original ??= candidate.accession;
+    if (candidate.accession === winner.accession) {
+      restoreAccession(db, candidate.accession);
+      continue;
+    }
     supersedeAccession(db, {
       accession: candidate.accession,
-      supersededBy: accession,
-      note: `Superseded by ${accession}: ${matched} row(s) restated, ${candidateRows.length - matched} withdrawn.`,
+      supersededBy: winner.accession,
+      note: `Superseded by ${winner.accession}: ${matched} row(s) restated, ${candidateRows.length - matched} withdrawn.`,
       at
     });
   }
 
-  // A refetch of an older 4/A after a newer one already landed must not put its rows back.
-  const newer = candidates
-    .filter((candidate) => candidate.form_type === "4/A" && Date.parse(candidate.filed_at) > Date.parse(filedAt ?? ""))
-    .at(-1);
-  return { original, restated, withdrawn, superseder: newer?.accession ?? null };
+  return {
+    original,
+    restated,
+    withdrawn,
+    // Null when the incoming document itself won; otherwise the accession that supersedes it.
+    superseder: winner.accession === accession ? null : winner.accession
+  };
+}
+
+/**
+ * Realized drift as a multiple of the kind's expected move, from the entry price and the latest
+ * cached close. No usable close means ratio 0 (base crowding), never a guessed price. Read-time
+ * inference in scoring stays the authority; this is only the stored seed.
+ */
+function driftRatioFor(db, ticker, signal) {
+  const entry = entryPrice(signal);
+  const close = Number(latestClose(db, ticker));
+  if (entry == null || !Number.isFinite(close) || close <= 0) return 0;
+  const expected = kindParams(signal.kind, LIVE_METHODOLOGY_VERSION).expected;
+  if (!(expected > 0)) return 0;
+  return directionSign(signal.direction) * (close / entry - 1) / expected;
 }
 
 /**
  * Finish the derived strength, crowding and cluster once the store can see the issuer's recent
  * filings. A purchase that becomes the third same-direction filing inside five trading days is a
  * `cluster_buy` floored at 4; the earlier rows of the cluster are refreshed too, so the result does
- * not depend on arrival order. Crowding uses the 30-day same-direction filing count.
+ * not depend on arrival order. Crowding uses realized drift and the 30-day same-direction count.
  */
 function applyClusterAndCrowding(db, ticker, group, leadRole) {
   const byDirection = new Map();
@@ -168,7 +158,7 @@ function applyClusterAndCrowding(db, ticker, group, leadRole) {
     for (const row of pool) {
       const fresh = rows.includes(row);
       const derived = deriveStrength(row, { role: fresh ? leadRole : row.actor_role, peers: pool });
-      const crowding = inferCrowding({ driftRatio: 0, repeatFilings: repeats });
+      const crowding = inferCrowding({ driftRatio: driftRatioFor(db, ticker, row), repeatFilings: repeats });
       const title = clusterTitle(row.title, derived.kind);
       if (fresh) {
         row.strength = derived.strength;
@@ -228,8 +218,10 @@ export function storeFiling(db, filing) {
     const amendmentNote = supersession
       ? `Amends ${supersession.original}: ${supersession.restated} row(s) restated, ${supersession.withdrawn} withdrawn.`
       : null;
+    // An older amendment fetched after a newer one is itself superseded by that newer document.
+    const inboxState = parsed.ok ? (superseder ? "superseded" : "parsed") : "rejected";
 
-    upsertInbox(db, base, parsed.ok ? "parsed" : "rejected", {
+    upsertInbox(db, base, inboxState, {
       rejectReason: parsed.ok ? null : parsed.rejection.message,
       note: parsed.ok
         ? [parsed.warnings.map((w) => w.message).join(" "), amendmentNote].filter(Boolean).join(" ") || null
@@ -238,6 +230,7 @@ export function storeFiling(db, filing) {
       periodOfReport: parsed.ok ? parsed.filing.periodOfReport : null,
       originalSubmissionDate: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
     });
+    if (parsed.ok && superseder) setInboxSupersededBy(db, accession, superseder);
 
     if (!parsed.ok) {
       return { state: "rejected", rejection: parsed.rejection, warnings: [], row_keys: [], amendment_of: null };
@@ -296,7 +289,7 @@ export function storeFiling(db, filing) {
       }
     }
 
-    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
+    setInboxTicker(db, accession, document.ticker);
     return {
       state: "parsed",
       rejection: null,
@@ -354,26 +347,14 @@ function mapInbox(row) {
 }
 
 export function listFilings(db, { state, ticker, limit = 50, offset = 0 } = {}) {
-  const where = [];
-  const params = [];
-  if (state) { where.push("state = ?"); params.push(state); }
-  if (ticker) { where.push("ticker = ?"); params.push(String(ticker).toUpperCase()); }
-  return db.prepare(`
-    SELECT * FROM filings_inbox ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-    ORDER BY fetched_at DESC, id DESC LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset)
-    .map(mapInbox);
+  return filingRows(db, { state, ticker, limit, offset }).map(mapInbox);
 }
 
 export function filingCounts(db) {
-  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
-  for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
-    if (row.state in counts) counts[row.state] = row.n;
-  }
-  return counts;
+  return filingStateCounts(db);
 }
 
 export function getFiling(db, accession) {
-  const row = db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession);
+  const row = inboxRow(db, accession);
   return row ? mapInbox(row) : null;
 }

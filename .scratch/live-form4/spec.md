@@ -80,4 +80,5 @@ A nightly, polite EDGAR Form 4 ingest for a committed liquid universe plus the w
 - The feasibility research (`docs/research/live-form4-feasibility.md`) carries the verified endpoint shapes, rate rules and edge cases; ADR-0005, 0006 and 0007 are normative.
 - Build order should put the parser and store before the ledger, and the backfill before go-live, so the ledger never starts on missing history.
 - Known unknowns to revisit: `index.YYYYMMDD.json` permanence, Stooq access, Yahoo tolerance, pre-2023 schemas, and Yahoo's terms.
+- Stooq stays an accepted unknown for v0.2: the CSV endpoint still sits behind a JavaScript proof-of-work wall and returned `Access denied` after solving it, so the cost of a headless client is not justified while Yahoo covers the ledger. The price cache marks a missing Yahoo bar unpriced rather than reaching for Stooq; revisit if Yahoo gaps become common.
 - The existing demo suite must stay green throughout; live work lands behind mode selection, not by rewriting fixtures.

@@ -11,8 +11,9 @@ Prices are the last place information shows up. FarOut scores the gap between an
 Requires Node ≥ 22.5 (built-in `node:sqlite`), no install step and no cloud account.
 
 ```bash
-pnpm seed
-pnpm start          # demo desk, http://127.0.0.1:8787
+pnpm start          # live desk (data/live.db), http://127.0.0.1:8787
+pnpm seed           # optional: fill the fixture desk
+FAROUT_MODE=demo pnpm start   # demo desk (data/farout.db) after seeding
 pnpm test           # scoring invariants, API contract, seed integrity, live-mode foundation
 ```
 
@@ -20,14 +21,15 @@ The server binds loopback, generates an API key at `data/api-key.txt`, and shows
 
 ### Sources and modes
 
-`FAROUT_MODE` selects the database and the banner. It defaults to `demo`, which uses synthetic fixtures in `data/farout.db`. Live mode is explicit and owns `data/live.db`; the two never share rows.
+`FAROUT_MODE` selects the database and the banner. Unset means `live`, which owns `data/live.db`.
+`FAROUT_MODE=demo` selects the synthetic fixture desk in `data/farout.db`; the two never share rows.
 
 ```bash
 # PowerShell
-$env:FAROUT_MODE="live"; pnpm start
+$env:FAROUT_MODE="demo"; pnpm start   # fixture desk
 
 # bash
-FAROUT_MODE=live pnpm start
+FAROUT_MODE=demo pnpm start
 ```
 
 A fresh live desk starts empty on purpose and points you at `pnpm ingest`. `pnpm seed` always targets the demo database unless `FAROUT_DB` is set explicitly. Every payload carries `source`, `as_of` and `demo`, all read from database metadata.
@@ -114,7 +116,8 @@ Full contract: `docs/API.md`, `/openapi.json`, `/llms.txt`. Auth is the local ke
 ## Layout
 
 ```
-src/            server, router, repo (all SQL), scoring, dossier, auth
+src/            server, router, repo (application SQL), scoring, dossier, auth
+src/db.js       connection, DDL application, additive migrations (schema SQL)
 src/routes/     thin HTTP surfaces
 public/         no-build ESM SPA
 scripts/seed.js deterministic fixtures

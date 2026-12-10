@@ -10,7 +10,7 @@ browser (vanilla ESM SPA) ─┐
 AI agent (JSON + API key) ─┘
 ```
 
-`FAROUT_MODE` (`demo` default, `live` explicit) picks the database. Live and demo are separate files with separate metadata; no row crosses. Demo keeps the `aix-1` fixture cache, live opens empty until ingest.
+`FAROUT_MODE` (`live` default, `demo` explicit) picks the database. Live and demo are separate files with separate metadata; no row crosses. Demo keeps the `aix-1` fixture cache, live opens empty until ingest.
 
 ## Layers
 
@@ -29,10 +29,14 @@ AI agent (JSON + API key) ─┘
 - `src/market-calendar.js` — pure New York market calendar: weekends and observed exchange holidays.
 - `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
+- `src/company-index.js` — pure parsing of the daily company index and its JSON fallback; the post-submissions safety net.
 - `src/run-daily.js` — the single-flight ingest job: cheap exit, discovery, store, cursor, run record.
 - `src/ingest-status.js` — health payload: health, last run, last success, last bad night, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
+- `src/retention.js` — raw-XML retention: prunes past 90 days unless an open cohort or pick still cites the document.
+- `src/rotating-log.js` — bounded rotating nightly log (size cap, kept generations).
+- `src/contact.js` — the single declared SEC contact and its User-Agent; jobs refuse before any network call while unset.
 - `src/backfill.js` — pure twelve-month window and submissions-history page selection.
 - `src/run-backfill.js` — the manual calibration backfill: per-issuer page resume, chunked history pricing, no ledger rows.
 - `src/calibration.js` — role evidence, the pre-go-live calibration read and the recorded survivorship/amendment biases.

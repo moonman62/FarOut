@@ -42,9 +42,10 @@ function envelope(db, extra) {
 
 /**
  * Apply thin labels in place to the engine's metrics. Thin never hides a number; it says the
- * sample behind it is below the pre-registered floor.
+ * sample behind it is below the pre-registered floor. The combined book is the portfolio yardstick
+ * the pre-registered read names: long plus short excess, weighted once, never counted twice.
  */
-function withThin(metrics) {
+export function withThin(metrics) {
   for (const metric of Object.values(metrics.cohorts)) {
     metric.thin = metric.n < LEDGER_SUCCESS.thin_sample;
     metric.ic_thin = metric.ic_n < LEDGER_SUCCESS.thin_sample;
@@ -82,7 +83,8 @@ function thresholdRow(definition, { value, n }) {
   };
 }
 
-function successRead(metrics, elapsedDays) {
+/** The one verdict implementation, shared by the API read model and the `pnpm ledger` CLI. */
+export function successRead(metrics, elapsedDays) {
   const cohorts = metrics.cohorts[5];
   const portfolio = metrics.books.combined;
   const rows = LEDGER_SUCCESS.thresholds.map((definition) => {
@@ -102,6 +104,9 @@ function successRead(metrics, elapsedDays) {
     remaining_days: Math.max(0, LEDGER_SUCCESS.window_days - elapsedDays),
     ready,
     status: ready ? (metCount === rows.length ? "pass" : "miss") : "pending",
+    verdict: ready ? (metCount === rows.length ? "keep" : "retire the thesis") : "too early to read",
+    due_in: Math.max(0, LEDGER_SUCCESS.window_days - elapsedDays),
+    kill_in: Math.max(0, LEDGER_SUCCESS.kill_days - elapsedDays),
     met_count: metCount,
     threshold_count: rows.length,
     thresholds: rows
@@ -141,12 +146,27 @@ function unpriced(db, rulesVersion) {
   };
 }
 
-/** The shared headline: rules version, counts, metrics, verdict and corrections. */
-export function ledgerSummary(db) {
-  const rulesVersion = rulesVersionNow(db);
+/**
+ * The shared verdict read: the recorded day axis, thin-labelled metrics, the 60-day read and the
+ * 120-day kill clock. Both the HTTP read model and `pnpm ledger` call this, so they cannot drift.
+ */
+export function ledgerVerdict(db) {
   const days = ledgerDayAxis(db);
   const metrics = withThin(ledgerMetrics(db));
   const read = successRead(metrics, days.length);
+  return {
+    sessions: days.length,
+    metrics,
+    read,
+    kill: killClock(days.length, ledgerStartedOn(db), read.status)
+  };
+}
+
+/** The shared headline: rules version, counts, metrics, verdict and corrections. */
+export function ledgerSummary(db) {
+  const rulesVersion = rulesVersionNow(db);
+  const { metrics, read, kill } = ledgerVerdict(db);
+  const days = ledgerDayAxis(db);
   const counts = {
     days: days.length,
     last_day: days.at(-1) ?? null,
@@ -166,7 +186,7 @@ export function ledgerSummary(db) {
     counts,
     metrics,
     success_read: read,
-    kill_clock: killClock(days.length, ledgerStartedOn(db), read.status),
+    kill_clock: kill,
     corrections: correctionEvents(db)
   });
 }

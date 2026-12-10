@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSecTransport, SecTransportError, submissionsUrl } from "../src/sec.js";
+import { createSecTransport, dailyIndexJsonUrl, companyIndexUrl, SecTransportError, submissionsUrl } from "../src/sec.js";
 
 const CIK = "0001555279";
 const ACCESSION = "0001836988-26-000033";
@@ -44,6 +44,23 @@ test("requests declare the User-Agent and are paced a second apart", async () =>
   assert.equal(fetched[0], "https://data.sec.gov/submissions/CIK0001555279.json");
   for (const header of headers) assert.equal(header["User-Agent"], "FarOut/0.2 (test; dev@example.com)");
   assert.deepEqual(clock.sleeps, [995], "the second request waits out the 1 s interval");
+});
+
+test("the dated company index is fetched from the quarter folder, and its absence is null", async () => {
+  const fetched = [];
+  const { transport } = transportWith(async (url) => {
+    fetched.push(url);
+    return url.endsWith(".idx") ? new Response("index body", { status: 200 }) : new Response("gone", { status: 404 });
+  });
+  assert.equal(companyIndexUrl("2026-12-10"), "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/company.20261210.idx");
+  assert.equal(dailyIndexJsonUrl("2026-12-10"), "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/index.20261210.json");
+  assert.equal(await transport.companyIndex("2026-12-10"), "index body");
+  assert.equal(fetched[0], "https://www.sec.gov/Archives/edgar/daily-index/2026/QTR4/company.20261210.idx");
+});
+
+test("an absent JSON index fallback is null rather than a thrown 404", async () => {
+  const { transport } = transportWith(async () => new Response("gone", { status: 404 }));
+  assert.equal(await transport.dailyIndexJson("2026-12-10"), null);
 });
 
 test("a 429 is retried with exponential backoff and then succeeds", async () => {

@@ -45,6 +45,7 @@ Terms are normative. Code must use these names.
 | **Cohort** | One live signal opened as a virtual position with a fixed horizon; the unit that calibrates alpha. |
 | **Demo mode** | The fixture database and authored signals. |
 | **Entry close** | The close of the next trading day after a signal or pick; the ledger's fill price. |
+| **Round-trip cost** | One flat 15 bps charged once per position across entry and exit, never 15 bps per side. Deducted from the issuer return at the close; benchmarks carry no cost. |
 | **Excess return** | Direction-signed issuer return minus the benchmark return over a horizon. |
 | **Filing inbox** | Local list of fetched Form 4s with parse state and rejection reasons. |
 | **Filing poll** | One scheduled pass over the ingest universe's submissions feeds. |

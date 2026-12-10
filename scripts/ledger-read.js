@@ -8,9 +8,7 @@
 
 import { DB_PATH, MODE } from "../src/config.js";
 import { openDb } from "../src/db.js";
-import { ledgerMetrics } from "../src/ledger-run.js";
-import { successRead } from "../src/ledger.js";
-import { ledgerDayAxis } from "../src/repo.js";
+import { ledgerVerdict } from "../src/ledger-read.js";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log("Usage: pnpm ledger [--json]");
@@ -21,22 +19,19 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
 const asJson = process.argv.includes("--json");
 const db = openDb(DB_PATH, { mode: MODE });
 try {
-  const sessions = ledgerDayAxis(db).length;
-  const metrics = ledgerMetrics(db);
-  const read = successRead(metrics, { sessions });
+  const { sessions, metrics, read, kill } = ledgerVerdict(db);
   const five = metrics.cohorts[5];
-
   if (asJson) {
-    console.log(JSON.stringify({ source: MODE, sessions, metrics, success_read: read }, null, 2));
+    console.log(JSON.stringify({ source: MODE, sessions, metrics, success_read: read, kill_clock: kill }, null, 2));
   } else {
     if (MODE !== "live") console.log(`Reading the demo database (${DB_PATH}); the ledger is a live-desk record.`);
     console.log(`Ledger sessions: ${sessions} · read due in ${read.due_in} · kill in ${read.kill_in}`);
     console.log(`Rules: ${metrics.rules_version} · closed 5-day cohorts: ${five.n} (IC pairs ${five.ic_n})`);
     console.log(`Mean 5-day excess: ${(five.mean_excess * 100).toFixed(3)}% · hit rate: ${(five.hit_rate * 100).toFixed(1)}% · IC: ${five.ic == null ? "n/a" : five.ic.toFixed(3)}`);
-    for (const check of read.checks) {
-      console.log(`${check.pass ? "PASS" : "fail"}  ${check.label}  (${check.value == null ? "n/a" : check.value})`);
+    for (const check of read.thresholds) {
+      console.log(`${check.met ? "PASS" : "fail"}  ${check.label}  (${check.value == null ? "n/a" : check.value})`);
     }
-    console.log(`Verdict: ${read.status} — ${read.verdict}. Kill clock: ${read.kill}.`);
+    console.log(`Verdict: ${read.status} — ${read.verdict}. Kill clock: ${kill.triggered ? "kill" : kill.reached ? "keep" : "running"}.`);
   }
 } catch (err) {
   console.error("Ledger read failed:", err.message);

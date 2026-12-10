@@ -54,13 +54,13 @@ test("a book takes fewer than ten names when fewer qualify", () => {
   assert.deepEqual(pickBook([], "long"), []);
 });
 
-test("signed returns follow the position, and both legs pay 15 bps", () => {
+test("signed returns follow the position, and one 15 bps round trip is charged once", () => {
   assert.ok(Math.abs(signedReturn("bullish", 100, 110) - 0.1) < 1e-12);
   assert.ok(Math.abs(signedReturn("bearish", 100, 110) + 0.1) < 1e-12);
   assert.ok(Math.abs(signedReturn("neutral", 100, 90) + 0.1) < 1e-12);
 
   const shortWin = { direction: "bearish", entryClose: 100, exitClose: 90, costRate: 0.0015 };
-  assert.ok(Math.abs(netReturn(shortWin) - 0.0985) < 1e-12, "0.10 gross minus 0.0015 round-trip cost");
+  assert.ok(Math.abs(netReturn(shortWin) - 0.0985) < 1e-12, "0.10 gross minus exactly one 0.0015 round-trip charge");
   const longWin = { direction: "bullish", entryClose: 100, exitClose: 110, costRate: 0.0015 };
   assert.ok(Math.abs(netReturn(longWin) - 0.0985) < 1e-12);
   assert.equal(netReturn({ direction: "bullish", entryClose: null, exitClose: 110, costRate: 0.0015 }), null);

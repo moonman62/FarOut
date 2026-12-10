@@ -114,16 +114,14 @@ async function refreshIngestHealth() {
   try {
     const data = await api.ingestStatus();
     const last = data.last_run;
-    let health = "none";
+    // The server owns the status→health mapping; the rail only renders what it says.
+    let health = data.health ?? "none";
     let text = "no ingest yet";
-    if (data.throttled) {
-      health = "throttled";
+    if (health === "throttled") {
       text = `EDGAR throttle · resume by ${fmt.stamp(data.throttle_until)}`;
     } else if (last?.status === "running") {
-      health = data.stale_running ? "stale" : "running";
       text = data.stale_running ? `ingest stale since ${fmt.stamp(last.started_at)}` : "ingest running";
     } else if (last) {
-      health = last.status === "failed" ? "failed" : last.status === "partial" ? "partial" : "ok";
       const rejects = last.rejects ? ` · ${last.rejects} reject${last.rejects === 1 ? "" : "s"}` : "";
       text = `ingest ${last.status} ${fmt.stamp(last.started_at)}${rejects}`;
     }

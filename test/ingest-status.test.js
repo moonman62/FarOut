@@ -105,7 +105,7 @@ test("a partial run is a bad night, never the last success", async () => {
     assert.equal(degraded.json.last_run.id, partialId);
     assert.equal(degraded.json.last_success.id, okId);
     assert.equal(degraded.json.last_success.status, "ok");
-    assert.equal(degraded.json.health, "degraded");
+    assert.equal(degraded.json.health, "partial");
     assert.equal(degraded.json.last_bad_night.id, partialId);
     assert.equal(degraded.json.last_bad_night.status, "partial");
     assert.match(degraded.json.last_bad_night.error, /Ledger day failed/);
