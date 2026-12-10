@@ -31,13 +31,13 @@ function labelChip(value) {
   return el("span", { class: `chip ${label.tone}` }, label.text);
 }
 
-function head() {
+function head(metaNode = el("div", { class: "head-meta" })) {
   return el("div", { class: "page-head" },
     el("div", {},
       el("p", { class: "eyebrow" }, "Forward paper ledger"),
       el("h1", { class: "display" }, "The scoreboard."),
       el("p", { class: "lede" }, "Every live signal becomes a virtual position and both directions get an equal-weight paper book. Rules were fixed before the data arrived, so the verdict is mechanical: five thresholds at 60 trading days, retired at 120 without a positive read. Nothing here is an execution record.")),
-    el("div", { class: "head-meta", id: "ledger-meta" })
+    metaNode
   );
 }
 
@@ -270,9 +270,10 @@ function correctionsSection(corrections) {
 export async function renderLedger(ctx) {
   if (ctx.meta.demo) return demoPage();
 
+  const meta = el("div", { class: "head-meta" });
   const strip = el("div", { class: "skeleton", style: { height: "120px" } });
   const body = el("div", {}, el("div", { class: "skeleton", style: { height: "260px" } }));
-  const page = el("div", {}, head(), strip, body);
+  const page = el("div", {}, head(meta), strip, body);
 
   async function load() {
     const [summary, longBooks, shortBooks, cohorts, status] = await Promise.all([
@@ -283,7 +284,7 @@ export async function renderLedger(ctx) {
       api.ingestStatus()
     ]);
 
-    mount(document.getElementById("ledger-meta"),
+    mount(meta,
       el("div", {}, "Rules ", summary.rules_version),
       el("div", {}, "Paper · equal weight"),
       summary.as_of ? el("div", {}, "as of ", fmt.stamp(summary.as_of)) : null,
