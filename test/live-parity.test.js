@@ -1,9 +1,13 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildDossier } from "../src/dossier.js";
 import { ingestSignal } from "../src/repo.js";
 import { runDaily } from "../src/run-daily.js";
 import { storeFiling } from "../src/filings.js";
+import { pruneRawXml } from "../src/retention.js";
 import { openDb } from "../src/db.js";
 import { seed } from "../scripts/seed.js";
 import { serve } from "./fixtures/live-helper.js";
@@ -207,6 +211,119 @@ test("a backfilled calibration row opens no cohort and mints no alert", async ()
     assert.match(brief.unknowns.join(" "), /1 calibration row/);
     assert.match(brief.unknowns.join(" "), /forward ledger/);
   } finally {
+    db.close();
+  }
+});
+
+/* -------------------------------------------------------------- retention */
+
+const OLD = new Date("2026-05-26T22:00:00Z"); // a Tuesday, ~198 days before OPEN
+
+async function ingestRaw(db, rawDir, { at = OPEN, accession = ACCESSION } = {}) {
+  const transport = fakeSec({
+    submissions: { [ACME]: feed([{ accession, acceptance: at.toISOString() }]) },
+    documents: { [accession]: form4({ accepted: at.toISOString() }) }
+  });
+  await runDaily(db, { transport, now: at, rawDir, trigger: "manual" });
+  const signal = db.prepare("SELECT * FROM signals WHERE accession = ?").get(accession);
+  return { signal, file: signal.raw_path };
+}
+
+test("raw XML older than 90 days is pruned, but an open pick or cohort keeps its document", async () => {
+  const rawDir = mkdtempSync(join(tmpdir(), "farout-raw-"));
+  const db = liveDb();
+  try {
+    const { signal, file } = await ingestRaw(db, rawDir, { at: OLD });
+    assert.ok(existsSync(file), "the raw XML was written");
+    assert.ok(db.prepare("SELECT 1 FROM cohorts WHERE signal_id = ?").get(signal.id), "an open cohort cites it");
+
+    const kept = pruneRawXml(db, { now: OPEN, rawDir });
+    assert.equal(kept.pruned, 0);
+    assert.equal(kept.kept, 1);
+    assert.ok(existsSync(file), "an open cohort protects the document");
+
+    db.prepare("UPDATE cohorts SET state = 'closed'").run();
+    const bookId = db.prepare("INSERT INTO paper_books(d, side, rules_version, notional, created_at) VALUES('2026-05-27','long','ledger-1',100000,?)")
+      .run(OPEN.toISOString()).lastInsertRowid;
+    db.prepare(`INSERT INTO paper_positions(book_id, ticker, rank, aix, direction, signal_id,
+      entry_date, horizon_days, state, created_at, rules_version)
+      VALUES(?, 'ACME', 1, 80, 'bullish', ?, '2026-05-27', 5, 'open', ?, 'ledger-1')`)
+      .run(bookId, signal.id, OPEN.toISOString());
+
+    const stillKept = pruneRawXml(db, { now: OPEN, rawDir });
+    assert.equal(stillKept.pruned, 0, "an open pick protects it too");
+    assert.ok(existsSync(file));
+
+    db.prepare("UPDATE paper_positions SET state = 'closed'").run();
+    const pruned = pruneRawXml(db, { now: OPEN, rawDir });
+    assert.equal(pruned.pruned, 1);
+    assert.ok(!existsSync(file), "the file is gone");
+
+    const after = db.prepare("SELECT * FROM signals WHERE id = ?").get(signal.id);
+    assert.ok(after, "the signal is evidence of record");
+    assert.match(after.source_url, /sec\.gov/, "the provenance URL still resolves");
+    assert.ok(after.raw_pruned_at, "the prune is dated");
+    assert.equal(after.raw_path, file, "the stored path stays for history");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM cohorts").get().n, 2, "the ledger remains");
+
+    const again = pruneRawXml(db, { now: OPEN, rawDir });
+    assert.equal(again.pruned, 0, "a second pass is idempotent");
+  } finally {
+    db.close();
+    rmSync(rawDir, { recursive: true, force: true });
+  }
+});
+
+test("a dry run reports prunes without deleting, and young documents stay", async () => {
+  const rawDir = mkdtempSync(join(tmpdir(), "farout-raw-"));
+  const db = liveDb();
+  try {
+    const old = await ingestRaw(db, rawDir, { at: OLD });
+    db.prepare("UPDATE cohorts SET state = 'closed'").run();
+    db.prepare("UPDATE paper_positions SET state = 'closed'").run();
+    assert.ok(existsSync(old.file));
+
+    const dry = pruneRawXml(db, { now: OPEN, rawDir, dryRun: true });
+    assert.equal(dry.pruned, 1);
+    assert.ok(existsSync(old.file), "a dry run never deletes");
+    const pruned = pruneRawXml(db, { now: OPEN, rawDir });
+    assert.equal(pruned.pruned, 1);
+    assert.ok(!existsSync(old.file));
+
+    const recent = await ingestRaw(db, rawDir, { accession: "0000000010-26-000071" });
+    const kept = pruneRawXml(db, { now: OPEN, rawDir });
+    assert.equal(kept.pruned, 0, "the new document is younger than the retention window");
+    assert.ok(existsSync(recent.file));
+  } finally {
+    db.close();
+    rmSync(rawDir, { recursive: true, force: true });
+  }
+});
+
+test("llms.txt and the API page explain live mode, the ledger and retention", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const app = await serve(db);
+  try {
+    const llms = await app.call("/llms.txt");
+    assert.equal(llms.status, 200);
+    assert.match(llms.text, /demo: false/);
+    assert.match(llms.text, /\/api\/v1\/ledger/);
+    assert.match(llms.text, /90 days/);
+    assert.match(llms.text, /calibration/i);
+    assert.match(llms.text, /never open a forward-ledger cohort/);
+
+    const page = await app.call("/views/api-docs.js");
+    assert.equal(page.status, 200);
+    assert.match(page.text, /Live mode and the ledger/);
+    assert.match(page.text, /\/api\/v1\/ledger/);
+
+    const schema = await app.call("/openapi.json");
+    assert.equal(schema.status, 200);
+    assert.ok(schema.json.paths["/api/v1/ledger"]);
+    assert.ok(schema.json.paths["/api/v1/ledger/cohorts"]);
+    assert.ok(schema.json.components.schemas.LedgerReport);
+  } finally {
+    await app.close();
     db.close();
   }
 });

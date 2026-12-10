@@ -171,7 +171,8 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   original_submission_date TEXT,
   superseded_by TEXT,
   amendment_of TEXT,
-  deleted_at TEXT
+  deleted_at TEXT,
+  raw_pruned_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC);
 

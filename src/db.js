@@ -38,7 +38,8 @@ const INBOX_COLUMNS = {
   document_url: "TEXT",
   period_of_report: "TEXT",
   original_submission_date: "TEXT",
-  deleted_at: "TEXT"
+  deleted_at: "TEXT",
+  raw_pruned_at: "TEXT"
 };
 
 // Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so

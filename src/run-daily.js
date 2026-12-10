@@ -14,6 +14,7 @@ import { recordDeletedFiling, storeFiling } from "./filings.js";
 import { runLedgerDay } from "./ledger-run.js";
 import { etDate, marketClosedReason } from "./market-calendar.js";
 import { priceLedgerDay } from "./prices.js";
+import { pruneRawXml } from "./retention.js";
 import {
   advanceIngestCursor,
   dataMeta,
@@ -40,6 +41,7 @@ function reportBase(runId, dryRun) {
     signals_stored: 0,
     rejects: 0,
     deletions: 0,
+    pruned_raw: 0,
     would_fetch: [],
     errors: []
   };
@@ -210,9 +212,20 @@ export async function runDaily(db, {
     }
   }
 
+  // Raw XML ages out after the retention window, but only once no open pick or cohort cites it.
+  // A retention failure is reported and never counted as an issuer failure.
+  if (!dryRun && dataMeta(db).demo === false) {
+    try {
+      report.pruned_raw = pruneRawXml(db, { now, rawDir }).pruned;
+      if (report.pruned_raw) log(`Pruned ${report.pruned_raw} raw XML document(s) past retention.`);
+    } catch (err) {
+      report.errors.push({ cik: "retention", ticker: null, message: `Raw XML prune failed: ${err.message}` });
+    }
+  }
+
   // A ledger failure is reported but never counted as an issuer failure: the ingest itself may
   // still have been complete.
-  const issuerErrors = report.errors.filter((error) => error.cik !== "ledger").length;
+  const issuerErrors = report.errors.filter((error) => error.cik !== "ledger" && error.cik !== "retention").length;
   const failed = issuerErrors > 0 && issuerErrors === report.issuers_polled;
   const errorText = report.errors.length
     ? report.errors.map((e) => `${e.ticker ?? "issuer"} (${e.cik}): ${e.message}`).join("; ").slice(0, 2000)

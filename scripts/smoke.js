@@ -22,6 +22,8 @@ try {
     ["GET", "/api/v1/signals?lens=positioning"],
     ["GET", "/api/v1/filings"],
     ["GET", "/api/v1/ingest/status"],
+    ["GET", "/api/v1/ledger"],
+    ["GET", "/api/v1/ledger/cohorts"],
     ["GET", "/api/v1/calibration"]
   ];
   for (const [method, path] of checks) {
