@@ -1,11 +1,11 @@
-import { METHODOLOGY_VERSION } from "../config.js";
 import { buildDossier } from "../dossier.js";
-import { isWatched, issuerSignalGroups, listActors } from "../repo.js";
+import { dataMeta, isWatched, issuerSignalGroups, listActors } from "../repo.js";
 import { rankIssuers } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
 
 export function register(router) {
   router.get("/api/v1/issuers", ({ db, res, url }) => {
+    const data = dataMeta(db);
     const q = parseQuery(url);
     const actors = listActors(db, { limit: 100 });
     let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date());
@@ -23,20 +23,19 @@ export function register(router) {
         watched: isWatched(db, issuer.ticker)
       })),
       total: ranked.length,
-      demo: true,
-      methodology_version: METHODOLOGY_VERSION
+      ...data
     });
   });
 
   router.get("/api/v1/issuers/:ticker", ({ db, res, params }) => {
     const dossier = buildDossier(db, params.ticker);
-    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the demo universe.`);
+    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the universe.`);
     sendJson(res, 200, dossier);
   });
 
   router.get("/api/v1/issuers/:ticker/brief", ({ db, res, params }) => {
     const dossier = buildDossier(db, params.ticker);
-    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the demo universe.`);
+    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the universe.`);
     sendJson(res, 200, dossier.brief);
   });
 }

@@ -1,4 +1,4 @@
-import { addWatch, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, watchlist } from "../repo.js";
+import { addWatch, dataMeta, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, watchlist } from "../repo.js";
 import { scoreIssuer } from "../scoring.js";
 import { sendJson, sendError, readJson } from "../http.js";
 
@@ -18,7 +18,7 @@ export function register(router) {
         confidence: score.confidence, reasons: score.reasons
       });
     }
-    sendJson(res, 200, { items, count: items.length, demo: true });
+    sendJson(res, 200, { ...dataMeta(db), items, count: items.length });
   });
 
   router.post("/api/v1/watchlist", async ({ db, res, req }) => {
@@ -30,7 +30,7 @@ export function register(router) {
     if (!issuer) return sendError(res, 404, "issuer_not_found", `No issuer ${ticker}.`);
     const note = body.note ? String(body.note).slice(0, 200) : null;
     addWatch(db, ticker, note, new Date().toISOString());
-    sendJson(res, 201, { ticker, watched: true, note });
+    sendJson(res, 201, { ...dataMeta(db), ticker, watched: true, note });
   });
 
   router.del("/api/v1/watchlist/:ticker", ({ db, res, params }) => {

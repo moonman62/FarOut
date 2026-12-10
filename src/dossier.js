@@ -1,7 +1,7 @@
 // Dossier and agent-brief assembly. All text here is sourced or explicitly hedged.
 
 import { METHODOLOGY_VERSION, APP_NAME } from "./config.js";
-import { listActors, listNotes, isWatched, priceHistory, getIssuer, signalsForIssuer } from "./repo.js";
+import { dataMeta, listActors, listNotes, isWatched, priceHistory, getIssuer, signalsForIssuer } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
@@ -28,6 +28,7 @@ function enrich(signal, actorById, issuer, now) {
 export function buildDossier(db, ticker, now = new Date()) {
   const issuer = getIssuer(db, ticker);
   if (!issuer) return null;
+  const meta = dataMeta(db);
 
   const actors = listActors(db, { limit: 100 });
   const actorById = new Map(actors.map((a) => [a.id, a]));
@@ -39,10 +40,11 @@ export function buildDossier(db, ticker, now = new Date()) {
   const notes = listNotes(db, issuer.ticker);
   const history = priceHistory(db, issuer.ticker, 40);
 
-  const brief = buildBrief({ db, issuer, score, signals, counters, notes, now });
+  const brief = buildBrief({ db, issuer, score, signals, counters, notes, now, meta });
 
   return {
     ...issuer,
+    ...meta,
     watched: isWatched(db, issuer.ticker),
     score,
     signals,
@@ -57,11 +59,11 @@ export function buildDossier(db, ticker, now = new Date()) {
     median_lag_days: median(signals.map((s) => s.evidence.lag_days)),
     primary_sources: signals.filter((s) => s.provenance_quality >= 0.85).length,
     brief,
-    methodology_version: METHODOLOGY_VERSION
+    methodology_version: meta.methodology_version
   };
 }
 
-export function buildBrief({ issuer, score, signals, counters, now }) {
+export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION } }) {
   const ranked = [...signals].sort(byWeight).slice(0, 6);
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
@@ -79,8 +81,12 @@ export function buildBrief({ issuer, score, signals, counters, now }) {
   if (weak) unknowns.push(`${weak} signal(s) rely on below-filing-grade provenance.`);
   if ((score.components.crowding ?? 0) >= 0.55) unknowns.push(`Crowding is ${Math.round(score.components.crowding * 100)}%; consensus may already price part of this.`);
   if (score.components.corroborating_actors < 2) unknowns.push("No second independent actor; this could be idiosyncratic.");
-  unknowns.push("Actor alpha is seeded fixture history, not a live measured track record.");
-  unknowns.push("Demo data: synthetic events on real tickers.");
+  if (meta.demo) {
+    unknowns.push("Actor alpha is seeded fixture history, not a live measured track record.");
+    unknowns.push("Demo data: synthetic events on real tickers.");
+  } else {
+    unknowns.push("Actor alpha is shrunk toward a role prior and is thin until cohorts accumulate.");
+  }
 
   const questions = [
     score.direction === "bullish" ? "Has the bullish drift already happened since first disclosure?" : "Has the bearish drift already happened since first disclosure?",
@@ -114,9 +120,13 @@ export function buildBrief({ issuer, score, signals, counters, now }) {
       provenance_quality: s.provenance_quality
     })),
     reasons: score.reasons,
-    methodology_version: METHODOLOGY_VERSION,
-    demo: true,
-    disclaimer: `${APP_NAME} assists research. Synthetic demo events; not investment advice.`
+    methodology_version: meta.methodology_version,
+    demo: meta.demo,
+    source: meta.source,
+    as_of: meta.as_of,
+    disclaimer: meta.demo
+      ? `${APP_NAME} assists research. Synthetic demo events; not investment advice.`
+      : `${APP_NAME} assists research. Live EDGAR filings; verify the primary document. Not investment advice.`
   };
 }
 

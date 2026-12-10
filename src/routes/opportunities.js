@@ -1,10 +1,10 @@
-import { METHODOLOGY_VERSION } from "../config.js";
-import { issuerSignalGroups, listActors, isWatched, topSignalTitle } from "../repo.js";
+import { dataMeta, issuerSignalGroups, listActors, isWatched, topSignalTitle } from "../repo.js";
 import { rankIssuers } from "../scoring.js";
 import { sendJson, intParam, parseQuery } from "../http.js";
 
 export function register(router) {
   router.get("/api/v1/opportunities", ({ db, res, url }) => {
+    const data = dataMeta(db);
     const q = parseQuery(url);
     const actors = listActors(db, { limit: 100 });
     let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date());
@@ -40,9 +40,9 @@ export function register(router) {
       reasons: score.reasons,
       priced_since: score.priced_since,
       watched: isWatched(db, issuer.ticker),
-      methodology_version: METHODOLOGY_VERSION
+      methodology_version: data.methodology_version
     }));
-    sendJson(res, 200, { items, total, limit, offset, methodology_version: METHODOLOGY_VERSION, demo: true, generated_at: new Date().toISOString() });
+    sendJson(res, 200, { ...data, items, total, limit, offset, generated_at: new Date().toISOString() });
   });
 }
 

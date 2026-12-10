@@ -1,10 +1,10 @@
-import { addNote, deleteNote, getIssuer, listNotes } from "../repo.js";
+import { addNote, dataMeta, deleteNote, getIssuer, listNotes } from "../repo.js";
 import { sendJson, sendError, readJson } from "../http.js";
 
 export function register(router) {
   router.get("/api/v1/issuers/:ticker/notes", ({ db, res, params }) => {
     if (!getIssuer(db, params.ticker)) return sendError(res, 404, "issuer_not_found", "No such issuer.");
-    sendJson(res, 200, { items: listNotes(db, params.ticker) });
+    sendJson(res, 200, { ...dataMeta(db), items: listNotes(db, params.ticker) });
   });
 
   router.post("/api/v1/notes", async ({ db, res, req }) => {
@@ -24,7 +24,7 @@ export function register(router) {
       ticker, body: text, author: String(body.author ?? "desk").slice(0, 40),
       source_url: sourceUrl, confidence, created_at: new Date().toISOString()
     });
-    sendJson(res, 201, note);
+    sendJson(res, 201, { ...note, ...dataMeta(db) });
   });
 
   router.del("/api/v1/notes/:id", ({ db, res, params }) => {

@@ -2,7 +2,7 @@
 // Usage: pnpm seed  |  import { seed } from "./scripts/seed.js"
 
 import { openDb, getMeta, setMeta, transaction } from "../src/db.js";
-import { DB_PATH, KINDS, LENSES, METHODOLOGY_VERSION } from "../src/config.js";
+import { DEMO_DB_PATH, KINDS, LENSES, METHODOLOGY_VERSION } from "../src/config.js";
 import { fileURLToPath } from "node:url";
 
 const SEED = 20261210;
@@ -312,6 +312,8 @@ export function seed(db, { now = NOW } = {}) {
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('signals','notes','alerts')");
 
     setMeta(db, "demo", "true");
+    setMeta(db, "source", "demo");
+    setMeta(db, "as_of", now.toISOString());
     setMeta(db, "seeded_at", now.toISOString());
     setMeta(db, "methodology_version", METHODOLOGY_VERSION);
     setMeta(db, "universe_note", "Synthetic events on real tickers. Not investment advice.");
@@ -395,17 +397,19 @@ export function seed(db, { now = NOW } = {}) {
           crowding: entry.crowd,
           price_at_disclosure: issuer._closes[idx],
           cluster_key: entry.cluster ?? null,
-          status: entry.status ?? "open"
+          status: entry.status ?? "open",
+          source: "demo",
+          as_of: now.toISOString()
         };
         validate(signal);
         try {
         db.prepare(`INSERT INTO signals(external_id,ticker,actor_id,lens,kind,direction,title,detail,strength,informed_at,observed_at,
-            source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+            source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status,source,as_of)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
           signal.external_id, signal.ticker, signal.actor_id, signal.lens, signal.kind, signal.direction, signal.title,
           signal.detail, signal.strength, signal.informed_at, signal.observed_at, signal.source_kind, signal.source_ref,
           signal.source_url, signal.excerpt, signal.provenance_quality, signal.crowding, signal.price_at_disclosure,
-          signal.cluster_key, signal.status
+          signal.cluster_key, signal.status, signal.source, signal.as_of
         );
         } catch (err) {
           console.error("insert failed", signal.external_id, signal.ticker, signal.actor_id,
@@ -458,7 +462,7 @@ export function validate(signal) {
   return true;
 }
 
-export function run({ dbPath = DB_PATH } = {}) {
+export function run({ dbPath = process.env.FAROUT_DB || DEMO_DB_PATH } = {}) {
   const db = openDb(dbPath);
   const before = getMeta(db, "seeded_at");
   const count = seed(db);
