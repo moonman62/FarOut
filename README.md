@@ -73,7 +73,11 @@ The nightly task logs to a rotating `data/logs/ingest.log`; the desk rail shows 
 health. `docs/RUNBOOK.md` covers throttle recovery, rejections, unpriced days, `partial` nights,
 the success verdict and stopping the task.
 
-![Opportunities](shots/dashboard.png)
+Live desk from a real three-name acceptance run (2026-12-09):
+
+![Live opportunities](shots/v02-live-dashboard.png)
+
+![Live ledger](shots/v02-live-ledger.png)
 
 ## What is here
 
@@ -111,7 +115,7 @@ curl -s "http://127.0.0.1:8787/api/v1/issuers/VST/brief" -H "X-API-Key: $KEY" | 
 
 Full contract: `docs/API.md`, `/openapi.json`, `/llms.txt`. Auth is the local key; bootstrap is loopback-only. Rate limit 120/min.
 
-![Issuer dossier](shots/issuer.png)
+![Live issuer dossier](shots/v02-live-issuer.png)
 
 ## Layout
 

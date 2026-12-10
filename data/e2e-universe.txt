@@ -1,0 +1,4 @@
+﻿# tiny e2e
+NVDA|information technology
+VST|utilities
+WAL|financials
