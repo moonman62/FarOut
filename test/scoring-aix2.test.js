@@ -243,6 +243,14 @@ test("a zero transaction price with no resolved close is unpriced", () => {
   assert.equal(isPriced(zero), false);
 });
 
+test("with no current close the drift is neutral rather than a fake loss", () => {
+  const scored = scoreSignal(signal(), actor(), NOW, 0, opts());
+  assert.equal(scored.components.priced, true);
+  assert.equal(scored.components.realized, 0);
+  assert.equal(scored.components.drift_ratio, 0);
+  assert.equal(scored.components.crowding, 0.1);
+});
+
 /* ------------------------------------------------------------- issuance */
 
 test("only priced signals reach AIX and unpriced ones stay in history", () => {

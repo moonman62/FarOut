@@ -275,8 +275,10 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
   // resolved, and an unpriced signal earns no weight even before the issuer filter runs.
   const priced = live ? isPriced(signal) : priceNow > 0 && signal.price_at_disclosure > 0;
   const entry = entryPrice(signal);
-  const realized = priced && entry ? directionSign(signal.direction) * (Number(priceNow) / entry - 1) : 0;
-  const driftRatio = priced && expected > 0 ? realized / expected : 0;
+  // Without a current close there is no observed drift; neutral beats a fake −100%.
+  const hasNow = Number(priceNow) > 0;
+  const realized = priced && entry && hasNow ? directionSign(signal.direction) * (Number(priceNow) / entry - 1) : 0;
+  const driftRatio = priced && hasNow && expected > 0 ? realized / expected : 0;
   const edgeRemaining = priced ? clamp(1 - realized / expected, 0, 1) : 0.5;
   const repeats = live ? sameDirectionFilings(signal, peers, "repeat") : 1;
   const crowding = live ? inferCrowding({ driftRatio, repeatFilings: repeats }) : signal.crowding;
