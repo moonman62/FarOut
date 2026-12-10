@@ -9,6 +9,8 @@ const TYPES = {
   ".png": "image/png",
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
+  ".ttf": "font/ttf",
+  ".woff2": "font/woff2",
   ".ico": "image/x-icon"
 };
 

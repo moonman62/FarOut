@@ -1,4 +1,4 @@
-import { el, fmt, dirLabel, dataTable, detailBlock } from "../ui.js";
+import { el, fmt, arrow, dataTable, detailBlock } from "../ui.js";
 
 function unpriced(signal) {
   return signal.components?.priced === false || signal.priced === false;
@@ -17,12 +17,12 @@ export function signalDetail(signal) {
   const components = signal.components ?? {};
   const crowding = components.crowding ?? signal.crowding;
   return detailBlock(
-    el("div", {}, "Source: ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind)),
-    el("blockquote", {}, `“${signal.excerpt}”`),
-    el("div", {}, `Informed ${fmt.dateFull(signal.informed_at)} · observed ${fmt.dateFull(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${crowding == null ? "—" : `${Math.round(crowding * 100)}%`}`),
-    el("div", {}, `Signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`),
-    ...(signal.reasons ?? []).map((reason) => el("div", {}, reason))
-  );
+    el("div", {}, "source ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
+      signal.accession ?? signal.source_ref ?? signal.source_kind)),
+    el("blockquote", { class: "excerpt" }, `“${signal.excerpt}”`),
+    el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${crowding == null ? "—" : `${Math.round(crowding * 100)}%`}`),
+    el("div", {}, `signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`),
+    ...(signal.reasons ?? []).map((reason) => el("div", {}, reason)));
 }
 
 /** One table row plus its hidden provenance row. */
@@ -33,36 +33,41 @@ export function signalRow(signal, { showTicker = true } = {}) {
   const strength = components.strength ?? signal.strength;
   const edge = evidence.edge_remaining;
   const cells = [
-    el("div", {}, fmt.date(signal.observed_at), el("div", { class: "sub" }, evidence.age_days != null ? fmt.ago(evidence.age_days) : "")),
-    showTicker ? el("a", { class: "ticker", href: `#/issuer/${encodeURIComponent(signal.ticker)}` }, signal.ticker) : null,
-    el("div", {}, signal.title, el("div", { class: "sub" }, signal.detail)),
-    dirLabel(signal.direction),
+    el("div", {}, fmt.date(signal.observed_at),
+      el("div", { class: "sub" }, evidence.age_days != null ? fmt.ago(evidence.age_days) : "")),
+    showTicker ? el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(signal.ticker)}` }, signal.ticker) : null,
+    el("div", {},
+      el("div", { class: "evidence-title" }, signal.title),
+      el("div", { class: "evidence-detail" }, signal.detail)),
+    el("span", {}, arrow(signal.direction)),
     `${strength}/5`,
     `${signal.lag_days}d`,
     edge == null ? "—" : `${Math.round(edge * 100)}%`,
     signal.actor
-      ? el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name, signal.actor.alpha != null ? ` · α${signal.actor.alpha.toFixed(2)}` : "")
+      ? el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name,
+        signal.actor.alpha != null ? ` · α${signal.actor.alpha.toFixed(2)}` : "")
       : "—",
-    el("div", { class: "sub" },
+    el("div", {},
       crowding == null ? "" : `${Math.round(crowding * 100)}% public`,
-      unpriced(signal) ? el("div", { class: "positive" }, "unpriced") : null)
+      unpriced(signal) ? el("div", { class: "up" }, "unpriced") : null)
   ];
-  if (!showTicker) cells.splice(1, 1);
-  return { cells, detail: signalDetail(signal) };
+  const cellClass = ["", "", "", "", "num", "num", "num", "", "num"];
+  if (!showTicker) { cells.splice(1, 1); cellClass.splice(1, 1); }
+  return { cells, cellClass, detail: signalDetail(signal) };
 }
 
 export function signalTable(caption, signals, opts = {}) {
   const showTicker = opts.showTicker !== false;
   const columns = [
-    { label: "Observed" },
-    ...(showTicker ? [{ label: "Ticker" }] : []),
-    { label: "Signal" },
-    { label: "Direction" },
-    { label: "Strength", numeric: true },
-    { label: "Lag", numeric: true },
-    { label: "Edge left", numeric: true },
-    { label: "Actor" },
-    { label: "Public", numeric: true }
+    { label: "observed" },
+    ...(showTicker ? [{ label: "ticker" }] : []),
+    { label: "signal" },
+    { label: "direction" },
+    { label: "strength", class: "num" },
+    { label: "lag", class: "num" },
+    { label: "edge left", class: "num" },
+    { label: "actor" },
+    { label: "public", class: "num" }
   ];
-  return dataTable(caption, columns, signals.map((signal) => signalRow(signal, { showTicker })), { expandLabel: "Provenance" });
+  return dataTable(caption, columns, signals.map((signal) => signalRow(signal, { showTicker })), { expandLabel: "provenance" });
 }

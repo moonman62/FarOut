@@ -1,8 +1,9 @@
-import { el, pageHead } from "../ui.js";
+import { el } from "../ui.js";
 
 export async function renderMethodology(ctx) {
   const meta = ctx.meta;
   const halfLives = meta.kinds.map((k) => [k.label, k.half_life_days, k.lens]);
+  ctx.setCount(`model ${meta.methodology_version}`);
 
   const p = (...nodes) => el("p", {}, ...nodes);
   const h2 = (text) => el("h2", {}, text);
@@ -10,11 +11,10 @@ export async function renderMethodology(ctx) {
   const code = (text) => el("code", {}, text);
 
   return el("div", {},
-    pageHead({
-      eyebrow: `Model ${meta.methodology_version}`,
-      title: "The index, in the open.",
-      standfirst: "AIX answers one question: how much credible, still-unexploited asymmetry exists in this issuer right now? It is comparative, bounded and fully reported."
-    }),
+    el("div", { class: "ledger-meta" },
+      el("span", {}, "model ", meta.methodology_version),
+      el("span", {}, "source ", meta.source),
+      el("span", {}, "as of ", meta.as_of ?? "awaiting first ingest")),
     el("div", { class: "prose" },
       h2("Per-signal weight"),
       p("Every signal first earns a quality, then decays."),
@@ -58,7 +58,5 @@ export async function renderMethodology(ctx) {
         el("li", {}, "Scores compare within this universe only.")),
       p("The full weight table lives in ", code("src/config.js"), "; the prose here is generated from the same constants you see at runtime."),
       el("p", { class: "meta-tail" }, "Methodology version: ", meta.methodology_version,
-        " · source: ", meta.source, " · as of: ", meta.as_of ?? "awaiting first ingest")
-    )
-  );
+        " · source: ", meta.source, " · as of: ", meta.as_of ?? "awaiting first ingest")));
 }

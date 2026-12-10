@@ -194,8 +194,8 @@ test("the SPA serves the filings inbox page and route", async () => {
     assert.match(source, /Filings/);
 
     const text = await (await fetch(`${base}/views/filings.js`)).text();
-    assert.match(text, /Amends /);
-    assert.match(text, /Superseded by /);
+    assert.match(text, /amends /);
+    assert.match(text, /superseded by /);
     assert.match(text, /superseded_by/);
   } finally {
     await stop(server, db);
