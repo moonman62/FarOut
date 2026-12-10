@@ -1,0 +1,173 @@
+// Filing inbox and store. Every fetched accession is recorded exactly once with its parse state;
+// a parse failure is a typed rejection, never a crash. Signals are written through repo.ingestSignal
+// so a rerun is idempotent. Ticket 04 calls storeFiling from discovery; ticket 05 extends it with
+// amendment supersession and 403/404 deletion tolerance.
+
+import { ownerActorId, parseForm4 } from "./form4.js";
+import { ingestSignal } from "./repo.js";
+import { transaction } from "./db.js";
+
+const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
+
+const DOCUMENT_BASE = "https://www.sec.gov/Archives/edgar/data";
+
+function directoryUrl(cik, accession) {
+  return `${DOCUMENT_BASE}/${Number(cik)}/${String(accession).replace(/-/g, "")}/`;
+}
+
+/** Keep the issuer row alive without clobbering anything a universe refresh already wrote. */
+function ensureIssuer(db, { ticker, name, cik }) {
+  db.prepare(`
+    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
+      price, price_5d_ago, description)
+    VALUES(?, ?, 'Unknown', 'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
+    ON CONFLICT(ticker) DO NOTHING`)
+    .run(ticker, name || ticker, cik);
+}
+
+/** One actor per reporting-owner CIK; role and issuer stay on the signal and the role table. */
+function ensureActor(db, owner, issuerCik, issuerName, at) {
+  const id = ownerActorId(owner);
+  db.prepare(`
+    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
+    VALUES(?, ?, 'insider', ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live Form 4.')
+    ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
+    .run(id, owner.name, owner.role, issuerName ?? null);
+
+  if (owner.cik) {
+    db.prepare(`
+      INSERT INTO actor_roles(actor_cik, issuer_cik, role, first_seen_at, last_seen_at)
+      VALUES(?, ?, ?, ?, ?)
+      ON CONFLICT(actor_cik, issuer_cik, role) DO UPDATE SET last_seen_at = excluded.last_seen_at`)
+      .run(owner.cik, padCik(issuerCik), owner.role, at, at);
+  }
+  return id;
+}
+
+/** Every owner is retained; the parser links only the first (lead) owner to its signal. */
+function ensureActors(db, owners, issuerCik, issuerName, at) {
+  for (const owner of owners) ensureActor(db, owner, issuerCik, issuerName, at);
+}
+
+function upsertInbox(db, filing, state, extra = {}) {
+  const fetchedAt = filing.fetchedAt;
+  db.prepare(`
+    INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
+      reject_reason, note, raw_path, document_url, amendment_of)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(accession) DO UPDATE SET
+      cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
+      form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
+      state = excluded.state, reject_reason = excluded.reject_reason, note = excluded.note,
+      raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
+      document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
+      amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
+    .run(
+      filing.accession.trim(), padCik(filing.cik), filing.ticker ?? null, filing.formType ?? "4",
+      filing.filedAt ?? null, fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
+      filing.rawPath ?? null, filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession),
+      extra.amendmentOf ?? null
+    );
+}
+
+/**
+ * Record one fetched filing and, when it parses, its signals.
+ *
+ * @param {import("node:sqlite").DatabaseSync} db
+ * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
+ *          fetchedAt:string, rawXml:string|null, rawPath?:string, sourceUrl?:string,
+ *          rawDocumentName?:string}} filing
+ * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
+ *           amendment_of:string|null}}
+ */
+export function storeFiling(db, filing) {
+  return transaction(db, () => {
+    const accession = String(filing.accession ?? "").trim();
+    if (!accession) throw new Error("storeFiling needs an accession.");
+    if (!filing.fetchedAt) throw new Error("storeFiling needs a fetchedAt timestamp.");
+
+    const parsed = parseForm4(filing.rawXml, {
+      accession,
+      acceptanceAt: filing.filedAt,
+      issuerCik: filing.cik,
+      ticker: filing.ticker,
+      rawPath: filing.rawPath,
+      sourceUrl: filing.sourceUrl,
+      rawDocumentName: filing.rawDocumentName
+    });
+
+    const base = { ...filing, accession };
+    upsertInbox(db, base, parsed.ok ? "parsed" : "rejected", {
+      rejectReason: parsed.ok ? null : parsed.rejection.message,
+      note: parsed.ok && parsed.warnings.length ? parsed.warnings.map((w) => w.message).join(" ") : null,
+      amendmentOf: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
+    });
+
+    if (!parsed.ok) {
+      return { state: "rejected", rejection: parsed.rejection, warnings: [], row_keys: [], amendment_of: null };
+    }
+
+    const { filing: document, signals } = parsed;
+    ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
+    ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
+
+    for (const signal of signals) {
+      // parseForm4's serialized owner ids match ensureActor's ids; only the lead is linked.
+      signal.actor_id = ownerActorId(document.owners[0]);
+      ingestSignal(db, signal);
+    }
+
+    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
+    return {
+      state: "parsed",
+      rejection: null,
+      warnings: parsed.warnings,
+      row_keys: signals.map((s) => s.row_key),
+      amendment_of: document.dateOfOriginalSubmission
+    };
+  });
+}
+
+function mapInbox(row) {
+  return {
+    id: row.id,
+    accession: row.accession,
+    cik: row.cik,
+    ticker: row.ticker,
+    form_type: row.form_type,
+    filed_at: row.filed_at,
+    fetched_at: row.fetched_at,
+    state: row.state,
+    reject_reason: row.reject_reason,
+    note: row.note,
+    raw_path: row.raw_path,
+    amendment_of: row.amendment_of,
+    superseded_by: row.superseded_by,
+    provenance_url: row.document_url ?? directoryUrl(row.cik, row.accession)
+  };
+}
+
+export function listFilings(db, { state, ticker, limit = 50, offset = 0 } = {}) {
+  const where = [];
+  const params = [];
+  if (state) { where.push("state = ?"); params.push(state); }
+  if (ticker) { where.push("ticker = ?"); params.push(String(ticker).toUpperCase()); }
+  return db.prepare(`
+    SELECT * FROM filings_inbox ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    ORDER BY fetched_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset)
+    .map(mapInbox);
+}
+
+export function filingCounts(db) {
+  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
+  for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
+    if (row.state in counts) counts[row.state] = row.n;
+  }
+  return counts;
+}
+
+export function getFiling(db, accession) {
+  const row = db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession);
+  return row ? mapInbox(row) : null;
+}

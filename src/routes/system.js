@@ -69,7 +69,7 @@ Read this first:
 
 For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast.
 
-Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes}. Writes are JSON.
+Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings}. Writes are JSON.
 `;
 }
 
@@ -117,7 +117,19 @@ function openapi() {
       "/api/v1/alerts": { get: { summary: "Watchlist alerts", responses: { ...ok({ type: "object" }), 401: err } } },
       "/api/v1/alerts/read": { post: { summary: "Mark alerts read", responses: { ...ok({ type: "object" }), 401: err } } },
       "/api/v1/notes": { post: { summary: "Add a desk note", responses: { 201: { description: "Created" }, 400: err } } },
-      "/api/v1/notes/{id}": { delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 204: { description: "Deleted" }, 404: err } } }
+      "/api/v1/notes/{id}": { delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 204: { description: "Deleted" }, 404: err } } },
+      "/api/v1/filings": {
+        get: {
+          summary: "Filing inbox with parse state and rejection reasons",
+          parameters: [
+            { name: "state", in: "query", schema: { enum: ["fetched", "parsed", "rejected", "superseded", "deleted"] } },
+            { name: "ticker", in: "query", schema: { type: "string" } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 100 } },
+            { name: "offset", in: "query", schema: { type: "integer" } }
+          ],
+          responses: { ...ok({ type: "object" }), 401: err }
+        }
+      }
     },
     components: {
       securitySchemes: { ApiKey: { type: "apiKey", in: "header", name: "X-API-Key" } },

@@ -19,7 +19,8 @@ try {
     ["GET", "/api/v1/meta"],
     ["GET", "/api/v1/opportunities?min_aix=58"],
     ["GET", "/api/v1/issuers/VST/brief"],
-    ["GET", "/api/v1/signals?lens=positioning"]
+    ["GET", "/api/v1/signals?lens=positioning"],
+    ["GET", "/api/v1/filings"]
   ];
   for (const [method, path] of checks) {
     const res = await fetch(base + path, { method, headers });

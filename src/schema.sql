@@ -145,7 +145,9 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   fetched_at TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','rejected','superseded','deleted')),
   reject_reason TEXT,
+  note TEXT,
   raw_path TEXT,
+  document_url TEXT,
   superseded_by TEXT,
   amendment_of TEXT
 );

@@ -21,6 +21,12 @@ const SIGNAL_COLUMNS = {
   raw_path: "TEXT"
 };
 
+// Columns added to the inbox after ticket 03 drafted it.
+const INBOX_COLUMNS = {
+  note: "TEXT",
+  document_url: "TEXT"
+};
+
 function addMissingColumns(db) {
   const have = new Set(db.prepare("PRAGMA table_info(signals)").all().map((row) => row.name));
   for (const [column, ddl] of Object.entries(SIGNAL_COLUMNS)) {
@@ -29,6 +35,12 @@ function addMissingColumns(db) {
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
+
+  const inboxHave = new Set(db.prepare("PRAGMA table_info(filings_inbox)").all().map((row) => row.name));
+  for (const [column, ddl] of Object.entries(INBOX_COLUMNS)) {
+    if (inboxHave.has(column)) continue;
+    db.exec(`ALTER TABLE filings_inbox ADD COLUMN ${column} ${ddl}`);
+  }
 }
 
 function initMetadata(db, mode) {
