@@ -1,5 +1,5 @@
 import { api } from "../api.js";
-import { el, mount, empty, aixDial, tierBadge, dirChip, toast } from "../ui.js";
+import { el, mount, empty, liveEmpty, aixDial, tierBadge, dirChip, toast } from "../ui.js";
 
 export async function renderWatchlist(ctx) {
   const head = el("div", { class: "page-head" },
@@ -14,8 +14,12 @@ export async function renderWatchlist(ctx) {
   async function load() {
     const data = await api.watchlist();
     mount(list);
-    if (!data.items.length) return mount(list, empty("Nothing tracked yet", "Open an opportunity and use “Track issuer”.",
-      el("a", { class: "btn", href: "#/opportunities" }, "Browse opportunities")));
+    if (!data.items.length) {
+      return mount(list, ctx.meta.empty
+        ? liveEmpty(ctx.meta, "Nothing to watch yet")
+        : empty("Nothing tracked yet", "Open an opportunity and use “Track issuer”.",
+          el("a", { class: "btn", href: "#/opportunities" }, "Browse opportunities")));
+    }
     const rows = el("div", { class: "list" });
     for (const item of data.items) {
       rows.append(el("div", { class: "row-item" },

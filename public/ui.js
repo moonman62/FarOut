@@ -141,6 +141,11 @@ export function empty(title, body, action) {
   return el("div", { class: "empty" }, el("b", {}, title), el("p", { class: "small" }, body), action ?? null);
 }
 
+export function liveEmpty(meta, title = "The live desk is empty") {
+  return empty(title, meta.ingest_hint ?? "Run `pnpm ingest` to poll EDGAR, then reload.",
+    el("a", { class: "btn", href: "#/methodology" }, "Read the live method"));
+}
+
 export function skeletonCards(count = 6) {
   return el("div", { class: "grid opp-grid" }, Array.from({ length: count }, () => el("div", { class: "skeleton", style: { height: "190px" } })));
 }
@@ -160,11 +165,13 @@ export async function copy(text, label = "Copied") {
   }
 }
 
-export function footer() {
+export function footer(meta = { demo: true }) {
   return el("footer", { class: "footer" },
     el("span", {}, "FarOut · asymmetry desk"),
     el("span", {}, "AIX is a comparative research score, not a forecast."),
-    el("span", {}, "Demo data: synthetic events on real tickers."),
+    meta.demo
+      ? el("span", {}, "Demo data: synthetic events on real tickers.")
+      : el("span", {}, "Live EDGAR Form 4 filings. Verify the primary document."),
     el("a", { href: "#/methodology" }, "Methodology")
   );
 }

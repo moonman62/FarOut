@@ -1,15 +1,52 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
 
 const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
-export function openDb(path = ":memory:") {
+// Columns added after v0.1. Existing demo databases get them on next open.
+const SIGNAL_COLUMNS = {
+  source: "TEXT NOT NULL DEFAULT 'demo' CHECK (source IN ('demo','live'))",
+  as_of: "TEXT",
+  superseded_by: "TEXT",
+  row_key: "TEXT",
+  co_owner_json: "TEXT NOT NULL DEFAULT '[]'",
+  accession: "TEXT",
+  table: "TEXT",
+  row_index: "INTEGER",
+  document_type: "TEXT",
+  plan_flag: "INTEGER NOT NULL DEFAULT 0",
+  timeliness: "TEXT",
+  raw_path: "TEXT"
+};
+
+function addMissingColumns(db) {
+  const have = new Set(db.prepare("PRAGMA table_info(signals)").all().map((row) => row.name));
+  for (const [column, ddl] of Object.entries(SIGNAL_COLUMNS)) {
+    if (have.has(column)) continue;
+    db.exec(`ALTER TABLE signals ADD COLUMN ${column === "table" ? '"table"' : column} ${ddl}`);
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
+}
+
+function initMetadata(db, mode) {
+  const live = mode === "live";
+  const seed = (key, value) => db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)").run(key, value);
+  seed("demo", live ? "false" : "true");
+  seed("source", live ? "live" : "demo");
+  seed("methodology_version", live ? LIVE_METHODOLOGY_VERSION : METHODOLOGY_VERSION);
+}
+
+export function openDb(path = ":memory:", { mode = "demo" } = {}) {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(SCHEMA);
+  addMissingColumns(db);
+  initMetadata(db, mode);
   return db;
 }
 

@@ -1,10 +1,10 @@
-import { filterSignals, getSignal, listActors } from "../repo.js";
-import { METHODOLOGY_VERSION } from "../config.js";
+import { dataMeta, filterSignals, getSignal, listActors } from "../repo.js";
 import { scoreSignal } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
 
 export function register(router) {
   router.get("/api/v1/signals", ({ db, res, url }) => {
+    const data = dataMeta(db);
     const q = parseQuery(url);
     const limit = intParam(q.limit, 25, { min: 1, max: 100 });
     const offset = intParam(q.offset, 0, { min: 0, max: 10_000 });
@@ -14,7 +14,7 @@ export function register(router) {
       since: q.since, min_strength: q.min_strength, limit, offset
     });
     const items = rows.map((s) => withEvidence(s, actors));
-    sendJson(res, 200, { items, limit, offset, count: items.length, methodology_version: METHODOLOGY_VERSION, demo: true });
+    sendJson(res, 200, { ...data, items, limit, offset, count: items.length });
   });
 
   router.get("/api/v1/signals/:id", ({ db, res, params }) => {

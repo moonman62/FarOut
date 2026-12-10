@@ -88,6 +88,9 @@ button { font: inherit; color: inherit; }
   background: rgba(11, 14, 13, 0.9); backdrop-filter: blur(10px);
 }
 .demo-banner { font: 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--brass); border: 1px solid #4a3b17; background: #1b160a; padding: 6px 8px; border-radius: var(--radius); white-space: nowrap; }
+.live-banner { display: inline-flex; align-items: center; gap: 6px; font: 10.5px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--bull); border: 1px solid #2c4a3b; background: #0f1a15; padding: 6px 8px; border-radius: var(--radius); white-space: nowrap; }
+.live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bull); box-shadow: 0 0 0 3px rgba(100, 194, 149, 0.14); }
+html[data-mode="live"] .demo-flag { color: var(--bull); }
 .search-wrap { flex: 1; position: relative; max-width: 460px; }
 .search {
   width: 100%; background: var(--panel); border: 1px solid var(--line);

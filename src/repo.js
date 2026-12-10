@@ -1,5 +1,6 @@
 // All SQL lives here. Routes never compose SQL.
 
+import { METHODOLOGY_VERSION } from "./config.js";
 import { clamp } from "./scoring.js";
 
 const mapIssuer = (r) => ({
@@ -21,6 +22,13 @@ const mapSignal = (r) => ({
   source_ref: r.source_ref, source_url: r.source_url, excerpt: r.excerpt,
   provenance_quality: r.provenance_quality, crowding: r.crowding,
   price_at_disclosure: r.price_at_disclosure, cluster_key: r.cluster_key, status: r.status,
+  source: r.source ?? "demo", as_of: r.as_of ?? null,
+  demo: (r.source ?? "demo") === "demo",
+  superseded_by: r.superseded_by ?? null, row_key: r.row_key ?? null,
+  co_owner_json: r.co_owner_json ?? "[]", co_owners: JSON.parse(r.co_owner_json || "[]"),
+  accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
+  document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
+  timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
   lag_days: r.informed_at && r.observed_at
     ? Math.max(0, Math.round((Date.parse(r.observed_at) - Date.parse(r.informed_at)) / 86_400_000))
     : 0,
@@ -41,6 +49,17 @@ export function getMetaValue(db, key) {
 
 export function setMetaValue(db, key, value) {
   db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+}
+
+/** Every response's provenance comes from the selected database, never a constant. */
+export function dataMeta(db) {
+  const demo = (getMetaValue(db, "demo") ?? "true") === "true";
+  return {
+    demo,
+    source: getMetaValue(db, "source") ?? (demo ? "demo" : "live"),
+    as_of: getMetaValue(db, "as_of") || null,
+    methodology_version: getMetaValue(db, "methodology_version") ?? METHODOLOGY_VERSION
+  };
 }
 
 export function countIssuers(db) {
@@ -185,8 +204,9 @@ export function ingestSignal(db, signal) {
   db.prepare(`
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
       informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
-      crowding, price_at_disclosure, cluster_key, status)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, row_key,
+      co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure`)
@@ -194,6 +214,10 @@ export function ingestSignal(db, signal) {
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
       signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url, signal.excerpt,
-      signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null
+      signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null,
+      signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null, signal.row_key ?? null,
+      signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
+      signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
+      signal.timeliness ?? null, signal.raw_path ?? null
     );
 }

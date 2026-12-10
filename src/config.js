@@ -1,13 +1,34 @@
 // Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
 import { fileURLToPath } from "node:url";
 
+// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-2 at the DB.
 export const METHODOLOGY_VERSION = "aix-1";
+export const LIVE_METHODOLOGY_VERSION = "aix-2";
 export const APP_NAME = "FarOut";
 export const APP_TAGLINE = "Who knew before the market did.";
 
+/** `FAROUT_MODE` is `demo` by default; `live` is explicit. */
+export function modeFromEnv(raw = process.env.FAROUT_MODE) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) return "demo";
+  if (value !== "demo" && value !== "live") {
+    throw new Error(`FAROUT_MODE must be "live" or "demo", got "${raw}".`);
+  }
+  return value;
+}
+
+export function dbPathFor(mode, override = process.env.FAROUT_DB) {
+  if (override) return override;
+  return fileURLToPath(new URL(mode === "live" ? "../data/live.db" : "../data/farout.db", import.meta.url));
+}
+
+export const MODE = modeFromEnv();
+export const DEMO_DB_PATH = dbPathFor("demo", "");
+export const LIVE_DB_PATH = dbPathFor("live", "");
+export const DB_PATH = dbPathFor(MODE);
+
 export const PORT = Number(process.env.FAROUT_PORT || 8787);
 export const HOST = process.env.FAROUT_HOST || "127.0.0.1";
-export const DB_PATH = process.env.FAROUT_DB || fileURLToPath(new URL("../data/farout.db", import.meta.url));
 export const KEY_PATH = process.env.FAROUT_KEY || fileURLToPath(new URL("../data/api-key.txt", import.meta.url));
 
 export const LENSES = {

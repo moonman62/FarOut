@@ -36,7 +36,7 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
   return el("div", { class: "prose" },
     el("p", { class: "eyebrow" }, "Agent interface"),
     el("h1", { class: "display" }, "The same desk, machine-readable."),
-    el("p", {}, "Humans and agents share one contract. Every UI datum comes from these endpoints, and every response includes the methodology version. Loopback only by default."),
+    el("p", {}, "Humans and agents share one contract. Every UI datum comes from these endpoints, and every response carries `source`, `as_of` and the methodology version. Loopback only by default."),
 
     el("h2", {}, "API key"),
     el("div", { class: "api-key" }, keyOut, reveal,
@@ -62,7 +62,8 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
       el("li", {}, "Start from opportunities with ", el("code", {}, "min_aix=58"), "; do not walk the universe."),
       el("li", {}, "Read ", el("code", {}, "unknowns"), " before ", el("code", {}, "facts"), ", then cite ", el("code", {}, "provenance[].source_url"), "."),
       el("li", {}, "Re-fetch before acting. Age and price drift reduce AIX between calls."),
-      el("li", {}, "Treat ", el("code", {}, "demo: true"), " as synthetic events, not live disclosure.")),
+      el("li", {}, "Treat ", el("code", {}, "demo: true"), " as synthetic events, not live disclosure."),
+      el("li", {}, "In live mode read ", el("code", {}, "as_of"), " before trusting a score; it dates the prices behind it.")),
 
     el("p", { class: "small faint" }, "The key lives in this browser's sessionStorage only; it is never logged by the server."),
     el("div", { style: { "margin-top": "18px" } }, chip("No cloud dependency"), " ", chip("No execution"), " ", chip("JSON only"))

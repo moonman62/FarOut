@@ -1,6 +1,6 @@
-import { APP_NAME, APP_TAGLINE, KINDS, LENSES, METHODOLOGY_VERSION, TIERS, RATE_LIMIT } from "../config.js";
+import { APP_NAME, APP_TAGLINE, KINDS, LENSES, RATE_LIMIT, TIERS } from "../config.js";
 import { currentKey, isLoopback } from "../auth.js";
-import { countIssuers, countSignals, sectors } from "../repo.js";
+import { countIssuers, countSignals, dataMeta, sectors } from "../repo.js";
 import { sendJson, sendText, sendError } from "../http.js";
 
 export function register(router) {
@@ -8,20 +8,21 @@ export function register(router) {
     if (!isLoopback(req)) return sendError(res, 403, "loopback_only", "Key bootstrap is available on loopback only.");
     sendJson(res, 200, {
       api_key: currentKey(),
-      demo: true,
-      methodology_version: METHODOLOGY_VERSION,
+      ...dataMeta(db),
       seeded_at: db.prepare("SELECT value FROM meta WHERE key='seeded_at'").get()?.value ?? null
     });
   });
 
-  router.get("/health", ({ res }) => sendJson(res, 200, { ok: true }));
+  router.get("/health", ({ res, db }) => sendJson(res, 200, { ok: true, ...dataMeta(db) }));
 
   router.get("/api/v1/meta", ({ res, db }) => {
+    const data = dataMeta(db);
+    const counts = { issuers: countIssuers(db), signals: countSignals(db) };
+    const empty = data.source === "live" && counts.signals === 0;
     sendJson(res, 200, {
       app: APP_NAME,
       tagline: APP_TAGLINE,
-      demo: true,
-      methodology_version: METHODOLOGY_VERSION,
+      ...data,
       rate_limit: `${RATE_LIMIT.max}/${RATE_LIMIT.windowMs / 1000}s`,
       lenses: Object.entries(LENSES).map(([id, l]) => ({ id, ...l })),
       kinds: Object.entries(KINDS).map(([id, k]) => ({
@@ -29,27 +30,37 @@ export function register(router) {
       })),
       tiers: TIERS,
       sectors: sectors(db),
-      counts: { issuers: countIssuers(db), signals: countSignals(db) },
-      disclaimers: [
-        "Synthetic demo events on real tickers. Not investment advice.",
-        "Scores describe unexploited informed activity, not future prices.",
-        "Actor alpha is seeded history, not live performance."
-      ]
+      counts,
+      empty,
+      ingest_hint: empty
+        ? "The live desk has no filings yet. Run pnpm ingest to poll EDGAR for the committed universe, then reload."
+        : null,
+      disclaimers: data.demo
+        ? [
+            "Synthetic demo events on real tickers. Not investment advice.",
+            "Scores describe unexploited informed activity, not future prices.",
+            "Actor alpha is seeded history, not live performance."
+          ]
+        : [
+            "Live EDGAR Form 4 activity on a bounded universe. Not investment advice.",
+            "Scores describe unexploited informed activity, not future prices.",
+            "Actor alpha learns from the paper ledger and is thin early."
+          ]
     });
   });
 
   router.get("/openapi.json", ({ res }) => sendJson(res, 200, openapi()));
-  router.get("/llms.txt", ({ res }) => sendText(res, 200, llms()));
+  router.get("/llms.txt", ({ res, db }) => sendText(res, 200, llms(dataMeta(db).methodology_version)));
 }
 
-function llms() {
+function llms(version) {
   return `# ${APP_NAME}
 ${APP_TAGLINE}
 
-Local information-asymmetry desk for US equities. Demo data is synthetic; \`demo: true\`.
+Local information-asymmetry desk for US equities. \`FAROUT_MODE=live\` serves real EDGAR Form 4 data from a separate database; demo is the default and is synthetic. Every payload carries \`source\`, \`as_of\` and \`demo\`.
 
 Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
-Methodology: ${METHODOLOGY_VERSION} (docs/SCORING.md).
+Methodology: ${version} (docs/SCORING.md).
 
 Read this first:
 - GET /api/v1/meta
@@ -70,7 +81,7 @@ function openapi() {
     info: {
       title: `${APP_NAME} API`,
       version: "1.0.0",
-      description: "Information-asymmetry signals, dossiers and agent briefs. Demo data."
+      description: "Information-asymmetry signals, dossiers and agent briefs. Live or demo by FAROUT_MODE; every payload says which."
     },
     servers: [{ url: "http://127.0.0.1:8787" }],
     security: [{ ApiKey: [] }],
@@ -120,7 +131,8 @@ function openapi() {
             direction: { type: "string" }, confidence: { type: "number" }, consensus_gap: { type: "integer" },
             signal_count: { type: "integer" }, lenses: { type: "array", items: { type: "string" } },
             top_signal: { type: "string" }, components: { type: "object" }, reasons: { type: "array", items: { type: "string" } },
-            priced_since: { type: "number" }, methodology_version: { type: "string" }
+            priced_since: { type: "number" }, methodology_version: { type: "string" },
+            source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, demo: { type: "boolean" }
           }
         },
         Brief: {
@@ -129,7 +141,7 @@ function openapi() {
             ticker: { type: "string" }, thesis: { type: "string" }, facts: { type: "array", items: { type: "string" } },
             counters: { type: "array", items: { type: "string" } }, unknowns: { type: "array", items: { type: "string" } },
             questions_for_agent: { type: "array", items: { type: "string" } }, provenance: { type: "array", items: { type: "object" } },
-            demo: { type: "boolean" }, methodology_version: { type: "string" }
+            demo: { type: "boolean" }, source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, methodology_version: { type: "string" }
           }
         },
         Dossier: { type: "object", properties: { ticker: { type: "string" }, score: { $ref: "#/components/schemas/Opportunity" }, signals: { type: "array", items: { type: "object" } }, brief: { $ref: "#/components/schemas/Brief" } } }

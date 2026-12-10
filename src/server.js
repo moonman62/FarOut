@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
-import { APP_NAME, DB_PATH, HOST, PORT, METHODOLOGY_VERSION } from "./config.js";
+import { APP_NAME, DB_PATH, HOST, MODE, PORT } from "./config.js";
 import { openDb } from "./db.js";
 import { countIssuers } from "./repo.js";
 import { initKey, presentedKey, rateLimit, safeEqual, currentKey } from "./auth.js";
@@ -61,13 +61,13 @@ export function createApp({ db }) {
 function main() {
   let db;
   try {
-    db = openDb(DB_PATH);
+    db = openDb(DB_PATH, { mode: MODE });
   } catch (err) {
     console.error(`Cannot open database at ${DB_PATH}:`, err.message);
     process.exit(1);
   }
-  if (countIssuers(db) === 0) {
-    console.error(`Database at ${DB_PATH} is empty. Run: pnpm seed`);
+  if (MODE === "demo" && countIssuers(db) === 0) {
+    console.error(`Demo database at ${DB_PATH} is empty. Run: pnpm seed`);
     db.close();
     process.exit(1);
   }
@@ -86,7 +86,11 @@ function main() {
 
   server.listen(PORT, HOST, () => {
     const shown = HOST === "0.0.0.0" ? "127.0.0.1" : HOST;
-    console.log(`${APP_NAME} listening on http://${shown}:${PORT}  (${METHODOLOGY_VERSION}, demo data)`);
+    const actualPort = server.address().port;
+    const modeLabel = MODE === "live" ? "live desk, EDGAR" : "demo data";
+    console.log(`${APP_NAME} listening on http://${shown}:${actualPort}  (${modeLabel})`);
+    console.log(`Mode: ${MODE}. Database: ${DB_PATH}`);
+    if (MODE === "live" && countIssuers(db) === 0) console.log("Live desk is empty. Run: pnpm ingest");
     console.log(`API key file: ${new URL("../data/api-key.txt", import.meta.url).pathname}`);
     console.log("Loopback only by default. Press Ctrl+C to stop.");
   });
