@@ -112,24 +112,36 @@ function shell() {
     ? `universe ${meta.universe.active} active · ${meta.universe.delisted} delisted`
     : `universe ${meta.counts.issuers} issuers`;
 
-  const metaLine = el("div", { class: "meta-line" },
+  const parts = [
     el("span", {
       title: meta.universe.last_refresh_at
         ? `universe refreshed ${fmt.stamp(meta.universe.last_refresh_at)}`
         : "Universe size"
-    }, universe, el("span", { class: "sep" }, " / ")),
-    el("span", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "ingest checking"),
-    el("span", {}, el("span", { class: "sep" }, " / ")),
-    metaItem("prices", meta.prices?.last_retrieved_at ? fmt.stamp(meta.prices.last_retrieved_at) : "not fetched",
-      meta.prices?.last_retrieved_at
-        ? `prices updated ${fmt.stamp(meta.prices.last_retrieved_at)}${meta.prices.unpriced_days ? `; ${meta.prices.unpriced_days} unpriced days` : ""}`
-        : "Price freshness"),
-    el("span", {}, el("span", { class: "sep" }, " / "), "as of ", meta.as_of ? fmt.stamp(meta.as_of) : "awaiting first ingest"),
-    el("span", {}, el("span", { class: "sep" }, " / "), meta.methodology_version),
+    }, universe)
+  ];
+  if (!meta.demo) {
+    parts.push(
+      el("span", { class: "sep" }, " / "),
+      el("span", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "ingest checking"),
+      el("span", { class: "sep" }, " / "),
+      metaItem("prices", meta.prices?.last_retrieved_at ? fmt.stamp(meta.prices.last_retrieved_at) : "not fetched",
+        meta.prices?.last_retrieved_at
+          ? `prices updated ${fmt.stamp(meta.prices.last_retrieved_at)}${meta.prices.unpriced_days ? `; ${meta.prices.unpriced_days} unpriced days` : ""}`
+          : "Price freshness"),
+      el("span", { class: "sep" }, " / "),
+      el("span", {}, "as of ", meta.as_of ? fmt.stamp(meta.as_of) : "awaiting first ingest")
+    );
+  }
+  parts.push(
+    el("span", { class: "sep" }, " / "),
+    el("span", {}, meta.methodology_version),
     el("span", { class: "spacer" }),
     meta.demo
       ? el("span", { class: "mode demo", title: "Synthetic demo fixtures on real tickers" }, "demo")
-      : el("span", { class: "mode live live-banner", title: "Live EDGAR Form 4 desk" }, el("span", { class: "live-dot", "aria-hidden": "true" }), " live"));
+      : el("span", { class: "mode live live-banner", title: "Live EDGAR Form 4 desk" }, el("span", { class: "live-dot", "aria-hidden": "true" }), " live")
+  );
+
+  const metaLine = el("div", { class: "meta-line" }, parts);
 
   content = el("main", { id: "main", class: "content", tabindex: "-1" });
 
