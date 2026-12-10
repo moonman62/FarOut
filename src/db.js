@@ -141,23 +141,22 @@ function addMissingColumns(db) {
   // The trigger label landed after the backfill run table itself.
   const backfillHave = new Set(db.prepare("PRAGMA table_info(backfill_runs)").all().map((row) => row.name));
   if (!backfillHave.has("trigger")) db.exec("ALTER TABLE backfill_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual'");
+
+  // Per-stage timings landed after the run table; the status payload reads them back.
+  const runHave = new Set(db.prepare("PRAGMA table_info(ingest_runs)").all().map((row) => row.name));
+  if (!runHave.has("stages_json")) db.exec("ALTER TABLE ingest_runs ADD COLUMN stages_json TEXT");
 }
 
 // Live mode can watch a resolved universe name before an issuer row exists, so the
 // original issuer FK on watchlist has to go. Rebuild the table when an older DB still has it.
 function detachWatchlistFromIssuers(db) {
   if (!db.prepare("PRAGMA foreign_key_list(watchlist)").all().length) return;
-  db.exec("BEGIN");
-  try {
+  transaction(db, () => {
     db.exec("ALTER TABLE watchlist RENAME TO watchlist_fk_old");
     db.exec("CREATE TABLE watchlist (ticker TEXT PRIMARY KEY, note TEXT, created_at TEXT NOT NULL)");
     db.exec("INSERT INTO watchlist(ticker, note, created_at) SELECT ticker, note, created_at FROM watchlist_fk_old");
     db.exec("DROP TABLE watchlist_fk_old");
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 }
 
 function initMetadata(db, mode) {

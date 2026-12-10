@@ -144,7 +144,8 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
   filings_fetched INTEGER NOT NULL DEFAULT 0,
   signals_stored INTEGER NOT NULL DEFAULT 0,
   rejects INTEGER NOT NULL DEFAULT 0,
-  error TEXT
+  error TEXT,
+  stages_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_ingest_runs_started ON ingest_runs(started_at DESC);
 

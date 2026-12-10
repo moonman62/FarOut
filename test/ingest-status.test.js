@@ -138,6 +138,25 @@ test("a failed run reports failed health and is kept as the bad night", async ()
   }
 });
 
+test("the last run carries its stage timings, so a slow or failed stage is visible", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    const id = startIngestRun(db, { at: "2026-12-09T22:00:00.000Z", trigger: "schedule" });
+    finishIngestRun(db, id, {
+      at: "2026-12-09T22:05:00.000Z", status: "ok", issuersPolled: 1,
+      stages: { discovery: { stage: "discovery", status: "ok" }, index: { stage: "index", status: "failed", elapsed_ms: 12 } }
+    });
+
+    const res = await status(base);
+    assert.equal(res.json.last_run.stages.discovery.status, "ok");
+    assert.equal(res.json.last_run.stages.index.status, "failed");
+    assert.equal(res.json.last_run.stages.index.elapsed_ms, 12);
+  } finally {
+    await stop(server, db);
+  }
+});
+
 test("the status endpoint is documented in the OpenAPI schema", async () => {
   const db = openDb(":memory:", { mode: "live" });
   const { server, base } = await serve(db);
