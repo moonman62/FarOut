@@ -64,11 +64,18 @@ function detachWatchlistFromIssuers(db) {
   }
 }
 
-function initMetadata(db, mode) {  const live = mode === "live";
+function initMetadata(db, mode) {
+  const live = mode === "live";
   const seed = (key, value) => db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)").run(key, value);
   seed("demo", live ? "false" : "true");
   seed("source", live ? "live" : "demo");
   seed("methodology_version", live ? LIVE_METHODOLOGY_VERSION : METHODOLOGY_VERSION);
+  // A live database opened by an older build may still carry `aix-1`. Scoring is per mode, so the
+  // stored version is corrected here; the demo desk is never touched.
+  if (live) {
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'methodology_version' AND value <> ?")
+      .run(LIVE_METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION);
+  }
 }
 
 export function openDb(path = ":memory:", { mode = "demo" } = {}) {

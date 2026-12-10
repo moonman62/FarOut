@@ -1,6 +1,7 @@
 import { APP_NAME, APP_TAGLINE, KINDS, LENSES, RATE_LIMIT, TIERS } from "../config.js";
 import { currentKey, isLoopback } from "../auth.js";
 import { countIssuers, countSignals, dataMeta, getMetaValue, priceHealth, sectors, universeCounts } from "../repo.js";
+import { kindParams } from "../scoring.js";
 import { sendJson, sendText, sendError } from "../http.js";
 
 export function register(router) {
@@ -27,9 +28,10 @@ export function register(router) {
       prices: priceHealth(db),
       rate_limit: `${RATE_LIMIT.max}/${RATE_LIMIT.windowMs / 1000}s`,
       lenses: Object.entries(LENSES).map(([id, l]) => ({ id, ...l })),
-      kinds: Object.entries(KINDS).map(([id, k]) => ({
-        id, lens: k.lens, half_life_days: k.halfLife, expected_move: k.expected, label: k.label
-      })),
+      kinds: Object.entries(KINDS).map(([id, k]) => {
+        const params = kindParams(id, data.methodology_version);
+        return { id, lens: k.lens, half_life_days: params.halfLife, expected_move: params.expected, label: k.label };
+      }),
       tiers: TIERS,
       sectors: sectors(db),
       counts,

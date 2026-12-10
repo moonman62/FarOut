@@ -1,5 +1,5 @@
 import { buildDossier } from "../dossier.js";
-import { dataMeta, isWatched, issuerSignalGroups, listActors } from "../repo.js";
+import { actorsWithEvidence, dataMeta, isWatched, issuerSignalGroups } from "../repo.js";
 import { rankIssuers } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
 
@@ -7,8 +7,8 @@ export function register(router) {
   router.get("/api/v1/issuers", ({ db, res, url }) => {
     const data = dataMeta(db);
     const q = parseQuery(url);
-    const actors = listActors(db, { limit: 100 });
-    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date());
+    const actors = actorsWithEvidence(db, { limit: 100 });
+    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date(), { version: data.methodology_version });
     if (q.q) {
       const needle = q.q.toLowerCase();
       ranked = ranked.filter((r) => r.issuer.ticker.toLowerCase().includes(needle) || r.issuer.name.toLowerCase().includes(needle));

@@ -50,6 +50,8 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 }
 ```
 
+`methodology_version` follows the database: `aix-2` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count` and `unpriced_count`.
+
 ## Brief object
 
 `{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, methodology_version, demo, source, as_of }`.

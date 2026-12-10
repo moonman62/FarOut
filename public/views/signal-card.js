@@ -9,11 +9,16 @@ const SOURCE_LABEL = {
 
 export function signalCard(signal, { showTicker = true } = {}) {
   const evidence = signal.evidence ?? {};
+  const components = signal.components ?? {};
+  const crowding = components.crowding ?? signal.crowding;
+  const strength = components.strength ?? signal.strength;
+  const unpriced = components.priced === false || signal.priced === false;
   const prov = el("div", { class: "prov", hidden: true },
     el("div", {}, "Source: ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind)),
     el("blockquote", {}, `“${signal.excerpt}”`),
-    el("div", {}, `Informed ${fmt.dateFull(signal.informed_at)} · observed ${fmt.dateFull(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${Math.round(signal.crowding * 100)}%`),
-    el("div", {}, `Signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`)
+    el("div", {}, `Informed ${fmt.dateFull(signal.informed_at)} · observed ${fmt.dateFull(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${Math.round(crowding * 100)}%`),
+    el("div", {}, `Signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`),
+    ...(signal.reasons ?? []).map((reason) => el("div", {}, reason))
   );
   let open = false;
 
@@ -39,9 +44,11 @@ export function signalCard(signal, { showTicker = true } = {}) {
         el("p", { class: "signal-detail" }, signal.detail),
         el("div", { class: "signal-meta" },
           el("span", { class: `dir dir-${signal.direction}` }, signal.direction),
-          chip(`strength ${signal.strength}/5`, signal.strength >= 4 ? "warn" : ""),
+          chip(`strength ${strength}/5`, strength >= 4 ? "warn" : ""),
+          unpriced ? chip("unpriced", "warn") : null,
+          components.cluster ? chip("cluster") : null,
           chip(`lag ${signal.lag_days}d`),
-          chip(`${Math.round(signal.crowding * 100)}% public`),
+          chip(`${Math.round(crowding * 100)}% public`),
           evidence.edge_remaining != null ? chip(`edge left ${Math.round(evidence.edge_remaining * 100)}%`) : null,
           signal.actor ? el("a", { class: "actor-link", href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name, signal.actor.alpha != null ? ` · α${signal.actor.alpha.toFixed(2)}` : "") : null,
           el("span", { class: "spacer" }),

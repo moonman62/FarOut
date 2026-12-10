@@ -1,16 +1,21 @@
 // Dossier and agent-brief assembly. All text here is sourced or explicitly hedged.
 
-import { METHODOLOGY_VERSION, APP_NAME } from "./config.js";
-import { dataMeta, listActors, listNotes, isWatched, priceHistory, getIssuer, signalsForIssuer } from "./repo.js";
+import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
+import {
+  actorsWithEvidence, dataMeta, isWatched, listNotes, priceHistory, getIssuer, signalsForIssuer
+} from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
-function enrich(signal, actorById, issuer, now) {
+function enrich(signal, actorById, issuer, now, { version, peers }) {
   const actor = signal.actor_id ? actorById.get(signal.actor_id) : null;
-  const scored = scoreSignal(signal, actor, now, issuer.price);
+  const scored = scoreSignal(signal, actor, now, issuer.price_now ?? issuer.price, { version, peers });
   return {
     ...signal,
+    components: scored.components,
+    reasons: scored.reasons,
+    methodology_version: version,
     evidence: {
       quality: round(scored.quality, 3),
       recency: round(scored.recency, 3),
@@ -19,6 +24,7 @@ function enrich(signal, actorById, issuer, now) {
       lag_days: Math.round(scored.lagDays),
       realized: round(scored.realized, 4),
       edge_remaining: round(scored.edgeRemaining, 3),
+      in_index: scored.inIndex,
       eligible: scored.eligible
     },
     actor_reliability: actor ? actor.alpha : null
@@ -29,13 +35,14 @@ export function buildDossier(db, ticker, now = new Date()) {
   const issuer = getIssuer(db, ticker);
   if (!issuer) return null;
   const meta = dataMeta(db);
+  const version = meta.methodology_version;
 
-  const actors = listActors(db, { limit: 100 });
+  const actors = actorsWithEvidence(db, { limit: 100 });
   const actorById = new Map(actors.map((a) => [a.id, a]));
   const raw = signalsForIssuer(db, issuer.ticker);
-  const signals = raw.map((s) => enrich(s, actorById, issuer, now));
-  const score = scoreIssuer(issuer, raw, now, issuer.price, actorById);
-  score.methodology_version = meta.methodology_version;
+  const signals = raw.map((s) => enrich(s, actorById, issuer, now, { version, peers: raw }));
+  const score = scoreIssuer(issuer, raw, now, issuer.price_now ?? issuer.price, actorById, { version });
+  score.methodology_version = version;
 
   const counters = signals.filter((s) => s.direction !== score.direction && s.direction !== "neutral").slice(0, 4);
   const notes = listNotes(db, issuer.ticker);
@@ -60,7 +67,7 @@ export function buildDossier(db, ticker, now = new Date()) {
     median_lag_days: median(signals.map((s) => s.evidence.lag_days)),
     primary_sources: signals.filter((s) => s.provenance_quality >= 0.85).length,
     brief,
-    methodology_version: meta.methodology_version
+    methodology_version: version
   };
 }
 
@@ -78,15 +85,21 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   }
   const stale = signals.filter((s) => !s.evidence.eligible).length;
   if (stale) unknowns.push(`${stale} older signal(s) sit beyond three half-lives and are excluded from the index.`);
+  const unpriced = signals.filter((s) => s.components?.priced === false).length;
+  if (unpriced) unknowns.push(`${unpriced} signal(s) have no usable entry price and stay out of AIX until priced.`);
   const weak = signals.filter((s) => s.provenance_quality < 0.7).length;
   if (weak) unknowns.push(`${weak} signal(s) rely on below-filing-grade provenance.`);
   if ((score.components.crowding ?? 0) >= 0.55) unknowns.push(`Crowding is ${Math.round(score.components.crowding * 100)}%; consensus may already price part of this.`);
   if (score.components.corroborating_actors < 2) unknowns.push("No second independent actor; this could be idiosyncratic.");
+  if (!meta.demo) {
+    unknowns.push("Actor alpha is shrunk toward a role prior and is thin until cohorts accumulate.");
+    if (!score.components.alpha_usable) unknowns.push(`Actor alpha needs ${AIX2.alphaUsableCohorts} closed 20-day cohorts before it moves off the role prior.`);
+  }
   if (meta.demo) {
     unknowns.push("Actor alpha is seeded fixture history, not a live measured track record.");
     unknowns.push("Demo data: synthetic events on real tickers.");
   } else {
-    unknowns.push("Actor alpha is shrunk toward a role prior and is thin until cohorts accumulate.");
+    unknowns.push("Strength is derived from transaction value, role and clustering; a wealthy insider can outrank a more informed one.");
   }
 
   const questions = [
