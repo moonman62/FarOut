@@ -375,6 +375,38 @@ test("a tolerated deletion creates no alert and recounts the standing one", asyn
   }
 });
 
+test("a recount with no new signal leaves a read alert read; a new signal reopens it", async () => {
+  const db = liveDb();
+  const SECOND = "0000000010-26-000002";
+  const submissions = { [ACME]: feed([{ accession: ACCESSION }]) };
+  const transport = fakeSec({ submissions, documents: { [ACCESSION]: form4({}), [SECOND]: form4({ rows: [{ code: "P", shares: 9_000, price: 100, date: "2026-12-09" }] }) } });
+  try {
+    await runDaily(db, baseOptions(transport));
+    const [alert] = alerts(db);
+    db.prepare("UPDATE alerts SET read_at = ? WHERE id = ?").run(OPEN.toISOString(), alert.id);
+
+    // Same evidence again: one row, same count, so the read state stands.
+    db.prepare("DELETE FROM ingest_cursors").run();
+    await runDaily(db, baseOptions(transport));
+    assert.ok(alerts(db)[0].read_at, "an unchanged recount never reopens a read alert");
+
+    // A genuinely new qualifying signal that day is new information and reopens it.
+    submissions[ACME] = feed([
+      { accession: ACCESSION, acceptance: "2026-12-10T19:00:00.000Z" },
+      { accession: "0000000010-26-000002", acceptance: "2026-12-10T21:00:00.000Z" }
+    ]);
+    transport.calls.length = 0;
+    db.prepare("DELETE FROM ingest_cursors").run();
+    await runDaily(db, baseOptions(transport));
+    const rows = alerts(db);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].count, 2);
+    assert.equal(rows[0].read_at, null, "a new signal reopens the alert");
+  } finally {
+    db.close();
+  }
+});
+
 test("a rerun of the same day updates the one alert instead of duplicating it", async () => {
   const db = liveDb();
   const transport = fakeSec({ submissions: { [ACME]: feed([{ accession: ACCESSION }]) }, documents: { [ACCESSION]: form4({}) } });

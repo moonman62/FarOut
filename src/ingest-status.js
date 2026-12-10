@@ -22,7 +22,7 @@ export function ingestStatus(db, { now = new Date(), staleMinutes = INGEST_STALE
   const stale = running ? now.getTime() - Date.parse(running.started_at) > staleMinutes * 60_000 : false;
   const health = running
     ? (stale ? "stale" : "running")
-    : !lastRun ? "never" : { failed: "failed", partial: "degraded", skipped: "skipped" }[lastRun.status] ?? "ok";
+    : !lastRun ? "never" : { failed: "failed", partial: "partial", skipped: "skipped" }[lastRun.status] ?? "ok";
   // The cooldown is armed by a throttled run and cleared by `pnpm ingest:resume`.
   const cooldown = getMetaValue(db, "ingest_throttle_until");
   const throttled = Boolean(cooldown) && Date.parse(cooldown) > now.getTime();

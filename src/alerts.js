@@ -40,6 +40,56 @@ function candidates(db, ticker, day) {
 }
 
 /**
+ * The one recount path both entry points share. `prior` is the standing (ticker, day) alert, or
+ * null for a first alert. It never creates a second row, and a read alert stays read unless the
+ * recount genuinely adds a new qualifying signal (`count` rises).
+ */
+function recount(db, { upper, day, at, amends, runId, prior }) {
+  const rows = candidates(db, upper, day);
+  if (!rows.length) {
+    if (!prior) return null;
+    updateAlert(db, prior.id, {
+      body: bodyFor({ count: 0, day, rows, prior }),
+      count: 0,
+      signal_id: null,
+      run_id: runId ?? prior.run_id
+    });
+    return prior.id;
+  }
+
+  const count = rows.length;
+  const lead = rows[0];
+  if (!prior) {
+    return insertAlert(db, {
+      ticker: upper,
+      signal_id: lead.id,
+      level: levelFor(lead.strength),
+      title: `${upper}: ${lead.title}`,
+      body: bodyFor({ count, day, rows, prior, amends }),
+      created_at: at,
+      day,
+      count,
+      source_url: lead.source_url,
+      amends_accession: amends,
+      run_id: runId
+    });
+  }
+
+  updateAlert(db, prior.id, {
+    signal_id: lead.id,
+    level: levelFor(lead.strength),
+    title: `${upper}: ${lead.title}`,
+    body: bodyFor({ count, day, rows, prior, amends }),
+    count,
+    source_url: lead.source_url,
+    amends_accession: amends ?? prior.amends_accession,
+    run_id: runId ?? prior.run_id,
+    read_at: count > prior.count ? null : prior.read_at
+  });
+  return prior.id;
+}
+
+/**
  * Record or recount the alert for one watched issuer and observed day.
  *
  * `runId` is the ingest run that stored the evidence, so an alert can always name how it was
@@ -49,50 +99,11 @@ function candidates(db, ticker, day) {
  */
 export function recordWatchedAlert(db, { ticker, day, at, amends = null, runId = null }) {
   if (!ticker || !day) return null;
-  if (!isWatched(db, String(ticker).toUpperCase())) return null;
-
   const upper = String(ticker).toUpperCase();
+  if (!isWatched(db, upper)) return null;
   const prior = alertForDay(db, upper, day);
-  const rows = candidates(db, upper, day);
-
-  if (!rows.length && !prior) return null;
-
-  const count = rows.length;
-  const lead = rows[0] ?? null;
-  const body = bodyFor({ count, day, rows, prior, amends });
-  const title = lead ? `${upper}: ${lead.title}` : prior?.title ?? `${upper}: watchlist alert`;
-  const level = lead ? levelFor(lead.strength) : prior?.level ?? null;
-
-  if (prior) {
-    // A later qualifying signal is new information: reopen the alert. An unchanged recount does not.
-    const reopen = count > prior.count;
-    updateAlert(db, prior.id, {
-      signal_id: lead?.id ?? prior.signal_id,
-      level: level ?? prior.level,
-      title,
-      body,
-      count,
-      source_url: lead?.source_url ?? prior.source_url,
-      amends_accession: amends ?? prior.amends_accession,
-      run_id: runId ?? prior.run_id,
-      read_at: reopen ? null : prior.read_at
-    });
-    return prior.id;
-  }
-
-  return insertAlert(db, {
-    ticker: upper,
-    signal_id: lead.id,
-    level: levelFor(lead.strength),
-    title,
-    body,
-    created_at: at,
-    day,
-    count,
-    source_url: lead.source_url,
-    amends_accession: amends,
-    run_id: runId
-  });
+  if (!prior && !candidates(db, upper, day).length) return null;
+  return recount(db, { upper, day, at, amends, runId, prior });
 }
 
 /** A post-acceptance deletion withdrew an accession: recount its day, never add an alert. */
@@ -101,31 +112,6 @@ export function refreshWatchedAlert(db, { ticker, day, at, runId = null }) {
   const upper = String(ticker).toUpperCase();
   const prior = alertForDay(db, upper, day);
   if (!prior) return null;
-
-  const rows = candidates(db, upper, day);
-  const count = rows.length;
-  const lead = rows[0] ?? null;
-  if (!count) {
-    updateAlert(db, prior.id, {
-      body: bodyFor({ count, day, rows, prior }),
-      count,
-      signal_id: null,
-      run_id: runId ?? prior.run_id,
-      read_at: prior.read_at
-    });
-    return prior.id;
-  }
-  const reopen = count > prior.count;
-  updateAlert(db, prior.id, {
-    signal_id: lead.id,
-    level: levelFor(lead.strength),
-    title: `${upper}: ${lead.title}`,
-    body: bodyFor({ count, day, rows, prior }),
-    count,
-    source_url: lead.source_url,
-    run_id: runId ?? prior.run_id,
-    read_at: reopen ? null : prior.read_at
-  });
-  return prior.id;
+  return recount(db, { upper, day, at, amends: null, runId, prior });
 }
 

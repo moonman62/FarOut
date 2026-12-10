@@ -7,6 +7,7 @@ import { el, mount, chip, empty, fmt, sectionHead } from "../ui.js";
 const HEALTH = {
   ok: { label: "Ok", tone: "positive" },
   degraded: { label: "Degraded", tone: "warn" },
+  partial: { label: "Degraded", tone: "warn" },
   failed: { label: "Failed", tone: "negative" },
   running: { label: "Running", tone: "muted" },
   stale: { label: "Stale run", tone: "warn" },
