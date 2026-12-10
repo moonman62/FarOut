@@ -2,6 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { modeFromEnv, dbPathFor } from "../src/config.js";
 import { openDb } from "../src/db.js";
 import { ingestSignal, setMetaValue } from "../src/repo.js";
@@ -165,11 +166,94 @@ test("live rows are labelled live while demo rows stay demo", async () => {
     assert.equal(signals.json.items[0].source, "live");
     assert.equal(signals.json.items[0].as_of, AS_OF);
 
-    const dossier = await call(base, "/api/v1/issuers/LIVE");
+    const dossier = await call(base, `/api/v1/issuers/LIVE`);
     assert.equal(dossier.json.source, "live");
     assert.equal(dossier.json.signals[0].source, "live");
   } finally {
     await stop(server, db);
   }
 });
+
+const SIGNAL_ADDITIONS = [
+  "source", "as_of", "superseded_by", "row_key", "co_owner_json", "accession",
+  "table", "row_index", "document_type", "plan_flag", "timeliness", "raw_path"
+];
+const LIVE_TABLES = [
+  "ingest_runs", "ingest_cursors", "filings_inbox", "price_bars", "daily_ranks",
+  "cohorts", "paper_books", "paper_positions", "outcomes", "universe", "actor_roles"
+];
+
+function signalColumns(db) {
+  return db.prepare("PRAGMA table_info(signals)").all().map((r) => r.name);
+}
+
+function tableNames(db) {
+  return db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name);
+}
+
+test("both modes carry the live schema additions without touching fixture columns", () => {
+  for (const mode of ["demo", "live"]) {
+    const db = openDb(":memory:", { mode });
+    const columns = signalColumns(db);
+    for (const column of SIGNAL_ADDITIONS) assert.ok(columns.includes(column), `${mode}: ${column}`);
+    const tables = tableNames(db);
+    for (const table of LIVE_TABLES) assert.ok(tables.includes(table), `${mode}: ${table}`);
+    assert.ok(columns.includes("external_id"), `${mode}: fixture signals intact`);
+    db.close();
+  }
+});
+
+test("an existing v0.1 database is migrated in place", () => {
+  const file = new URL(`../data/test-old-${randomBytes(4).toString("hex")}.db`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  const raw = new DatabaseSync(file);
+  raw.exec(`
+    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE signals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      external_id TEXT NOT NULL UNIQUE,
+      ticker TEXT NOT NULL,
+      actor_id TEXT,
+      lens TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      direction TEXT NOT NULL,
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL,
+      strength INTEGER NOT NULL,
+      informed_at TEXT NOT NULL,
+      observed_at TEXT NOT NULL,
+      source_kind TEXT NOT NULL,
+      source_ref TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      excerpt TEXT NOT NULL,
+      provenance_quality REAL NOT NULL,
+      crowding REAL NOT NULL,
+      price_at_disclosure REAL NOT NULL,
+      cluster_key TEXT,
+      status TEXT NOT NULL DEFAULT 'open'
+    );
+    INSERT INTO meta(key, value) VALUES ('demo', 'true'), ('source', 'demo');
+    INSERT INTO signals(external_id, ticker, lens, kind, direction, title, detail, strength,
+      informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
+      crowding, price_at_disclosure)
+      VALUES ('old-1', 'OLD', 'insiders', 'open_market_buy', 'bullish', 'Old', 'Old',
+      3, '2026-12-01', '2026-12-02', 'sec_form4', 'ref', 'https://www.sec.gov/x', 'x', 1, 0.2, 10);
+  `);
+  raw.close();
+
+  try {
+    const db = openDb(file);
+    const columns = signalColumns(db);
+    for (const column of SIGNAL_ADDITIONS) assert.ok(columns.includes(column), column);
+    const migrated = db.prepare("SELECT source, as_of FROM signals WHERE external_id = 'old-1'").get();
+    assert.equal(migrated.source, "demo");
+    assert.equal(migrated.as_of, null);
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'source'").get().value, "demo");
+    db.close();
+  } finally {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      try { if (existsSync(`${file}${suffix}`)) unlinkSync(`${file}${suffix}`); } catch { /* Windows can hold WAL briefly */ }
+    }
+  }
+});
+
 

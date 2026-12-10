@@ -27,6 +27,8 @@ function addMissingColumns(db) {
     if (have.has(column)) continue;
     db.exec(`ALTER TABLE signals ADD COLUMN ${column === "table" ? '"table"' : column} ${ddl}`);
   }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
 }
 
 function initMetadata(db, mode) {

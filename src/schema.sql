@@ -64,7 +64,19 @@ CREATE TABLE IF NOT EXISTS signals (
   crowding REAL NOT NULL CHECK (crowding BETWEEN 0 AND 1),
   price_at_disclosure REAL NOT NULL,
   cluster_key TEXT,
-  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','priced_in','stale'))
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','priced_in','stale')),
+  source TEXT NOT NULL DEFAULT 'demo' CHECK (source IN ('demo','live')),
+  as_of TEXT,
+  superseded_by TEXT,
+  row_key TEXT,
+  co_owner_json TEXT NOT NULL DEFAULT '[]',
+  accession TEXT,
+  "table" TEXT,
+  row_index INTEGER,
+  document_type TEXT,
+  plan_flag INTEGER NOT NULL DEFAULT 0,
+  timeliness TEXT,
+  raw_path TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals(ticker, observed_at DESC);
@@ -99,3 +111,154 @@ CREATE TABLE IF NOT EXISTS alerts (
   read_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_unread ON alerts(read_at, created_at DESC);
+
+-- Live ingest health. One row per run; never rewritten after it finishes.
+CREATE TABLE IF NOT EXISTS ingest_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','ok','partial','failed','skipped')),
+  trigger TEXT NOT NULL DEFAULT 'schedule',
+  dry_run INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0,1)),
+  issuers_polled INTEGER NOT NULL DEFAULT 0,
+  filings_fetched INTEGER NOT NULL DEFAULT 0,
+  signals_stored INTEGER NOT NULL DEFAULT 0,
+  rejects INTEGER NOT NULL DEFAULT 0,
+  error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ingest_cursors (
+  cik TEXT PRIMARY KEY,
+  last_accession TEXT,
+  last_acceptance_at TEXT,
+  updated_at TEXT NOT NULL,
+  tolerated_deletion_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS filings_inbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  accession TEXT NOT NULL UNIQUE,
+  cik TEXT NOT NULL,
+  ticker TEXT,
+  form_type TEXT NOT NULL,
+  filed_at TEXT,
+  fetched_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','rejected','superseded','deleted')),
+  reject_reason TEXT,
+  raw_path TEXT,
+  superseded_by TEXT,
+  amendment_of TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC);
+
+CREATE TABLE IF NOT EXISTS price_bars (
+  ticker TEXT NOT NULL,
+  d TEXT NOT NULL,
+  open REAL,
+  high REAL,
+  low REAL,
+  close REAL NOT NULL,
+  adjclose REAL,
+  volume INTEGER,
+  events_json TEXT NOT NULL DEFAULT '[]',
+  source TEXT NOT NULL DEFAULT 'yahoo',
+  retrieved_at TEXT NOT NULL,
+  PRIMARY KEY (ticker, d)
+);
+
+CREATE TABLE IF NOT EXISTS daily_ranks (
+  d TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  aix INTEGER NOT NULL,
+  tier TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  components_json TEXT NOT NULL,
+  rank INTEGER NOT NULL,
+  methodology_version TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (d, ticker)
+);
+
+CREATE TABLE IF NOT EXISTS cohorts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  signal_id INTEGER REFERENCES signals(id) ON DELETE SET NULL,
+  row_key TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  direction TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  entry_date TEXT,
+  entry_close REAL,
+  horizon_days INTEGER NOT NULL,
+  exit_date TEXT,
+  exit_close REAL,
+  benchmark_symbol TEXT,
+  benchmark_entry REAL,
+  benchmark_exit REAL,
+  issuer_return REAL,
+  benchmark_return REAL,
+  excess_return REAL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed','unpriced')),
+  unpriced_reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cohorts_state ON cohorts(state, observed_at DESC);
+
+CREATE TABLE IF NOT EXISTS paper_books (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  d TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('long','short')),
+  rules_version TEXT NOT NULL,
+  notional REAL NOT NULL DEFAULT 100000,
+  created_at TEXT NOT NULL,
+  UNIQUE (d, side)
+);
+
+CREATE TABLE IF NOT EXISTS paper_positions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  book_id INTEGER NOT NULL REFERENCES paper_books(id) ON DELETE CASCADE,
+  ticker TEXT NOT NULL,
+  rank INTEGER NOT NULL,
+  aix INTEGER NOT NULL,
+  signal_id INTEGER REFERENCES signals(id) ON DELETE SET NULL,
+  entry_date TEXT,
+  entry_close REAL,
+  horizon_days INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed','unpriced')),
+  unpriced_reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_positions_book ON paper_positions(book_id, rank);
+
+CREATE TABLE IF NOT EXISTS outcomes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  cohort_id INTEGER REFERENCES cohorts(id) ON DELETE SET NULL,
+  position_id INTEGER REFERENCES paper_positions(id) ON DELETE SET NULL,
+  horizon_days INTEGER NOT NULL,
+  measured_at TEXT NOT NULL,
+  issuer_return REAL,
+  benchmark_return REAL,
+  excess_return REAL,
+  hit INTEGER CHECK (hit IN (0,1))
+);
+
+CREATE TABLE IF NOT EXISTS universe (
+  cik TEXT PRIMARY KEY,
+  ticker TEXT NOT NULL,
+  name TEXT,
+  exchange TEXT,
+  sector TEXT,
+  source TEXT NOT NULL DEFAULT 'committed',
+  added_at TEXT NOT NULL,
+  refreshed_at TEXT NOT NULL,
+  delisted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS actor_roles (
+  actor_cik TEXT NOT NULL,
+  issuer_cik TEXT NOT NULL,
+  role TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  PRIMARY KEY (actor_cik, issuer_cik, role)
+);
