@@ -342,9 +342,12 @@ test("the ingest entry prepares the live database without fetching", () => {
   const tag = randomBytes(4).toString("hex");
   const dbFile = new URL(`../data/test-ingest-${tag}.db`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
   const root = fileURLToPath(new URL("..", import.meta.url));
+  const contact = fileURLToPath(new URL("./fixtures/contact.txt", import.meta.url));
   try {
     const out = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "src/ingest.js"], {
-      cwd: root, env: { ...process.env, FAROUT_MODE: "live", FAROUT_DB: dbFile }, encoding: "utf8"
+      cwd: root,
+      env: { ...process.env, FAROUT_MODE: "live", FAROUT_DB: dbFile, FAROUT_CONTACT_FILE: contact },
+      encoding: "utf8"
     });
     assert.equal(out.status, 0, out.stderr);
     assert.match(out.stdout, /foundation ready/);
@@ -368,10 +371,13 @@ test("the SPA ships a live banner and an ingest empty state", async () => {
     assert.match(app, /live-banner/);
     assert.match(app, /awaiting first ingest/);
     assert.match(app, /dataset\.mode/);
+    assert.match(app, /ingest-health/);
+    assert.match(app, /refreshIngestHealth/);
     const ui = await (await fetch(`${base}/ui.js`)).text();
     assert.match(ui, /liveEmpty/);
     const css = await (await fetch(`${base}/styles.css`)).text();
     assert.match(css, /\.live-banner/);
+    assert.match(css, /\.ingest-health\[data-health="failed"\]/);
     for (const path of ["/llms.txt", "/openapi.json"]) {
       assert.equal((await fetch(`${base}${path}`)).status, 200, path);
     }

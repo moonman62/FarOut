@@ -6,6 +6,7 @@
 //   node scripts/universe.js --file path/to/tickers.txt [--dry-run]
 
 import { DB_PATH, MODE, UNIVERSE_FILE_PATH } from "../src/config.js";
+import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
 import { fetchExchangeFile, refreshUniverse } from "../src/universe.js";
 
@@ -24,9 +25,17 @@ if (fileIndex >= 0 && !filePath) {
   process.exit(1);
 }
 
+if (MODE !== "live") console.log(`Running against the demo database (${DB_PATH}); live is the intended target.`);
+if (MODE === "live") {
+  try {
+    requireContact();
+  } catch (err) {
+    console.error(err.message);
+    process.exit(2);
+  }
+}
 const db = openDb(DB_PATH, { mode: MODE });
 try {
-  if (MODE !== "live") console.log(`Running against the demo database (${DB_PATH}); live is the intended target.`);
   const report = await refreshUniverse(db, { filePath, dryRun, transport: { exchangeFile: fetchExchangeFile } });
 
   console.log(`${dryRun ? "Dry run" : "Refresh"}: ${report.file}`);

@@ -7,9 +7,9 @@ import {
   SEC_BACKOFF_MS,
   SEC_MAX_ATTEMPTS,
   SEC_MIN_REQUEST_INTERVAL_MS,
-  SEC_SUBMISSIONS_URL,
-  SEC_USER_AGENT
+  SEC_SUBMISSIONS_URL
 } from "./config.js";
+import { requireContact, secUserAgent } from "./contact.js";
 
 const REQUEST_TIMEOUT_MS = 20_000;
 const SUBMISSIONS_ACCEPT = "application/json";
@@ -43,7 +43,7 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export function createSecTransport({
   fetchImpl = globalThis.fetch,
-  userAgent = SEC_USER_AGENT,
+  userAgent = null,
   minIntervalMs = SEC_MIN_REQUEST_INTERVAL_MS,
   maxAttempts = SEC_MAX_ATTEMPTS,
   backoffMs = SEC_BACKOFF_MS,
@@ -51,7 +51,9 @@ export function createSecTransport({
   sleep = defaultSleep
 } = {}) {
   if (typeof fetchImpl !== "function") throw new Error("The SEC transport needs a fetch implementation.");
-  if (!userAgent) throw new Error("The SEC transport needs a declared User-Agent.");
+  // An unset contact refuses here, so no request can leave with a placeholder identity.
+  const agent = userAgent ?? secUserAgent(requireContact());
+  if (!agent) throw new Error("The SEC transport needs a declared User-Agent.");
 
   let nextRequestAt = 0;
   const requests = [];
@@ -70,7 +72,7 @@ export function createSecTransport({
       let response = null;
       try {
         response = await fetchImpl(url, {
-          headers: { "User-Agent": userAgent, Accept: accept },
+          headers: { "User-Agent": agent, Accept: accept },
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         });
       } catch (err) {

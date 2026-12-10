@@ -14,9 +14,17 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
     "ingest": "node --disable-warning=ExperimentalWarning src/ingest.js",
     "ingest:dry": "node --disable-warning=ExperimentalWarning src/ingest.js --dry-run",
+    "ingest:resume": "node --disable-warning=ExperimentalWarning src/ingest.js --resume",
+    "contact": "node --disable-warning=ExperimentalWarning scripts/contact.js",
+    "schedule": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-task.ps1 -Register",
+    "schedule:show": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-task.ps1 -Show",
+    "schedule:unregister": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-task.ps1 -Unregister",
+    "nightly": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/nightly-ingest.ps1 -Now",
     "universe": "node --disable-warning=ExperimentalWarning scripts/universe.js",
     "universe:dry": "node --disable-warning=ExperimentalWarning scripts/universe.js --dry-run",
     "prices": "node --disable-warning=ExperimentalWarning scripts/prices.js",
+    "ledger": "node --disable-warning=ExperimentalWarning scripts/ledger-read.js",
+    "filings:retry": "node --disable-warning=ExperimentalWarning scripts/filings-retry.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   }

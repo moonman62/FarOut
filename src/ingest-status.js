@@ -1,10 +1,11 @@
 // Ingest health payload: what the last run did, whether it succeeded, and what is currently wrong.
 // Reading it is how a silent nightly failure becomes visible.
 
-import { INGEST_STALE_RUN_MINUTES } from "./config.js";
+import { INGEST_RESUME_COMMAND, INGEST_STALE_RUN_MINUTES } from "./config.js";
 import {
   countLiveSignals,
   dataMeta,
+  getMetaValue,
   ingestRunCounts,
   latestIngestRun,
   recentIngestErrors
@@ -16,6 +17,9 @@ export function ingestStatus(db, { now = new Date(), staleMinutes = INGEST_STALE
   const lastSuccess = latestIngestRun(db, ["ok", "partial"]);
   const running = lastRun?.status === "running" ? lastRun : null;
   const stale = running ? now.getTime() - Date.parse(running.started_at) > staleMinutes * 60_000 : false;
+  // The cooldown is armed by a throttled run and cleared by `pnpm ingest:resume`.
+  const cooldown = getMetaValue(db, "ingest_throttle_until");
+  const throttled = Boolean(cooldown) && Date.parse(cooldown) > now.getTime();
 
   return {
     ...dataMeta(db),
@@ -23,6 +27,9 @@ export function ingestStatus(db, { now = new Date(), staleMinutes = INGEST_STALE
     last_success: lastSuccess,
     running: Boolean(running) && !stale,
     stale_running: stale,
+    throttled,
+    throttle_until: throttled ? cooldown : null,
+    resume_command: throttled ? INGEST_RESUME_COMMAND : null,
     counts: {
       filings: filingCounts(db),
       live_signals: countLiveSignals(db),

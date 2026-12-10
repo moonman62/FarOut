@@ -27,7 +27,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/actors/:id` | profile + recent signals |
 | GET | `/api/v1/alerts` | `unread_only`, `limit` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
-| GET | `/api/v1/ingest/status` | last run, last success, filing/signal/run counts, current errors |
+| GET | `/api/v1/ingest/status` | last run, last success, filing/signal/run counts, current errors, throttle cooldown and its `resume_command` |
 
 ## Writes (JSON body; local, no keys beyond the API key)
 

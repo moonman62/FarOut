@@ -74,6 +74,8 @@ Read this first:
 For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast.
 
 Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings}. Writes are JSON.
+
+The live desk ingests nightly at 23:30 New York. Read ingest health at GET /api/v1/ingest/status (last run, last success, rejects, throttle). Throttle recovery and the success read are in docs/RUNBOOK.md; a throttled run resumes with \`pnpm ingest:resume\`.
 `;
 }
 

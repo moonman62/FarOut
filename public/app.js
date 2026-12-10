@@ -89,6 +89,9 @@ function shell() {
       meta.prices?.unpriced_days
         ? el("div", { class: "unpriced" }, meta.prices.unpriced_days, " unpriced days")
         : null,
+      meta.source === "live"
+        ? el("div", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "checking ingest…")
+        : null,
       el("div", { class: "demo-flag" }, meta.methodology_version, " · ", meta.source),
       meta.as_of ? el("div", {}, "as of ", fmt.stamp(meta.as_of)) : null,
       el("a", { href: "#/methodology" }, "How scoring works"))
@@ -97,6 +100,42 @@ function shell() {
   mount(app, el("div", { class: "shell" }, rail, el("div", { class: "main" }, top, content)));
   refreshPulse();
   refreshAlerts();
+  refreshIngestHealth();
+  setInterval(refreshIngestHealth, 60_000);
+}
+
+async function refreshIngestHealth() {
+  const node = document.getElementById("ingest-health");
+  if (!node) return;
+  try {
+    const data = await api.ingestStatus();
+    const last = data.last_run;
+    let health = "none";
+    let text = "no ingest yet";
+    if (data.throttled) {
+      health = "throttled";
+      text = `EDGAR throttle · resume by ${fmt.stamp(data.throttle_until)}`;
+    } else if (last?.status === "running") {
+      health = data.stale_running ? "stale" : "running";
+      text = data.stale_running ? `ingest stale since ${fmt.stamp(last.started_at)}` : "ingest running";
+    } else if (last) {
+      health = last.status === "failed" ? "failed" : last.status === "partial" ? "partial" : "ok";
+      const rejects = last.rejects ? ` · ${last.rejects} reject${last.rejects === 1 ? "" : "s"}` : "";
+      text = `ingest ${last.status} ${fmt.stamp(last.started_at)}${rejects}`;
+    }
+    if (last && last.status !== "ok" && data.last_success) {
+      text += `; last ok ${fmt.stamp(data.last_success.started_at)}`;
+    }
+    if (data.running) {
+      health = "running";
+      text = "ingest running";
+    }
+    node.dataset.health = health;
+    mount(node, el("a", { href: "#/filings", title: "Filing inbox and run health" }, text));
+  } catch {
+    node.dataset.health = "unknown";
+    node.textContent = "ingest health unknown";
+  }
 }
 
 async function refreshPulse() {

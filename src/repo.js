@@ -62,6 +62,10 @@ export function setMetaValue(db, key, value) {
   db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
 }
 
+export function clearMetaValue(db, key) {
+  db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+}
+
 /** Every response's provenance comes from the selected database, never a constant. */
 export function dataMeta(db) {
   const demo = (getMetaValue(db, "demo") ?? "true") === "true";
@@ -427,6 +431,20 @@ export function inboxState(db, accession) {
 
 export function inboxRow(db, accession) {
   return db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession) ?? null;
+}
+
+/**
+ * Re-open one rejected filing for a retry and rewind its issuer's cursor to the catch-up floor.
+ * The next run rediscovery must offer the accession again, which the seven-day window bounds.
+ * Returns the row that was reopened, or null when it was not a rejection.
+ */
+export function retryRejectedFiling(db, accession, { at, note }) {
+  const row = inboxRow(db, accession);
+  if (!row || row.state !== "rejected") return null;
+  db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE accession = ?")
+    .run(note, accession);
+  db.prepare("DELETE FROM ingest_cursors WHERE cik = ?").run(row.cik);
+  return { ...row, retried_at: at };
 }
 
 /* --------------------------------------------------------------- amendments */

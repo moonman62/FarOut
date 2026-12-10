@@ -1,19 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { openDb } from "../src/db.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const contact = fileURLToPath(new URL("./fixtures/contact.txt", import.meta.url));
 const tag = () => randomBytes(4).toString("hex");
 const fileFor = (name) => new URL(`../data/test-${name}-${tag()}.db`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 
 function run(dbFile, args = []) {
   return spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "src/ingest.js", ...args], {
     cwd: root,
-    env: { ...process.env, FAROUT_MODE: "live", FAROUT_DB: dbFile },
+    env: { ...process.env, FAROUT_MODE: "live", FAROUT_DB: dbFile, FAROUT_CONTACT_FILE: contact },
     encoding: "utf8"
   });
 }
@@ -73,5 +76,22 @@ test("a malformed --date is a usage error", () => {
     assert.match(out.stderr, /YYYY-MM-DD/);
   } finally {
     cleanup(file);
+  }
+});
+
+test("the nightly log file gets a timestamped line and --quiet silences stdout", () => {
+  const file = fileFor("ingest-cli-log");
+  const logDir = mkdtempSync(join(tmpdir(), "farout-cli-log-"));
+  const logFile = join(logDir, "ingest.log");
+  try {
+    const out = run(file, ["--dry-run", "--quiet", `--log-file=${logFile}`]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.stdout.trim(), "");
+    const written = readFileSync(logFile, "utf8");
+    assert.match(written, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /);
+    assert.match(written, /foundation ready/);
+  } finally {
+    cleanup(file);
+    rmSync(logDir, { recursive: true, force: true });
   }
 });
