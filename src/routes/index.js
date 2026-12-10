@@ -29,7 +29,7 @@ export function buildRouter(publicDir) {
   calibration.register(router);
 
   const shell = ({ res }) => sendShell(res, publicDir);
-  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/methodology", "/api-docs", "/about"]) {
+  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/ledger", "/methodology", "/api-docs", "/about"]) {
     router.get(path, shell);
   }
   return router;

@@ -79,16 +79,15 @@ Read this first:
 - GET /api/v1/meta
 - GET /api/v1/opportunities?min_aix=58&limit=20
 - GET /api/v1/issuers/{ticker}/brief
-- GET /api/v1/ledger (counts, metrics, success read, kill clock)
-- GET /api/v1/ledger/books and /api/v1/ledger/cohorts (open and closed rows, unpriced state)
+- GET /api/v1/ledger (live only) and /api/v1/ledger/{books,cohorts}
 - GET /api/v1/ingest/status and /api/v1/filings (how fresh the evidence is, what was rejected)
 - GET /api/v1/calibration (pre-go-live role evidence; no forward ledger rows)
 
-For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast.
+For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast. The ledger is paper, equal weight and pre-registered; \`success_read\` and \`kill_clock\` are the verdict, and thin samples say so.
 
 Retention: raw XML is pruned after 90 days. Signals, price bars, filings inbox and the ledger stay forever, and every signal keeps its accession and SEC provenance URL after the local file is gone. A document still cited by an open pick or cohort is never pruned.
 
-Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ingest,ledger,calibration}. Writes are JSON.
+Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ledger,ingest,calibration}. Writes are JSON.
 `;
 }
 
@@ -157,25 +156,28 @@ function openapi() {
       },
       "/api/v1/ledger": {
         get: {
-          summary: "Paper-ledger report: rules version, counts, metrics, 60-day success read and 120-day kill clock",
-          responses: { ...ok({ $ref: "#/components/schemas/LedgerReport" }), 401: err }
+          summary: "Paper ledger: rules version, counts, metrics, five 60-day thresholds, kill clock and corrections",
+          responses: { ...ok({ $ref: "#/components/schemas/LedgerSummary" }), 401: err }
         }
       },
       "/api/v1/ledger/books": {
         get: {
-          summary: "Long and short paper books with their picks and outcomes",
-          parameters: [{ name: "side", in: "query", schema: { enum: ["long", "short"] } }, { name: "limit", in: "query", schema: { type: "integer", maximum: 100 } }],
+          summary: "Long and short paper books with entry, outcome and unpriced state",
+          parameters: [
+            { name: "side", in: "query", schema: { enum: ["long", "short"] } },
+            { name: "state", in: "query", schema: { enum: ["all", "open", "closed", "unpriced", "superseded"] } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
+          ],
           responses: { ...ok({ type: "object" }), 401: err }
         }
       },
       "/api/v1/ledger/cohorts": {
         get: {
-          summary: "Cohorts with state, entry and outcome, including unpriced rows",
+          summary: "Cohorts with horizon, outcome and unpriced state",
           parameters: [
-            { name: "state", in: "query", schema: { enum: ["open", "closed", "unpriced"] } },
             { name: "horizon", in: "query", schema: { enum: [5, 20] } },
-            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } },
-            { name: "offset", in: "query", schema: { type: "integer" } }
+            { name: "state", in: "query", schema: { enum: ["all", "open", "closed", "unpriced", "superseded"] } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
           ],
           responses: { ...ok({ type: "object" }), 401: err }
         }
@@ -185,6 +187,34 @@ function openapi() {
       securitySchemes: { ApiKey: { type: "apiKey", in: "header", name: "X-API-Key" } },
       schemas: {
         Error: { type: "object", properties: { error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } } } },
+        LedgerThreshold: {
+          type: "object",
+          properties: {
+            id: { type: "string" }, label: { type: "string" }, unit: { type: "string" },
+            target: { type: "number" }, comparator: { type: "string" }, value: { type: ["number", "null"] },
+            n: { type: "integer" }, thin: { type: "boolean" }, met: { type: "boolean" },
+            progress: { type: ["number", "null"] }
+          }
+        },
+        LedgerSummary: {
+          type: "object",
+          properties: {
+            source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] },
+            demo: { type: "boolean" }, available: { type: "boolean" },
+            rules_version: { type: "string" }, paper: { type: "boolean" }, equal_weight: { type: "boolean" },
+            thin_sample: { type: "integer" }, counts: { type: "object" }, metrics: { type: "object" },
+            success_read: {
+              type: "object",
+              properties: {
+                window_days: { type: "integer" }, ready: { type: "boolean" },
+                status: { type: "string", enum: ["pending", "pass", "miss"] },
+                met_count: { type: "integer" },
+                thresholds: { type: "array", items: { $ref: "#/components/schemas/LedgerThreshold" } }
+              }
+            },
+            kill_clock: { type: "object" }, corrections: { type: "array", items: { type: "object" } }
+          }
+        },
         Opportunity: {
           type: "object",
           properties: {
@@ -205,18 +235,6 @@ function openapi() {
             questions_for_agent: { type: "array", items: { type: "string" } }, provenance: { type: "array", items: { type: "object" } },
             ingest_run: { type: ["object", "null"], properties: { run_id: { type: "integer" }, status: { type: "string" }, partial: { type: "boolean" } } },
             demo: { type: "boolean" }, source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, methodology_version: { type: "string" }
-          }
-        },
-        LedgerReport: {
-          type: "object",
-          properties: {
-            rules_version: { type: "string" },
-            counts: { type: "object" },
-            metrics: { type: "object" },
-            success_read: { type: "object", properties: { status: { enum: ["collecting", "pass", "fail"] }, criteria: { type: "array", items: { type: "object" } } } },
-            kill_clock: { type: "object" },
-            note: { type: ["string", "null"] },
-            source: { type: "string", enum: ["live", "demo"] }, demo: { type: "boolean" }, as_of: { type: ["string", "null"] }, methodology_version: { type: "string" }
           }
         },
         Dossier: { type: "object", properties: { ticker: { type: "string" }, score: { $ref: "#/components/schemas/Opportunity" }, signals: { type: "array", items: { type: "object" } }, brief: { $ref: "#/components/schemas/Brief" } } }

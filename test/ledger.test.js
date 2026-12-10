@@ -47,18 +47,18 @@ function addIssuer(db, ticker, { sector = "Software", cik = null } = {}) {
 /** Insert a live signal exactly as the store would: priced, current and sourced. */
 function addSignal(db, {
   ticker, direction = "bullish", accession = `acc-${ticker}`, observed = DAY,
-  shares = 10_000, price = 100, value = shares * price
+  shares = 10_000, price = 100, value = shares * price, calibration = false
 }) {
   const informed = new Date(Date.parse(`${observed}T14:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
   const kind = direction === "bearish" ? "open_market_sell" : "open_market_buy";
   db.prepare(`INSERT INTO signals(external_id, ticker, lens, kind, direction, title, detail, strength,
     informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
     crowding, price_at_disclosure, status, source, as_of, row_key, accession, "table", row_index,
-    document_type, shares, price_usd, value_usd, price_fallback)
-    VALUES(?,?,'insiders',?,?,?,?,1,?,?,'sec_form4','ref','https://example.test/x','x',1,0.1,?,'open','live',?,?,?,'non_derivative',0,'4',?,?,?,0)`)
+    document_type, shares, price_usd, value_usd, price_fallback, calibration)
+    VALUES(?,?,'insiders',?,?,?,?,1,?,?,'sec_form4','ref','https://example.test/x','x',1,0.1,?,'open','live',?,?,?,'non_derivative',0,'4',?,?,?,0,?)`)
     .run(`insider:${accession}`, ticker, kind, direction, `${ticker} ${kind}`, "fixture",
       informed, observed, price, NOW.toISOString(), `${accession}|non_derivative|0`, accession,
-      shares, price, value);
+      shares, price, value, calibration ? 1 : 0);
 }
 
 /** A fake Yahoo transport returning a full one-year file per known ticker. */
@@ -399,6 +399,33 @@ test("the engine read reports IC, hit rate and drawdown over closed rows only", 
     assert.equal(metrics.cohorts[5].ic_n, 2);
     assert.ok(metrics.books.long.drawdown > 0);
     assert.ok(metrics.books.long.n === 2);
+  } finally {
+    db.close();
+  }
+});
+
+test("a calibration row informs scoring but opens no cohort or pick", async () => {
+  const db = liveDb();
+  try {
+    addIssuer(db, "AAA");
+    addSignal(db, { ticker: "AAA", accession: "acc-calibration", calibration: true });
+    const prices = fakePrices(seriesFor({ AAA: [100], SPY: [100], XLK: [100] }));
+
+    await runDaily(db, base(prices, NOW));
+
+    // The night still materialises: the row is real evidence, just not a forward ledger position.
+    assert.ok(db.prepare("SELECT * FROM ledger_days WHERE d = ?").get(DAY));
+    assert.equal(db.prepare("SELECT ranked_count FROM ledger_days WHERE d = ?").get(DAY).ranked_count, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM paper_books").get().n, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM paper_positions").get().n, 0);
+
+    // A current signal on the same night still opens its two cohorts.
+    addIssuer(db, "BBB");
+    addSignal(db, { ticker: "BBB", accession: "acc-forward" });
+    await runDaily(db, base(prices, at("2026-12-11")));
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts WHERE ticker = 'BBB'").get().n, 2);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts WHERE ticker = 'AAA'").get().n, 0);
   } finally {
     db.close();
   }

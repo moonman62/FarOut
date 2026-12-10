@@ -949,10 +949,13 @@ export function splitFactor(db, ticker, from, to) {
 
 /* ----------------------------------------------------------------- ledger */
 
-/** Current, non-superseded, non-withdrawn live signals. Unpaged: `filterSignals` stops at 100. */
+/**
+ * Current, non-superseded, non-withdrawn live signals. Calibration backfill rows stay out: they
+ * inform priors and half-lives, but the forward ledger must start empty at go-live.
+ */
 export function currentLiveSignals(db, { direction = null } = {}) {
   const params = [];
-  let where = `s.source = 'live' AND ${CURRENT_SIGNAL}`;
+  let where = `s.source = 'live' AND s.calibration = 0 AND ${CURRENT_SIGNAL}`;
   if (direction) { where += " AND s.direction = ?"; params.push(direction); }
   return db.prepare(`${SIGNAL_SELECT} WHERE ${where} ORDER BY s.observed_at, s.id`).all(...params)
     .map((row) => withAdjustedPrices(db, mapSignal(row)));
@@ -963,8 +966,7 @@ export function currentLiveSignals(db, { direction = null } = {}) {
  * calibration backfill row is prior evidence and stays out of the forward ledger.
  */
 export function signalsWithoutCohorts(db) {
-  return db.prepare(`${SIGNAL_SELECT} WHERE s.source = 'live' AND ${CURRENT_SIGNAL}
-    AND s.calibration = 0
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.source = 'live' AND s.calibration = 0 AND ${CURRENT_SIGNAL}
     AND NOT EXISTS (SELECT 1 FROM cohorts c WHERE c.signal_id = s.id)
     ORDER BY s.observed_at, s.id`).all()
     .map((row) => withAdjustedPrices(db, mapSignal(row)));
@@ -1293,5 +1295,73 @@ export function closedPositionRows(db, { side, horizon, rulesVersion }) {
     JOIN paper_books b ON b.id = p.book_id
     WHERE b.side = ? AND p.state = 'closed' AND p.horizon_days = ? AND p.rules_version = ?`)
     .all(side, horizon, rulesVersion);
+}
+
+export function ledgerEventCount(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM ledger_events").get().n;
+}
+
+export function ledgerStartedOn(db) {
+  return db.prepare("SELECT MIN(d) AS d FROM ledger_days").get()?.d ?? null;
+}
+
+/**
+ * Unpriced rows grouped by the reason the engine recorded. A reason is evidence, never a guess at
+ * a fill, so both cohorts and picks are counted and then merged by reason.
+ */
+export function unpricedReasons(db, rulesVersion = null) {
+  const where = rulesVersion ? " AND rules_version = ?" : "";
+  const params = rulesVersion ? [rulesVersion] : [];
+  const merged = new Map();
+  const add = (row) => {
+    const entry = merged.get(row.reason) ?? { reason: row.reason, cohorts: 0, positions: 0 };
+    entry[row.table] = row.n;
+    merged.set(row.reason, entry);
+  };
+  for (const row of db.prepare(`SELECT unpriced_reason AS reason, COUNT(*) AS n FROM cohorts
+    WHERE unpriced_reason IS NOT NULL${where} GROUP BY unpriced_reason`).all(...params)) {
+    add({ ...row, table: "cohorts" });
+  }
+  for (const row of db.prepare(`SELECT unpriced_reason AS reason, COUNT(*) AS n FROM paper_positions
+    WHERE unpriced_reason IS NOT NULL${where} GROUP BY unpriced_reason`).all(...params)) {
+    add({ ...row, table: "positions" });
+  }
+  return [...merged.values()].sort((a, b) => a.reason.localeCompare(b.reason));
+}
+
+/** State clause shared by the ledger list reads; `superseded` is a flag, not an engine state. */
+function ledgerStateClause(alias, state) {
+  if (state === "superseded") return `${alias}.superseded_at IS NOT NULL`;
+  if (state && state !== "all") return `${alias}.state = '${state}'`;
+  return null;
+}
+
+/**
+ * Book rows with their positions, newest book first. Open and closed rows both return; the caller
+ * labels what it gets. `state` may be `all`, `open`, `closed`, `unpriced` or `superseded`.
+ */
+export function ledgerBookRows(db, { side = null, state = "all", limit = 100 } = {}) {
+  const filters = [];
+  const params = [];
+  if (side) { filters.push("b.side = ?"); params.push(side); }
+  const stateClause = ledgerStateClause("p", state);
+  if (stateClause) filters.push(stateClause);
+  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+  return db.prepare(`SELECT p.*, b.d AS book_d, b.side, b.rules_version AS book_rules_version,
+    b.notional
+    FROM paper_positions p JOIN paper_books b ON b.id = p.book_id
+    ${where} ORDER BY b.d DESC, b.side, p.horizon_days, p.rank LIMIT ?`).all(...params, clamp(limit, 1, 200));
+}
+
+/** Cohort rows across open, closed and unpriced states, newest observation first. */
+export function ledgerCohortRows(db, { state = "all", horizon = null, limit = 100 } = {}) {
+  const filters = [];
+  const params = [];
+  if (horizon) { filters.push("c.horizon_days = ?"); params.push(horizon); }
+  const stateClause = ledgerStateClause("c", state);
+  if (stateClause) filters.push(stateClause);
+  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
+  return db.prepare(`SELECT c.* FROM cohorts c
+    ${where} ORDER BY c.observed_at DESC, c.horizon_days, c.id LIMIT ?`).all(...params, clamp(limit, 1, 200));
 }
 

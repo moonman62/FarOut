@@ -51,7 +51,11 @@ export const api = {
   readAlerts: (payload) => request("/api/v1/alerts/read", { method: "POST", body: payload }),
   addNote: (payload) => request("/api/v1/notes", { method: "POST", body: payload }),
   deleteNote: (id) => request(`/api/v1/notes/${id}`, { method: "DELETE" }),
-  filings: (q = {}) => request(`/api/v1/filings?${new URLSearchParams(clean(q))}`)
+  filings: (q = {}) => request(`/api/v1/filings?${new URLSearchParams(clean(q))}`),
+  ledger: () => request("/api/v1/ledger"),
+  ledgerBooks: (q = {}) => request(`/api/v1/ledger/books?${new URLSearchParams(clean(q))}`),
+  ledgerCohorts: (q = {}) => request(`/api/v1/ledger/cohorts?${new URLSearchParams(clean(q))}`),
+  ingestStatus: () => request("/api/v1/ingest/status")
 };
 
 function clean(q) {

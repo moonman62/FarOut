@@ -616,8 +616,8 @@ test("a later nightly refetch keeps the calibration mark on the stored row", asy
     assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 0, "the backfill itself opened no cohort");
 
     // The nightly job sees the same accession again (a manual backdated run); the row must stay
-    // calibration evidence instead of flipping to a forward-only signal, and calibration history
-    // never enters the forward ledger.
+    // calibration evidence instead of flipping to a forward-only signal. Calibration only informs
+    // priors and half-lives, so the forward ledger still opens no cohort for it.
     const { runDaily } = await import("../src/run-daily.js");
     db.prepare("DELETE FROM ingest_cursors").run();
     await runDaily(db, { transport, now: OPEN, rawDir: null, trigger: "manual", log: noLog });
@@ -626,7 +626,7 @@ test("a later nightly refetch keeps the calibration mark on the stored row", asy
     assert.ok(row.calibration_run);
     assert.equal(row.actor_role, "Chief Executive Officer");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 1, "no duplicate");
-    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 0, "calibration opens no forward cohort");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 0, "calibration opens no cohort");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM paper_books").get().n, 0, "one signal is not a ten-name book");
   } finally {
     db.close();

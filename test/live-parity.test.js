@@ -321,7 +321,7 @@ test("llms.txt and the API page explain live mode, the ledger and retention", as
     assert.equal(schema.status, 200);
     assert.ok(schema.json.paths["/api/v1/ledger"]);
     assert.ok(schema.json.paths["/api/v1/ledger/cohorts"]);
-    assert.ok(schema.json.components.schemas.LedgerReport);
+    assert.ok(schema.json.components.schemas.LedgerSummary);
   } finally {
     await app.close();
     db.close();
@@ -362,10 +362,10 @@ test("an agent reads the ledger books, cohorts and the pre-registered success re
     assert.equal(empty.json.source, "live");
     assert.equal(empty.json.demo, false);
     assert.equal(empty.json.methodology_version, "aix-2");
-    assert.equal(empty.json.success_read.status, "collecting");
+    assert.equal(empty.json.success_read.status, "pending");
     assert.equal(empty.json.success_read.ready, false);
-    assert.equal(empty.json.success_read.criteria.length, 5);
-    assert.equal(empty.json.kill_clock.status, "running");
+    assert.equal(empty.json.success_read.thresholds.length, 5);
+    assert.equal(empty.json.kill_clock.triggered, false);
 
     addLedgerDays(db, 60);
     addPassingLedger(db);
@@ -373,47 +373,48 @@ test("an agent reads the ledger books, cohorts and the pre-registered success re
     const full = await app.call("/api/v1/ledger");
     assert.equal(full.json.success_read.status, "pass");
     assert.equal(full.json.success_read.ready, true);
-    assert.equal(full.json.success_read.met, 5);
+    assert.equal(full.json.success_read.met_count, 5);
     assert.equal(full.json.counts.cohorts.closed, 150);
-    assert.equal(full.json.kill_clock.status, "running");
+    assert.equal(full.json.kill_clock.triggered, false);
 
     const books = await app.call("/api/v1/ledger/books");
     assert.equal(books.status, 200);
     assert.equal(books.json.source, "live");
-    assert.equal(books.json.items.length, 1);
-    assert.ok(books.json.items[0].positions.length >= 1);
-    assert.equal((await app.call("/api/v1/ledger/books?side=short")).json.items.length, 0);
+    assert.equal(books.json.books.length, 1);
+    assert.ok(books.json.books[0].positions.length >= 1);
+    assert.equal((await app.call("/api/v1/ledger/books?side=short")).json.books.length, 0);
 
     const cohorts = await app.call("/api/v1/ledger/cohorts?state=closed&horizon=5&limit=2");
     assert.equal(cohorts.status, 200);
-    assert.equal(cohorts.json.items.length, 2);
-    assert.ok(cohorts.json.items.every((row) => row.state === "closed" && row.horizon_days === 5));
-    assert.equal((await app.call("/api/v1/ledger/cohorts?state=open")).json.items.length, 0);
+    assert.equal(cohorts.json.cohorts.length, 2);
+    assert.ok(cohorts.json.cohorts.every((row) => row.state === "closed" && row.horizon_days === 5));
+    assert.equal((await app.call("/api/v1/ledger/cohorts?state=open")).json.cohorts.length, 0);
 
     addLedgerDays(db, 60, 60);
     const later = await app.call("/api/v1/ledger");
-    assert.equal(later.json.kill_clock.days_elapsed, 120);
-    assert.equal(later.json.kill_clock.status, "survived");
+    assert.equal(later.json.kill_clock.elapsed_days, 120);
+    assert.equal(later.json.kill_clock.reached, true);
+    assert.equal(later.json.kill_clock.triggered, false, "a passing read survives the clock");
   } finally {
     await app.close();
     db.close();
   }
 });
 
-test("a due success read fails while short and the kill clock reaches kill_due", async () => {
+test("a due success read misses while short and the kill clock triggers", async () => {
   const db = openDb(":memory:", { mode: "live" });
   const app = await serve(db);
   try {
     addLedgerDays(db, 61);
     const due = await app.call("/api/v1/ledger");
     assert.equal(due.json.success_read.ready, true);
-    assert.equal(due.json.success_read.status, "fail");
-    assert.ok(due.json.success_read.criteria.some((criterion) => !criterion.met));
-    assert.equal(due.json.kill_clock.status, "running");
+    assert.equal(due.json.success_read.status, "miss");
+    assert.ok(due.json.success_read.thresholds.some((threshold) => !threshold.met));
+    assert.equal(due.json.kill_clock.triggered, false);
 
     addLedgerDays(db, 59, 61);
     const killed = await app.call("/api/v1/ledger");
-    assert.equal(killed.json.kill_clock.status, "kill_due");
+    assert.equal(killed.json.kill_clock.triggered, true);
   } finally {
     await app.close();
     db.close();
@@ -429,7 +430,8 @@ test("a demo desk answers an empty ledger but stays demo", async () => {
     assert.equal(res.status, 200);
     assert.equal(res.json.demo, true);
     assert.equal(res.json.source, "demo");
-    assert.equal(res.json.success_read.status, "collecting");
+    assert.equal(res.json.available, false);
+    assert.equal(res.json.success_read.status, "pending");
     assert.equal(res.json.counts.cohorts.closed, 0);
   } finally {
     await app.close();

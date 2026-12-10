@@ -23,6 +23,7 @@ try {
     ["GET", "/api/v1/filings"],
     ["GET", "/api/v1/ingest/status"],
     ["GET", "/api/v1/ledger"],
+    ["GET", "/api/v1/ledger/books"],
     ["GET", "/api/v1/ledger/cohorts"],
     ["GET", "/api/v1/calibration"]
   ];

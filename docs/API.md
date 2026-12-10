@@ -27,11 +27,11 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/actors/:id` | profile + recent signals |
 | GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `run_id`, `source_url`, `dossier_url` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
-| GET | `/api/v1/ingest/status` | last run, last success, filing/signal/run counts, current errors |
+| GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, filing/signal/run counts, current errors |
+| GET | `/api/v1/ledger` | rules version, counts, metrics, five 60-day thresholds, kill clock, corrections |
+| GET | `/api/v1/ledger/books` | `side=long\|short`, `state=all\|open\|closed\|unpriced\|superseded`, `limit` |
+| GET | `/api/v1/ledger/cohorts` | `horizon=5\|20`, `state`, `limit` |
 | GET | `/api/v1/calibration` | pre-go-live role evidence, last backfill, coverage and operator biases |
-| GET | `/api/v1/ledger` | rules version, counts, metrics, 60-day success read and 120-day kill clock |
-| GET | `/api/v1/ledger/books` | `side=long\|short`, `limit`; books with picks and outcomes |
-| GET | `/api/v1/ledger/cohorts` | `state=open\|closed\|unpriced`, `horizon=5\|20`, `limit`, `offset` |
 
 ## Writes (JSON body; local, no keys beyond the API key)
 
@@ -65,10 +65,6 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 
 `facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. A live brief also names unpriced days, superseded or withdrawn rows, actors below the five-cohort floor and calibration rows on the file. `ingest_run` is `{ run_id, status, started_at, finished_at, partial }` and a `partial` or `failed` run is stated in `unknowns`. A brief only cites rows from its own `source`: rows from the other mode are counted in `unknowns`. Briefs are for reasoning assistance, not advice.
 
-## Ledger objects
-
-`GET /api/v1/ledger` returns `{ rules_version, rules, counts, metrics, success_read, kill_clock, thin_sample, note, source, as_of, demo, methodology_version }`. `success_read` is `{ status: collecting|pass|fail, ready, days_elapsed, criteria[] }`; the criteria and their thresholds are fixed in ADR-0006 and it stays `collecting` for the first 60 materialised trading days. `kill_clock` counts to 120 and is `running|survived|kill_due`. Books and cohorts are read-only and include `unpriced` rows, which outcomes exclude rather than fill.
-
 ## Retention
 
 Raw XML is pruned automatically after 90 days. Signals, price bars, the filing inbox and the ledger are permanent; a pruned signal keeps its `accession`, `source_url` and `raw_path`, with `raw_pruned_at` dating the prune. A document still cited by an open pick or open cohort is never removed.
@@ -81,7 +77,20 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 ## Ingest status object
 
-`{ last_run, last_success, running, stale_running, counts, errors[], source, as_of, demo }`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error }` and `status` is `running|ok|partial|failed|skipped`. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true). A dry run is recorded with `dry_run: true` and zero fetch/store counts.
+`{ health, last_run, last_success, last_bad_night, running, stale_running, counts, errors[], source, as_of, demo }`. `health` is `never|running|stale|ok|degraded|failed|skipped`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error }` and `status` is `running|ok|partial|failed|skipped`. A `partial` run means a stage after discovery failed (the ledger stage is the usual one), so it sets `health: degraded`, is the `last_bad_night` and is never the `last_success`; `last_bad_night` persists after a later ok run so a bad night stays visible. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true, `health: stale`). A dry run is recorded with `dry_run: true` and zero fetch/store counts.
+
+## Paper ledger object
+
+`GET /api/v1/ledger` returns `{ rules_version, paper: true, equal_weight: true, available, empty, thin_sample, horizon_days, cost_rate, min_aix, counts, metrics, success_read, kill_clock, corrections[], source, as_of, demo }`.
+
+- `success_read` is ADR-0006 verbatim: `window_days: 60`, `status` `pending|pass|miss`, `met_count`, and five `thresholds` (`cohorts` ≥150, `mean_excess` >0, `hit_rate` ≥0.52, `ic` ≥0.05, `portfolio_excess` >0) each with `target`, `value`, `n`, `thin` and `progress`. The verdict stays `pending` before 60 trading days, however good the progress looks.
+- `kill_clock` is `{ limit_days: 120, elapsed_days, days_remaining, reached, started_on, triggered }`; `triggered` is a reached clock without a pass.
+- `thin_sample` (30) is the floor under which a metric carries `thin: true`; IC also carries `ic_thin`, drawdown `drawdown_thin`. Thin labels the sample, never hides the number.
+- `metrics.cohorts` is keyed by horizon (`5`, `20`) and `metrics.books` by `long`, `short` and `combined`, each with `n` and `mean_excess`; IC also carries `ic_n`, drawdown `days`.
+- `counts` holds `days`, `last_day`, `cohorts`/`positions` by state, `corrections` and `unpriced: { total, items[] }` where an item is `{ reason, cohorts, positions }`.
+- `available` is false in demo mode; the endpoint still answers 200.
+
+`GET /api/v1/ledger/books` returns books newest first, each `{ id, d, side, rules_version, stale_rules, notional, slot_notional, equal_weight, positions[] }`; a position carries `entry_date`, `entry_close`, `exit_date`, `exit_close`, `horizon_days`, `state`, `label`, `unpriced_reason`, `superseded_at`, `superseded_by`, `excess_return`. `GET /api/v1/ledger/cohorts` returns `cohorts[]` with the same labels plus `observed_at`, `accession` and `aix`. `label` is `superseded` when a correction touched the row, otherwise the engine state. Unpriced rows keep `entry_close`/`exit_close` null and carry the reason; they never enter metrics.
 
 ## Calibration object
 
@@ -94,3 +103,4 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 3. Re-fetch before acting; `aix` decays with age and drift.
 4. Cite `source_url` and `observed_at` from `provenance[]`.
 5. Treat `demo: true` as synthetic events.
+6. On the ledger, read `success_read` and `kill_clock` first, and carry `n` beside IC or drawdown; a `thin` sample is context, not a result.
