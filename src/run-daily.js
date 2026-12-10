@@ -22,6 +22,7 @@ import {
   ingestCursor,
   ingestUniverse,
   latestIngestRun,
+  setMetaValue,
   startIngestRun
 } from "./repo.js";
 
@@ -74,8 +75,9 @@ export async function runDaily(db, {
   const report = reportBase(runId, dryRun);
 
   const finish = (status, extra = {}) => {
+    const finishedAt = new Date().toISOString();
     finishIngestRun(db, runId, {
-      at: new Date().toISOString(),
+      at: finishedAt,
       status,
       issuersPolled: extra.issuersPolled ?? 0,
       fetched: extra.fetched ?? 0,
@@ -83,6 +85,9 @@ export async function runDaily(db, {
       rejects: extra.rejects ?? 0,
       error: extra.error ?? null
     });
+    // Every payload's `as_of` dates the prices and scores the run left behind; a dry run wrote
+    // nothing, so it never moves it.
+    if (!dryRun) setMetaValue(db, "as_of", finishedAt);
     report.status = status;
     return report;
   };
@@ -146,7 +151,8 @@ export async function runDaily(db, {
         transaction(db, () => {
           recordDeletedFiling(db, {
             accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status
+            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status,
+            ingestRunId: runId
           });
           advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
         });
@@ -169,7 +175,7 @@ export async function runDaily(db, {
             formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at,
             rawXml: document.xml, rawPath,
             sourceUrl: document.url ?? documentUrl(issuer.cik, candidate.accession, document.name),
-            rawDocumentName: document.name
+            rawDocumentName: document.name, ingestRunId: runId
           });
           advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
           return stored;

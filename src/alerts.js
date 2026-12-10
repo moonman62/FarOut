@@ -42,9 +42,12 @@ function candidates(db, ticker, day) {
 /**
  * Record or recount the alert for one watched issuer and observed day.
  *
+ * `runId` is the ingest run that stored the evidence, so an alert can always name how it was
+ * produced even after a later recount.
+ *
  * @returns {number|null} the alert id, or null when no signal qualifies and none exists yet
  */
-export function recordWatchedAlert(db, { ticker, day, at, amends = null }) {
+export function recordWatchedAlert(db, { ticker, day, at, amends = null, runId = null }) {
   if (!ticker || !day) return null;
   if (!isWatched(db, String(ticker).toUpperCase())) return null;
 
@@ -71,6 +74,7 @@ export function recordWatchedAlert(db, { ticker, day, at, amends = null }) {
       count,
       source_url: lead?.source_url ?? prior.source_url,
       amends_accession: amends ?? prior.amends_accession,
+      run_id: runId ?? prior.run_id,
       read_at: reopen ? null : prior.read_at
     });
     return prior.id;
@@ -86,12 +90,13 @@ export function recordWatchedAlert(db, { ticker, day, at, amends = null }) {
     day,
     count,
     source_url: lead.source_url,
-    amends_accession: amends
+    amends_accession: amends,
+    run_id: runId
   });
 }
 
 /** A post-acceptance deletion withdrew an accession: recount its day, never add an alert. */
-export function refreshWatchedAlert(db, { ticker, day, at }) {
+export function refreshWatchedAlert(db, { ticker, day, at, runId = null }) {
   if (!ticker || !day) return null;
   const upper = String(ticker).toUpperCase();
   const prior = alertForDay(db, upper, day);
@@ -105,6 +110,7 @@ export function refreshWatchedAlert(db, { ticker, day, at }) {
       body: bodyFor({ count, day, rows, prior }),
       count,
       signal_id: null,
+      run_id: runId ?? prior.run_id,
       read_at: prior.read_at
     });
     return prior.id;
@@ -117,6 +123,7 @@ export function refreshWatchedAlert(db, { ticker, day, at }) {
     body: bodyFor({ count, day, rows, prior }),
     count,
     source_url: lead.source_url,
+    run_id: runId ?? prior.run_id,
     read_at: reopen ? null : prior.read_at
   });
   return prior.id;

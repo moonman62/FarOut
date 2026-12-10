@@ -31,6 +31,8 @@ const mapSignal = (r) => ({
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
   shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
   price_fallback: Boolean(r.price_fallback),
+  ingest_run_id: r.ingest_run_id ?? null,
+  raw_pruned_at: r.raw_pruned_at ?? null,
   entry_price: entryPrice(r),
   raw_entry_price: entryPrice(r),
   priced: isPriced({ ...r, source: r.source ?? "demo" }),
@@ -254,6 +256,24 @@ export function updateSignalDerived(db, rowKey, { strength, kind, crowding, titl
     .run(strength, kind, crowding, title, rowKey);
 }
 
+/** Unpriced days recorded for an issuer; a brief states them rather than hiding the outage. */
+export function countUnpricedDays(db, ticker) {
+  return db.prepare("SELECT COUNT(*) AS n FROM price_unpriced_days WHERE ticker = ?")
+    .get(String(ticker).toUpperCase()).n;
+}
+
+/** Distinct actors on the issuer's current live rows whose 20-day cohort evidence is under `floor`. */
+export function actorsBelowCohortFloor(db, ticker, floor) {
+  return db.prepare(`
+    SELECT COUNT(*) AS n FROM (
+      SELECT s.actor_id FROM signals s
+      WHERE s.ticker = ? AND s.source = 'live' AND s.actor_id IS NOT NULL AND ${CURRENT_SIGNAL}
+      GROUP BY s.actor_id
+      HAVING (SELECT COUNT(*) FROM cohorts c JOIN signals x ON x.id = c.signal_id
+              WHERE x.actor_id = s.actor_id AND c.horizon_days = 20 AND c.state = 'closed') < ?
+    )`).get(String(ticker).toUpperCase(), floor).n;
+}
+
 export function listNotes(db, ticker) {
   return db.prepare("SELECT * FROM notes WHERE ticker = ? ORDER BY created_at DESC").all(String(ticker).toUpperCase());
 }
@@ -347,20 +367,22 @@ export function addAlert(db, { ticker, signal_id, level, title, body, created_at
  */
 export function insertAlert(db, alert) {
   return db.prepare(`
-    INSERT INTO alerts(ticker, signal_id, level, title, body, created_at, day, count, source_url, amends_accession)
-    VALUES(?,?,?,?,?,?,?,?,?,?)
+    INSERT INTO alerts(ticker, signal_id, level, title, body, created_at, day, count, source_url, amends_accession, run_id)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(ticker, day) WHERE day IS NOT NULL DO UPDATE SET
       signal_id = excluded.signal_id, level = excluded.level, title = excluded.title,
       body = excluded.body, count = excluded.count, source_url = excluded.source_url,
-      amends_accession = COALESCE(excluded.amends_accession, alerts.amends_accession)`)
+      amends_accession = COALESCE(excluded.amends_accession, alerts.amends_accession),
+      run_id = COALESCE(excluded.run_id, alerts.run_id)`)
     .run(
       alert.ticker, alert.signal_id ?? null, alert.level, alert.title, alert.body,
-      alert.created_at, alert.day, alert.count, alert.source_url ?? null, alert.amends_accession ?? null
+      alert.created_at, alert.day, alert.count, alert.source_url ?? null, alert.amends_accession ?? null,
+      alert.run_id ?? null
     ).lastInsertRowid;
 }
 
 const ALERT_UPDATABLE = new Set([
-  "signal_id", "level", "title", "body", "count", "source_url", "amends_accession", "read_at"
+  "signal_id", "level", "title", "body", "count", "source_url", "amends_accession", "read_at", "run_id"
 ]);
 
 export function updateAlert(db, id, fields) {
@@ -409,6 +431,7 @@ const mapAlert = (row) => {
     count: row.count ?? 1,
     source_url: row.source_url ?? null,
     amends_accession: row.amends_accession ?? null,
+    run_id: row.run_id ?? null,
     dossier_url: dossier
   };
 };
@@ -447,14 +470,17 @@ export function ingestSignal(db, signal) {
       informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
-      shares, price_usd, value_usd, price_fallback)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      shares, price_usd, value_usd, price_fallback, ingest_run_id, raw_pruned_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
       shares = excluded.shares, price_usd = excluded.price_usd,
       value_usd = excluded.value_usd, price_fallback = excluded.price_fallback,
-      superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at`)
+      superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at,
+      raw_path = COALESCE(excluded.raw_path, signals.raw_path),
+      raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
+      ingest_run_id = COALESCE(excluded.ingest_run_id, signals.ingest_run_id)`)
     .run(
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
@@ -465,7 +491,8 @@ export function ingestSignal(db, signal) {
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
       signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
-      signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0
+      signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
+      signal.ingest_run_id ?? null, signal.raw_pruned_at ?? null
     );
 }
 
@@ -598,8 +625,20 @@ export function latestIngestRun(db, statuses = null) {
   return row ? mapRun(row) : null;
 }
 
-export function recentIngestErrors(db, limit = 5) {
-  return db.prepare(`
+/**
+ * The newest ingest run that stored a current live row for this ticker. A brief cites this so an
+ * agent can date the evidence to a run and see whether that run finished cleanly.
+ */
+export function latestRunForTicker(db, ticker) {
+  const row = db.prepare(`
+    SELECT r.id, r.status, r.started_at, r.finished_at, r.error
+    FROM signals s JOIN ingest_runs r ON r.id = s.ingest_run_id
+    WHERE s.ticker = ? AND s.source = 'live'
+    ORDER BY r.started_at DESC, r.id DESC LIMIT 1`).get(String(ticker).toUpperCase());
+  return row ?? null;
+}
+
+export function recentIngestErrors(db, limit = 5) {  return db.prepare(`
     SELECT id, started_at, finished_at, status, error FROM ingest_runs
     WHERE error IS NOT NULL AND status IN ('partial','failed') AND COALESCE(dry_run, 0) = 0
     ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 50));
@@ -910,6 +949,25 @@ export function ledgerEvents(db, limit = 200) {
 }
 
 /* ---------------------------------------------------------- ledger reads */
+
+/** Materialised ledger days; the clock the 60-day read and 120-day kill run on. */
+export function ledgerDayCount(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM ledger_days").get().n;
+}
+
+/** Cohorts paged for an agent read, newest observation first, with any outcome attached. */
+export function listCohorts(db, { state = null, horizon = null, limit = 50, offset = 0 } = {}) {
+  const where = [];
+  const params = [];
+  if (state) { where.push("c.state = ?"); params.push(state); }
+  if (horizon) { where.push("c.horizon_days = ?"); params.push(Number(horizon)); }
+  return db.prepare(`
+    SELECT c.*, o.hit AS outcome_hit, o.excess_return AS outcome_excess
+    FROM cohorts c LEFT JOIN outcomes o ON o.cohort_id = c.id AND o.horizon_days = c.horizon_days
+    ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+    ORDER BY c.observed_at DESC, c.id DESC LIMIT ? OFFSET ?`)
+    .all(...params, clamp(limit, 1, 200), offset);
+}
 
 export function closedCohorts(db, { horizon = 5, rulesVersion = null } = {}) {
   const params = [horizon];

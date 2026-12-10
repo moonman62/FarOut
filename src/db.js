@@ -23,7 +23,9 @@ const SIGNAL_COLUMNS = {
   shares: "REAL",
   price_usd: "REAL",
   value_usd: "REAL",
-  price_fallback: "INTEGER NOT NULL DEFAULT 0"
+  price_fallback: "INTEGER NOT NULL DEFAULT 0",
+  ingest_run_id: "INTEGER",
+  raw_pruned_at: "TEXT"
 };
 
 // Columns added to the inbox after ticket 03 drafted it. The amendment columns let a 4/A be
@@ -42,7 +44,8 @@ const ALERT_COLUMNS = {
   day: "TEXT",
   count: "INTEGER NOT NULL DEFAULT 1",
   source_url: "TEXT",
-  amends_accession: "TEXT"
+  amends_accession: "TEXT",
+  run_id: "INTEGER"
 };
 
 // Columns added to the ledger tables after ticket 08 drafted them: the provenance of the source

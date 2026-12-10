@@ -2,7 +2,8 @@
 
 import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
-  actorsWithEvidence, dataMeta, isWatched, listNotes, priceHistory, getIssuer, signalsForIssuer
+  actorsBelowCohortFloor, actorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
+  latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 
@@ -39,8 +40,15 @@ export function buildDossier(db, ticker, now = new Date()) {
 
   const actors = actorsWithEvidence(db, { limit: 100 });
   const actorById = new Map(actors.map((a) => [a.id, a]));
-  const raw = signalsForIssuer(db, issuer.ticker);
-  const excluded = signalsForIssuer(db, issuer.ticker, { currentOnly: false }).length - raw.length;
+  // A briefing cites the mode's own rows: a stray row from the other database mode never leaks
+  // into a score, a fact or a provenance link.
+  const all = signalsForIssuer(db, issuer.ticker, { currentOnly: false });
+  const signalsOfMode = all.filter((s) => s.source === meta.source);
+  const foreign = all.length - signalsOfMode.length;
+  const raw = signalsOfMode.filter((s) => !s.superseded_by && !s.withdrawn_at);
+  const excluded = signalsOfMode.length - raw.length;
+  const superseded = signalsOfMode.filter((s) => s.superseded_by).length;
+  const withdrawn = signalsOfMode.filter((s) => s.withdrawn_at).length;
   const signals = raw.map((s) => enrich(s, actorById, issuer, now, { version, peers: raw }));
   const score = scoreIssuer(issuer, raw, now, issuer.price_now ?? issuer.price, actorById, { version });
   score.methodology_version = version;
@@ -48,8 +56,18 @@ export function buildDossier(db, ticker, now = new Date()) {
   const counters = signals.filter((s) => s.direction !== score.direction && s.direction !== "neutral").slice(0, 4);
   const notes = listNotes(db, issuer.ticker);
   const history = priceHistory(db, issuer.ticker, 40);
+  const evidenceRun = meta.demo ? null : latestRunForTicker(db, issuer.ticker);
+  const liveShape = meta.demo
+    ? {}
+    : {
+        unpricedDays: countUnpricedDays(db, issuer.ticker),
+        belowFloor: actorsBelowCohortFloor(db, issuer.ticker, AIX2.alphaUsableCohorts)
+      };
 
-  const brief = buildBrief({ db, issuer, score, signals, counters, notes, now, meta, excluded });
+  const brief = buildBrief({
+    db, issuer, score, signals, counters, notes, now, meta, excluded, superseded, withdrawn,
+    foreign, ingestRun: evidenceRun, ...liveShape
+  });
 
   return {
     ...issuer,
@@ -72,7 +90,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   };
 }
 
-export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0 }) {
+export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0, superseded = 0, withdrawn = 0, foreign = 0, unpricedDays = 0, belowFloor = 0, ingestRun = null }) {
   const ranked = [...signals].sort(byWeight).slice(0, 6);
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
@@ -93,9 +111,27 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   if ((score.components.crowding ?? 0) >= 0.55) unknowns.push(`Crowding is ${Math.round(score.components.crowding * 100)}%; consensus may already price part of this.`);
   if (score.components.corroborating_actors < 2) unknowns.push("No second independent actor; this could be idiosyncratic.");
   if (excluded) unknowns.push(`${excluded} amended or withdrawn row(s) sit in history and are excluded from the index; never sum them with the current rows.`);
+  if (foreign) unknowns.push(`${foreign} row(s) from the other source mode sit in this database and are not cited.`);
   if (!meta.demo) {
+    if (unpricedDays) unknowns.push(`${unpricedDays} unpriced day(s) for ${issuer.ticker} have no usable close; outcomes wait rather than guess.`);
+    if (superseded) unknowns.push(`${superseded} superseded row(s) sit in history and are excluded from the index; never sum them with the current rows.`);
+    if (withdrawn) unknowns.push(`${withdrawn} withdrawn row(s) were deleted after acceptance and stay out of the index.`);
+    if (belowFloor) unknowns.push(`${belowFloor} actor(s) on this file sit below the ${AIX2.alphaUsableCohorts}-cohort floor; their alpha is the role prior.`);
     unknowns.push("Actor alpha is shrunk toward a role prior and is thin until cohorts accumulate.");
     if (!score.components.alpha_usable) unknowns.push(`Actor alpha needs ${AIX2.alphaUsableCohorts} closed 20-day cohorts before it moves off the role prior.`);
+    if (ingestRun) {
+      unknowns.push(
+        `Evidence came from ingest run ${ingestRun.id} (${ingestRun.status}, started ${ingestRun.started_at})${ingestRun.finished_at ? `, finished ${ingestRun.finished_at}` : ""}.`
+      );
+      if (ingestRun.status === "partial" || ingestRun.status === "failed") {
+        unknowns.push(
+          `Ingest run ${ingestRun.id} is ${ingestRun.status}: some issuers failed, so this evidence may be incomplete.` +
+          (ingestRun.error ? ` Reported error: ${ingestRun.error}` : "")
+        );
+      }
+    } else {
+      unknowns.push("No ingest run is linked to this evidence; it predates run stamping or arrived outside ingest.");
+    }
   }
   if (meta.demo) {
     unknowns.push("Actor alpha is seeded fixture history, not a live measured track record.");
@@ -140,6 +176,15 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
     demo: meta.demo,
     source: meta.source,
     as_of: meta.as_of,
+    ingest_run: ingestRun
+      ? {
+          run_id: ingestRun.id,
+          status: ingestRun.status,
+          started_at: ingestRun.started_at,
+          finished_at: ingestRun.finished_at,
+          partial: ingestRun.status === "partial"
+        }
+      : null,
     disclaimer: meta.demo
       ? `${APP_NAME} assists research. Synthetic demo events; not investment advice.`
       : `${APP_NAME} assists research. Live EDGAR filings; verify the primary document. Not investment advice.`

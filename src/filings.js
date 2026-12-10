@@ -195,7 +195,7 @@ function clusterTitle(title, kind) {
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
  *          fetchedAt:string, rawXml:string|null, rawPath?:string, sourceUrl?:string,
- *          rawDocumentName?:string}} filing
+ *          rawDocumentName?:string, ingestRunId?:number|null}} filing
  * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
  *           amendment_of:string|null}}
  */
@@ -246,6 +246,7 @@ export function storeFiling(db, filing) {
     for (const signal of signals) {
       signal.superseded_by = superseder;
       signal.withdrawn_at = null;
+      signal.ingest_run_id = filing.ingestRunId ?? null;
     }
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
     ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
@@ -275,11 +276,18 @@ export function storeFiling(db, filing) {
     // amendment replaces its original instead of adding to it, and a rerun updates one row.
     const amends = supersession?.original ?? null;
     for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
-      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends });
+      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends, runId: filing.ingestRunId ?? null });
     }
     // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
     for (const peer of refreshedPeers) {
-      if (peer.observed_at) recordWatchedAlert(db, { ticker: document.ticker, day: etDate(new Date(peer.observed_at)), at: filing.fetchedAt });
+      if (peer.observed_at) {
+        recordWatchedAlert(db, {
+          ticker: document.ticker,
+          day: etDate(new Date(peer.observed_at)),
+          at: filing.fetchedAt,
+          runId: filing.ingestRunId ?? null
+        });
+      }
     }
 
     db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
@@ -297,7 +305,7 @@ export function storeFiling(db, filing) {
  * A previously accepted accession now answers 403/404. Keep the inbox evidence, date the deletion
  * and withdraw the accession's rows from the index; a run never fails on this.
  */
-export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status }) {
+export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null }) {
   return transaction(db, () => {
     const trimmed = String(accession ?? "").trim();
     if (!trimmed) throw new Error("recordDeletedFiling needs an accession.");
@@ -311,7 +319,7 @@ export function recordDeletedFiling(db, { accession, cik, ticker, formType, file
     // No new alert for a deletion; an alert already standing for that day is recounted so the
     // withdrawn rows leave its body too.
     for (const pair of accessionAlertDays(db, trimmed)) {
-      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt });
+      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt, runId: ingestRunId });
     }
     return { state: "deleted", withdrawn };
   });

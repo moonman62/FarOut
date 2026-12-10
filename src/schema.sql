@@ -81,7 +81,9 @@ CREATE TABLE IF NOT EXISTS signals (
   shares REAL,
   price_usd REAL,
   value_usd REAL,
-  price_fallback INTEGER NOT NULL DEFAULT 0
+  price_fallback INTEGER NOT NULL DEFAULT 0,
+  ingest_run_id INTEGER REFERENCES ingest_runs(id) ON DELETE SET NULL,
+  raw_pruned_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals(ticker, observed_at DESC);
@@ -119,7 +121,8 @@ CREATE TABLE IF NOT EXISTS alerts (
   day TEXT,
   count INTEGER NOT NULL DEFAULT 1,
   source_url TEXT,
-  amends_accession TEXT
+  amends_accession TEXT,
+  run_id INTEGER REFERENCES ingest_runs(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_unread ON alerts(read_at, created_at DESC);
 -- The one-alert-per-(ticker, day) guard lives in db.js, after an older table has gained `day`.

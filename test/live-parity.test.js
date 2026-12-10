@@ -1,0 +1,274 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { buildDossier } from "../src/dossier.js";
+import { ingestSignal } from "../src/repo.js";
+import { runDaily } from "../src/run-daily.js";
+import { openDb } from "../src/db.js";
+import { seed } from "../scripts/seed.js";
+import { serve } from "./fixtures/live-helper.js";
+import {
+  ACCESSION, ACME, BETA, baseOptions, fakeSec, feed, form4, keys, liveDb
+} from "./fixtures/live-helper.js";
+
+const key = keys();
+after(() => key.cleanup());
+
+const LATER = new Date("2026-12-10T23:00:00Z");
+
+test("a live brief cites the ingest run that stored its evidence", async () => {
+  const db = liveDb();
+  const transport = fakeSec({
+    submissions: { [ACME]: feed([{ accession: ACCESSION }]) },
+    documents: { [ACCESSION]: form4({}) }
+  });
+  try {
+    const report = await runDaily(db, baseOptions(transport));
+    assert.equal(report.status, "ok");
+
+    const brief = buildDossier(db, "ACME", LATER).brief;
+    assert.equal(brief.demo, false);
+    assert.equal(brief.source, "live");
+    assert.ok(brief.as_of, "a live brief is dated");
+    assert.equal(brief.ingest_run.run_id, report.run_id, "the run that stored the evidence is named");
+    assert.equal(brief.ingest_run.status, "ok");
+    assert.equal(brief.ingest_run.started_at, report.started_at ?? brief.ingest_run.started_at);
+  } finally {
+    db.close();
+  }
+});
+
+test("a partial run is cited as partial, never as a clean one", async () => {
+  const db = liveDb({ watch: [], universe: [[ACME, "ACME"], [BETA, "BETA"]] });
+  const failed = Object.assign(new Error("HTTP 500"), { status: 500 });
+  const transport = fakeSec({
+    submissions: { [ACME]: feed([{ accession: ACCESSION }]), [BETA]: failed },
+    documents: { [ACCESSION]: form4({}) }
+  });
+  try {
+    const report = await runDaily(db, baseOptions(transport));
+    assert.equal(report.status, "partial");
+
+    const brief = buildDossier(db, "ACME", LATER).brief;
+    assert.equal(brief.ingest_run.run_id, report.run_id);
+    assert.equal(brief.ingest_run.status, "partial");
+    assert.match(brief.unknowns.join(" "), /partial/i);
+    assert.match(brief.unknowns.join(" "), new RegExp(String(report.run_id)));
+  } finally {
+    db.close();
+  }
+});
+
+function demoRow(db, ticker, over = {}) {
+  ingestSignal(db, {
+    external_id: `demo-${ticker}-${Math.random()}`,
+    ticker,
+    lens: "insiders",
+    kind: "open_market_buy",
+    direction: "bullish",
+    title: "Authored demo purchase",
+    detail: "demo detail",
+    strength: 3,
+    informed_at: "2026-12-01",
+    observed_at: "2026-12-02",
+    source_kind: "fixture",
+    source_ref: "DEMO-1",
+    source_url: "https://example.com/demo-1",
+    excerpt: "demo excerpt",
+    provenance_quality: 0.6,
+    crowding: 0.2,
+    price_at_disclosure: 5,
+    source: "demo",
+    ...over
+  });
+}
+
+async function briefFor(db, over = {}) {
+  const transport = fakeSec({
+    submissions: over.submissions ?? { [ACME]: feed([{ accession: ACCESSION }]) },
+    documents: over.documents ?? { [ACCESSION]: form4({}) }
+  });
+  const report = await runDaily(db, baseOptions(transport));
+  return { report, brief: buildDossier(db, "ACME", LATER).brief };
+}
+
+test("a live brief cannot cite a demo row and says how many it skipped", async () => {
+  const db = liveDb();
+  try {
+    const { brief } = await briefFor(db);
+    demoRow(db, "ACME");
+    const dossier = buildDossier(db, "ACME", LATER);
+    const briefAfter = dossier.brief;
+    assert.ok(brief.ingest_run, "sanity: the live run is cited");
+    assert.ok(dossier.signals.every((signal) => signal.source === "live"), "only live rows are scored");
+    assert.match(briefAfter.provenance.map((p) => p.source_url).join(" "), /sec\.gov/);
+    assert.ok(!briefAfter.provenance.some((p) => p.source_url === "https://example.com/demo-1"));
+    assert.ok(!briefAfter.facts.join(" ").includes("Authored demo purchase"));
+    assert.match(briefAfter.unknowns.join(" "), /1 row\(s\) from the other source mode/);
+    assert.equal(briefAfter.demo, false);
+    assert.equal(briefAfter.source, "live");
+  } finally {
+    db.close();
+  }
+});
+
+test("a live brief states unpriced days for the issuer", async () => {
+  const db = liveDb();
+  try {
+    await briefFor(db);
+    db.prepare(`INSERT INTO price_unpriced_days(ticker, d, reason, recorded_at)
+      VALUES('ACME','2026-12-09','no bar',?)`).run(LATER.toISOString());
+    db.prepare(`INSERT INTO price_unpriced_days(ticker, d, reason, recorded_at)
+      VALUES('ACME','2026-12-08','no bar',?)`).run(LATER.toISOString());
+
+    const brief = buildDossier(db, "ACME", LATER).brief;
+    assert.match(brief.unknowns.join(" "), /2 unpriced day/);
+    assert.match(brief.unknowns.join(" "), /no usable close/);
+  } finally {
+    db.close();
+  }
+});
+
+test("superseded and withdrawn rows are named as history in a live brief", async () => {
+  const db = liveDb();
+  const original = "0000000010-26-000051";
+  const amendment = "0000000010-26-000052";
+  const row = { code: "P", shares: 10_000, price: 100, date: "2026-12-09" };
+  try {
+    const { brief } = await briefFor(db, {
+      submissions: {
+        [ACME]: feed([
+          { accession: original, acceptance: "2026-12-10T19:00:00.000Z" },
+          { accession: amendment, form: "4/A", acceptance: "2026-12-10T21:00:00.000Z" }
+        ])
+      },
+      documents: {
+        [original]: form4({ rows: [row] }),
+        [amendment]: form4({ documentType: "4/A", originalDate: "2026-12-10", rows: [row] })
+      }
+    });
+    assert.equal(brief.demo, false);
+    assert.match(brief.unknowns.join(" "), /1 superseded row/);
+    assert.match(brief.unknowns.join(" "), /never sum/i);
+  } finally {
+    db.close();
+  }
+});
+
+test("actors below the cohort floor are called out", async () => {
+  const db = liveDb();
+  try {
+    const { brief } = await briefFor(db);
+    assert.match(brief.unknowns.join(" "), /below the 5-cohort floor/);
+  } finally {
+    db.close();
+  }
+});
+
+/* --------------------------------------------------------------- ledger */
+
+const dayAt = (offset) => new Date(Date.parse("2026-01-01T00:00:00Z") + offset * 86_400_000).toISOString().slice(0, 10);
+
+function addLedgerDays(db, count, start = 0) {
+  const insert = db.prepare("INSERT INTO ledger_days(d, created_at, rules_version) VALUES(?,?,'ledger-1')");
+  for (let i = start; i < start + count; i++) insert.run(dayAt(i), LATER.toISOString());
+}
+
+function addPassingLedger(db, cohorts = 150) {
+  const createdAt = LATER.toISOString();
+  const insert = db.prepare(`INSERT INTO cohorts(row_key, ticker, direction, kind, observed_at,
+    entry_date, entry_close, horizon_days, exit_date, exit_close, state, created_at, aix,
+    rules_version, excess_return) VALUES(?,?,'bullish','open_market_buy',?,?,100,5,?,101,'closed',?,?,'ledger-1',?)`);
+  for (let i = 0; i < cohorts; i++) {
+    insert.run(`rk-${i}`, "ACME", dayAt(i), dayAt(i + 1), dayAt(i + 6), createdAt, i + 1, (i + 1) / 10_000);
+  }
+  const bookId = db.prepare("INSERT INTO paper_books(d, side, rules_version, notional, created_at) VALUES(?, 'long', 'ledger-1', 100000, ?)")
+    .run(dayAt(0), createdAt).lastInsertRowid;
+  db.prepare(`INSERT INTO paper_positions(book_id, ticker, rank, aix, direction, entry_date,
+    entry_close, horizon_days, exit_date, exit_close, state, created_at, issuer_return, excess_return,
+    rules_version) VALUES(?, 'ACME', 1, 80, 'bullish', ?, 1, 5, ?, 1.1, 'closed', ?, 0.1, 0.05, 'ledger-1')`)
+    .run(bookId, dayAt(0), dayAt(6), createdAt);
+}
+
+test("an agent reads the ledger books, cohorts and the pre-registered success read", async () => {
+  const db = liveDb({ watch: [], universe: [] });
+  const app = await serve(db);
+  try {
+    const empty = await app.call("/api/v1/ledger");
+    assert.equal(empty.status, 200);
+    assert.equal(empty.json.source, "live");
+    assert.equal(empty.json.demo, false);
+    assert.equal(empty.json.methodology_version, "aix-2");
+    assert.equal(empty.json.success_read.status, "collecting");
+    assert.equal(empty.json.success_read.ready, false);
+    assert.equal(empty.json.success_read.criteria.length, 5);
+    assert.equal(empty.json.kill_clock.status, "running");
+
+    addLedgerDays(db, 60);
+    addPassingLedger(db);
+
+    const full = await app.call("/api/v1/ledger");
+    assert.equal(full.json.success_read.status, "pass");
+    assert.equal(full.json.success_read.ready, true);
+    assert.equal(full.json.success_read.met, 5);
+    assert.equal(full.json.counts.cohorts.closed, 150);
+    assert.equal(full.json.kill_clock.status, "running");
+
+    const books = await app.call("/api/v1/ledger/books");
+    assert.equal(books.status, 200);
+    assert.equal(books.json.source, "live");
+    assert.equal(books.json.items.length, 1);
+    assert.ok(books.json.items[0].positions.length >= 1);
+    assert.equal((await app.call("/api/v1/ledger/books?side=short")).json.items.length, 0);
+
+    const cohorts = await app.call("/api/v1/ledger/cohorts?state=closed&horizon=5&limit=2");
+    assert.equal(cohorts.status, 200);
+    assert.equal(cohorts.json.items.length, 2);
+    assert.ok(cohorts.json.items.every((row) => row.state === "closed" && row.horizon_days === 5));
+    assert.equal((await app.call("/api/v1/ledger/cohorts?state=open")).json.items.length, 0);
+
+    addLedgerDays(db, 60, 60);
+    const later = await app.call("/api/v1/ledger");
+    assert.equal(later.json.kill_clock.days_elapsed, 120);
+    assert.equal(later.json.kill_clock.status, "survived");
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
+
+test("a due success read fails while short and the kill clock reaches kill_due", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const app = await serve(db);
+  try {
+    addLedgerDays(db, 61);
+    const due = await app.call("/api/v1/ledger");
+    assert.equal(due.json.success_read.ready, true);
+    assert.equal(due.json.success_read.status, "fail");
+    assert.ok(due.json.success_read.criteria.some((criterion) => !criterion.met));
+    assert.equal(due.json.kill_clock.status, "running");
+
+    addLedgerDays(db, 59, 61);
+    const killed = await app.call("/api/v1/ledger");
+    assert.equal(killed.json.kill_clock.status, "kill_due");
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
+
+test("a demo desk answers an empty ledger but stays demo", async () => {
+  const db = openDb(":memory:");
+  seed(db, { now: new Date("2026-12-10T00:00:00Z") });
+  const app = await serve(db);
+  try {
+    const res = await app.call("/api/v1/ledger");
+    assert.equal(res.status, 200);
+    assert.equal(res.json.demo, true);
+    assert.equal(res.json.source, "demo");
+    assert.equal(res.json.success_read.status, "collecting");
+    assert.equal(res.json.counts.cohorts.closed, 0);
+  } finally {
+    await app.close();
+    db.close();
+  }
+});
