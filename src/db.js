@@ -43,8 +43,24 @@ function addMissingColumns(db) {
   }
 }
 
-function initMetadata(db, mode) {
-  const live = mode === "live";
+// Live mode can watch a resolved universe name before an issuer row exists, so the
+// original issuer FK on watchlist has to go. Rebuild the table when an older DB still has it.
+function detachWatchlistFromIssuers(db) {
+  if (!db.prepare("PRAGMA foreign_key_list(watchlist)").all().length) return;
+  db.exec("BEGIN");
+  try {
+    db.exec("ALTER TABLE watchlist RENAME TO watchlist_fk_old");
+    db.exec("CREATE TABLE watchlist (ticker TEXT PRIMARY KEY, note TEXT, created_at TEXT NOT NULL)");
+    db.exec("INSERT INTO watchlist(ticker, note, created_at) SELECT ticker, note, created_at FROM watchlist_fk_old");
+    db.exec("DROP TABLE watchlist_fk_old");
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+function initMetadata(db, mode) {  const live = mode === "live";
   const seed = (key, value) => db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)").run(key, value);
   seed("demo", live ? "false" : "true");
   seed("source", live ? "live" : "demo");
@@ -58,6 +74,7 @@ export function openDb(path = ":memory:", { mode = "demo" } = {}) {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(SCHEMA);
   addMissingColumns(db);
+  detachWatchlistFromIssuers(db);
   initMetadata(db, mode);
   return db;
 }

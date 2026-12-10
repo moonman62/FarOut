@@ -69,7 +69,7 @@ Rules:
 
 Every reporting owner is kept: the first owner becomes the lead actor (`actor_id` = `owner:<cik>`), the rest are serialized into `co_owner_json` and stored as actors too. A document-level `aff10b5One` flag maps a sale to `plan_exit` and is recorded on every row; `transactionTimeliness` `L` sets `timeliness` and adds "Filed late." to the detail without dropping the row. `observed_at` is the acceptance timestamp and `informed_at` the transaction date.
 
-Rejection codes are stable and land on the inbox row: `absent_xml`, `malformed_xml`, `not_form4`, `missing_issuer`, `missing_symbol`, `missing_owners`, `malformed_row`, `unknown_code`, `no_supported_rows`. An unknown code beside an accepted row is a warning, not a rejection.
+Rejection codes are stable and land on the inbox row: `missing_accession`, `absent_xml`, `malformed_xml`, `not_form4`, `missing_issuer`, `missing_symbol`, `missing_owners`, `malformed_row`, `unknown_code`, `no_supported_rows`. An unknown code beside an accepted row is a warning, not a rejection.
 
 | Shape | Recorded fixture |
 |---|---|
@@ -81,6 +81,10 @@ Rejection codes are stable and land on the inbox row: `absent_xml`, `malformed_x
 | Amendment | `test/fixtures/form4/amendment-gmrs-0001104659-26-134843.xml` |
 | Exercise plus sale | `test/fixtures/form4/exercise-sale-htfl.xml` |
 | Malformed / absent / unknown | `malformed.xml`, `unknown-code.xml`, `mixed-unknown.xml`, `no-supported-rows.xml`, `holding-only.xml`, `pre-2023-no-flags.xml` |
+
+## Ingest universe
+
+Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed S&P 500 plus Nasdaq-100 membership snapshot with provenance in its header. Tickers are data; CIK is identity after `pnpm universe` resolves them through the official `company_tickers_exchange.json`. The watchlist is folded in even outside the committed file. A name that leaves the exchange file is marked `delisted_at` and kept; `activeUniverse`/`universeForPricing` are the only row sets a discovery or price pass should use, so a delisted symbol never carries a stale close forward. `pnpm universe:dry` validates and reports unmatched names without writing.
 
 ## Fixture generation
 

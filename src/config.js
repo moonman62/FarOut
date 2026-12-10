@@ -27,6 +27,15 @@ export const DEMO_DB_PATH = dbPathFor("demo", "");
 export const LIVE_DB_PATH = dbPathFor("live", "");
 export const DB_PATH = dbPathFor(MODE);
 
+// SEC fair-access identity. The declared contact is a placeholder until an operator sets one.
+export const SEC_USER_AGENT = `FarOut/0.2 (personal desk; ${process.env.FAROUT_CONTACT || "contact@example.com"})`;
+export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
+
+// The committed ingest universe and the exchanges its tickers must resolve on.
+export const UNIVERSE_FILE_PATH = fileURLToPath(new URL("../data/universe.txt", import.meta.url));
+export const UNIVERSE_MIN_NAMES = 400;
+export const UNIVERSE_EXCHANGES = ["NYSE", "Nasdaq", "NYSE American", "NYSE Arca", "Cboe US", "CBOE", "TXSE", "BATS"];
+
 export const PORT = Number(process.env.FAROUT_PORT || 8787);
 export const HOST = process.env.FAROUT_HOST || "127.0.0.1";
 export const KEY_PATH = process.env.FAROUT_KEY || fileURLToPath(new URL("../data/api-key.txt", import.meta.url));

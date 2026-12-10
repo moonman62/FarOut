@@ -32,6 +32,13 @@ FAROUT_MODE=live pnpm start
 
 A fresh live desk starts empty on purpose and points you at `pnpm ingest`. `pnpm seed` always targets the demo database unless `FAROUT_DB` is set explicitly. Every payload carries `source`, `as_of` and `demo`, all read from database metadata.
 
+Before the first ingest, resolve the committed universe and watchlist to CIKs:
+
+```bash
+pnpm universe:dry   # validate and report; writes nothing
+pnpm universe       # write, and mark vanished names delisted
+```
+
 ![Opportunities](shots/dashboard.png)
 
 ## What is here
@@ -79,6 +86,7 @@ src/            server, router, repo (all SQL), scoring, dossier, auth
 src/routes/     thin HTTP surfaces
 public/         no-build ESM SPA
 scripts/seed.js deterministic fixtures
+scripts/universe.js committed universe -> CIK refresh, dry-run capable
 scripts/smoke.js end-to-end check
 test/           node:test suites
 docs/           vision, glossary, scoring, data contract, ADRs

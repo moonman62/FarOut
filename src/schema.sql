@@ -94,8 +94,10 @@ CREATE TABLE IF NOT EXISTS notes (
 );
 CREATE INDEX IF NOT EXISTS idx_notes_ticker ON notes(ticker, created_at DESC);
 
+-- No issuer FK: live mode can watch a resolved universe name before its first filing
+-- creates an issuer row. Demo rows still reference seeded issuers in practice.
 CREATE TABLE IF NOT EXISTS watchlist (
-  ticker TEXT PRIMARY KEY REFERENCES issuers(ticker) ON DELETE CASCADE,
+  ticker TEXT PRIMARY KEY,
   note TEXT,
   created_at TEXT NOT NULL
 );

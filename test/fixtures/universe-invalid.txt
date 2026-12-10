@@ -1,0 +1,3 @@
+# Invalid fixture: one good line, one bad line.
+aaa
+NOT A TICKER
