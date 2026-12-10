@@ -11,6 +11,7 @@ import {
 import { recordWatchedAlert, refreshWatchedAlert } from "./alerts.js";
 import { transaction } from "./db.js";
 import { AIX2, ALERT_MIN_STRENGTH } from "./config.js";
+import { etDate } from "./market-calendar.js";
 import { deriveStrength, inferCrowding, isPriced } from "./scoring.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
@@ -273,13 +274,12 @@ export function storeFiling(db, filing) {
     // Alert after supersession and after the rows exist: the count reads the stored index, so an
     // amendment replaces its original instead of adding to it, and a rerun updates one row.
     const amends = supersession?.original ?? null;
-    for (const day of new Set(signals.map((signal) => signal.observed_at?.slice(0, 10)).filter(Boolean))) {
+    for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
       recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends });
     }
     // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
     for (const peer of refreshedPeers) {
-      const day = peer.observed_at?.slice(0, 10);
-      if (day) recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt });
+      if (peer.observed_at) recordWatchedAlert(db, { ticker: document.ticker, day: etDate(new Date(peer.observed_at)), at: filing.fetchedAt });
     }
 
     db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
@@ -311,7 +311,7 @@ export function recordDeletedFiling(db, { accession, cik, ticker, formType, file
     // No new alert for a deletion; an alert already standing for that day is recounted so the
     // withdrawn rows leave its body too.
     for (const pair of accessionAlertDays(db, trimmed)) {
-      refreshWatchedAlert(db, { ticker: pair.ticker, day: pair.day, at: fetchedAt });
+      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt });
     }
     return { state: "deleted", withdrawn };
   });

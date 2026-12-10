@@ -211,6 +211,33 @@ test("second qualifying signal the same day does not create another alert but th
   }
 });
 
+test("the alert day is the New York day, so a late-evening acceptance does not roll over", async () => {
+  const db = liveDb();
+  const first = "0000000010-26-000041";
+  const second = "0000000010-26-000042";
+  const transport = fakeSec({
+    submissions: {
+      [ACME]: feed([
+        { accession: first, acceptance: "2026-12-11T04:35:00.000Z" }, // Thursday 23:35 in New York
+        { accession: second, acceptance: "2026-12-11T04:50:00.000Z" }
+      ])
+    },
+    documents: {
+      [first]: form4({ rows: [{ code: "P", shares: 8_000, price: 100, date: "2026-12-10" }] }),
+      [second]: form4({ rows: [{ code: "P", shares: 6_000, price: 100, date: "2026-12-10" }] })
+    }
+  });
+  try {
+    await runDaily(db, baseOptions(transport));
+    const rows = alerts(db);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].day, "2026-12-10");
+    assert.equal(rows[0].count, 2);
+  } finally {
+    db.close();
+  }
+});
+
 test("an unwatched issuer's high-strength signal never alerts", async () => {
   const db = liveDb({ watch: [], universe: [[ACME, "ACME"]] });
   const transport = fakeSec({ submissions: { [ACME]: feed([{ accession: ACCESSION }]) }, documents: { [ACCESSION]: form4({}) } });

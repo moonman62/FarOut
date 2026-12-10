@@ -375,21 +375,22 @@ export function alertForDay(db, ticker, day) {
   return db.prepare("SELECT * FROM alerts WHERE ticker = ? AND day = ?").get(String(ticker).toUpperCase(), day) ?? null;
 }
 
-/** Current, high-strength live rows for one issuer and observed day; history excluded. */
-export function liveQualifyingSignals(db, ticker, day, minStrength) {
+/** Current, high-strength live rows across the UTC dates an ET day can overlap. */
+export function liveQualifyingSignals(db, ticker, days, minStrength) {
+  const marks = days.map(() => "?").join(",");
   return db.prepare(`
-    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession
+    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at
     FROM signals s
-    WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) = ?
+    WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
     ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
-    .all(String(ticker).toUpperCase(), day, minStrength);
+    .all(String(ticker).toUpperCase(), ...days, minStrength);
 }
 
-/** The ticker/day pairs an accession contributed rows to, used to recount a tolerated deletion. */
+/** The ticker/observed-instant pairs an accession contributed rows to, for a deletion recount. */
 export function accessionAlertDays(db, accession) {
   return db.prepare(`
-    SELECT DISTINCT ticker, substr(observed_at, 1, 10) AS day FROM signals
+    SELECT DISTINCT ticker, observed_at FROM signals
     WHERE accession = ? AND source = 'live'`).all(accession);
 }
 

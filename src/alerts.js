@@ -6,11 +6,17 @@
 // refreshes an existing alert; it never creates one.
 
 import { ALERT_MIN_STRENGTH } from "./config.js";
+import { etDate } from "./market-calendar.js";
 import {
   alertForDay, insertAlert, isWatched, liveQualifyingSignals, updateAlert
 } from "./repo.js";
 
 const levelFor = (strength) => (strength >= 5 ? "critical" : "high");
+
+// The desk's day is the New York day the run belongs to, not the UTC date an acceptance that
+// crosses midnight would fall on. A UTC day can cover at most two ET dates.
+const nextUtcDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+const alertDayFor = (observedAt) => etDate(new Date(observedAt));
 
 function bodyFor({ count, day, rows, prior, amends }) {
   if (!count) {
@@ -29,7 +35,8 @@ function bodyFor({ count, day, rows, prior, amends }) {
  * rows are history: counting them would double an amendment or resurrect a deletion.
  */
 function candidates(db, ticker, day) {
-  return liveQualifyingSignals(db, ticker, day, ALERT_MIN_STRENGTH);
+  return liveQualifyingSignals(db, ticker, [day, nextUtcDay(day)], ALERT_MIN_STRENGTH)
+    .filter((row) => alertDayFor(row.observed_at) === day);
 }
 
 /**
