@@ -249,6 +249,10 @@ test("with no current close the drift is neutral rather than a fake loss", () =>
   assert.equal(scored.components.realized, 0);
   assert.equal(scored.components.drift_ratio, 0);
   assert.equal(scored.components.crowding, 0.1);
+
+  const issuerScore = scoreIssuer(issuer, [signal()], NOW, 0, one, opts());
+  assert.equal(issuerScore.priced_since, 0);
+  assert.ok(!issuerScore.reasons.some((r) => /price already/.test(r)));
 });
 
 /* ------------------------------------------------------------- issuance */

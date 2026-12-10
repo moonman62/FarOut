@@ -409,7 +409,7 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
   }
 
   const consensusGap = Math.round(100 * Math.tanh((bullSum - bearSum) / 2));
-  const pricedSince = issuer && dominant.length && startPrice(dominant)
+  const pricedSince = issuer && dominant.length && Number(priceNow) > 0 && startPrice(dominant)
     ? round(directionSign(direction) * (priceNow / startPrice(dominant) - 1), 4)
     : 0;
 
