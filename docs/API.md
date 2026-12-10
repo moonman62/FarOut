@@ -9,7 +9,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/bootstrap` | loopback-only: `{ api_key, demo, methodology_version }` |
-| GET | `/api/v1/meta` | universe, lens catalogue, kind weights, half-lives, disclaimers |
+| GET | `/api/v1/meta` | universe, lens catalogue, kind weights, half-lives, disclaimers; `universe` carries `{ total, active, delisted, last_refresh_at }` |
 | GET | `/openapi.json` | machine-readable schema |
 | GET | `/llms.txt` | agent-oriented summary |
 

@@ -20,6 +20,7 @@ AI agent (JSON + API key) ─┘
 - `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `agent`, `system`.
 - `src/repo.js` — all SQL. Routes never build SQL strings.
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
+- `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
 - `src/auth.js` — API key check, loopback bootstrap, rate limit.
 - `src/schema.sql` — DDL, applied idempotently at open.
