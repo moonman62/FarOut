@@ -46,6 +46,16 @@ export const SEC_BACKOFF_MS = 1000;
 
 // Seven days of downtime are healed by the cursor floor; older gaps need the backfill.
 export const INGEST_CATCHUP_DAYS = 7;
+
+// Calibration backfill: twelve months, a manual job that walks submissions history pages. It keeps
+// its own progress (the nightly cursor is untouched) and prices history in chunks under Yahoo's
+// one-year chart range. Backfilled rows are marked `calibration` and never open ledger picks.
+export const BACKFILL_MONTHS = 12;
+export const BACKFILL_STALE_RUN_MINUTES = 180;
+export const BACKFILL_PRICE_CHUNK_DAYS = 90;
+export const YAHOO_MAX_RANGE_DAYS = 365;
+export const CALIBRATION_HORIZON_TRADING_DAYS = 20;
+export const BACKFILL_NOTES_PATH = fileURLToPath(new URL("../data/backfill/notes.md", import.meta.url));
 // A run that has been "running" longer than this is stale and no longer blocks a new one.
 export const INGEST_STALE_RUN_MINUTES = 60;
 export const RAW_DIR = fileURLToPath(new URL("../data/raw", import.meta.url));

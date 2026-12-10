@@ -100,6 +100,8 @@ export function createSecTransport({
     /** Documented total of requests issued; useful for a dry-run report. */
     requests,
     submissions: (cik) => json(submissionsUrl(cik)),
+    /** One older submissions history page from `filings.files[]`, named verbatim by EDGAR. */
+    submissionsPage: (cik, name) => json(`${SEC_SUBMISSIONS_URL}${name}`),
     accessionIndex: (cik, accession) => json(`${accessionDirectoryUrl(cik, accession)}index.json`),
 
     /**
