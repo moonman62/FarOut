@@ -124,8 +124,9 @@ if (MODE !== "live") {
       }
       if (report.errors.length) {
         warn("Issuer errors (the cursor stays put for the next run):");
-        for (const error of report.errors) warn(`  ${error.ticker ?? "issuer"} (${error.cik}): ${error.message}`);
+        for (const error of report.errors) warn(`  [${error.stage}] ${error.ticker ?? "issuer"} (${error.cik ?? "-"}): ${error.message}`);
       }
+      if (report.retention_error) warn(report.retention_error);
     }
 
     if (report.status === "failed") process.exitCode = 1;

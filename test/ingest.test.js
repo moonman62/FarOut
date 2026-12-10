@@ -236,6 +236,7 @@ test("an issuer transport failure leaves its cursor alone and the run partial", 
     assert.equal(report.status, "partial");
     assert.equal(report.errors.length, 1);
     assert.equal(report.errors[0].cik, "0000000002");
+    assert.equal(report.errors[0].stage, "issuer");
     assert.equal(db.prepare("SELECT * FROM ingest_cursors WHERE cik = ?").get("0000000002"), undefined);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 1, "the healthy issuer still stores");
     assert.match(db.prepare("SELECT error FROM ingest_runs").get().error, /0000000002/);
@@ -259,6 +260,75 @@ test("a dry run lists what would be fetched and stored without writing", async (
     const run = db.prepare("SELECT * FROM ingest_runs").get();
     assert.equal(run.dry_run, 1);
     assert.equal(run.issuers_polled, 1);
+  } finally {
+    db.close();
+  }
+});
+
+test("a backdated run stamps started_at, finished_at and as_of from the injected clock", async () => {
+  const db = liveDb();
+  const when = new Date("2026-12-09T22:00:00Z"); // Wednesday, 17:00 in New York
+  db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES('CVCO', '2026-12-09', 250, ?)")
+    .run(when.toISOString());
+  const transport = fakeSec({ submissions: { [CVCO]: feed([{ accession: ACCESSION }]) }, documents: { [ACCESSION]: XML } });
+  try {
+    const report = await runDaily(db, baseOptions(transport, { now: when }));
+    assert.equal(report.status, "ok");
+    const run = db.prepare("SELECT * FROM ingest_runs").get();
+    assert.equal(run.started_at, when.toISOString());
+    assert.equal(run.finished_at, when.toISOString());
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'as_of'").get().value, when.toISOString());
+  } finally {
+    db.close();
+  }
+});
+
+test("a skipped night does not restamp as_of", async () => {
+  const db = liveDb();
+  const transport = fakeSec({ submissions: {}, documents: {} });
+  try {
+    const report = await runDaily(db, baseOptions(transport, { now: WEEKEND }));
+    assert.equal(report.status, "skipped");
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'as_of'").get(), undefined);
+  } finally {
+    db.close();
+  }
+});
+
+test("a retention failure is recorded separately and leaves the clean night ok", async () => {
+  const db = liveDb();
+  const transport = fakeSec({ submissions: { [CVCO]: feed([]) }, documents: {} });
+  try {
+    const report = await runDaily(db, baseOptions(transport, {
+      prune: () => { throw new Error("raw directory is locked"); }
+    }));
+    assert.equal(report.status, "ok", "a prune failure never turns a clean ingest partial");
+    assert.match(report.retention_error, /locked/);
+    assert.deepEqual(report.errors, [], "retention is not an issuer or stage error");
+    assert.equal(db.prepare("SELECT status FROM ingest_runs").get().status, "ok");
+  } finally {
+    db.close();
+  }
+});
+
+test("issuer errors carry an explicit stage rather than a stage name in cik", async () => {
+  const db = liveDb();
+  addUniverse(db, "0000000002", "OTHER");
+  const transport = fakeSec({ submissions: { [CVCO]: feed([]) }, documents: {} });
+  const failing = {
+    calls: [],
+    async submissions(cik) {
+      if (cik === "0000000002") throw withStatus(500);
+      return transport.submissions(cik);
+    },
+    fetchAccession: (...args) => transport.fetchAccession(...args)
+  };
+  try {
+    const report = await runDaily(db, baseOptions(failing));
+    assert.equal(report.errors.length, 1);
+    assert.equal(report.errors[0].stage, "issuer");
+    assert.equal(report.errors[0].cik, "0000000002");
+    assert.equal(report.stages.discovery.status, "ok");
   } finally {
     db.close();
   }

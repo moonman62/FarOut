@@ -10,7 +10,7 @@ export function register(router) {
     sendJson(res, 200, {
       api_key: currentKey(),
       ...dataMeta(db),
-      seeded_at: db.prepare("SELECT value FROM meta WHERE key='seeded_at'").get()?.value ?? null
+      seeded_at: getMetaValue(db, "seeded_at")
     });
   });
 

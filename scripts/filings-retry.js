@@ -8,7 +8,7 @@
 
 import { DB_PATH, MODE } from "../src/config.js";
 import { openDb } from "../src/db.js";
-import { retryRejectedFiling } from "../src/repo.js";
+import { retryRejectedFiling, inboxState } from "../src/repo.js";
 
 const accession = process.argv.slice(2).find((arg) => !arg.startsWith("-"));
 
@@ -27,7 +27,7 @@ try {
     note: `Reopened for retry at ${at} after an operator fix.`
   });
   if (!row) {
-    const state = db.prepare("SELECT state FROM filings_inbox WHERE accession = ?").get(accession)?.state;
+    const state = inboxState(db, accession);
     console.error(state ? `Accession ${accession} is ${state}, not rejected.` : `No inbox row for ${accession}.`);
     process.exitCode = 1;
   } else {

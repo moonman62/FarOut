@@ -5,6 +5,7 @@
 import {
   SEC_ARCHIVE_URL,
   SEC_BACKOFF_MS,
+  SEC_DAILY_INDEX_URL,
   SEC_MAX_ATTEMPTS,
   SEC_MIN_REQUEST_INTERVAL_MS,
   SEC_SUBMISSIONS_URL
@@ -33,6 +34,21 @@ export function submissionsUrl(cik) {
 
 export function accessionDirectoryUrl(cik, accession) {
   return `${SEC_ARCHIVE_URL}${Number(padCik(cik))}/${accessionDigits(accession)}/`;
+}
+
+const dayParts = (day) => {
+  const [year, month] = String(day).split("-").map(Number);
+  return { year, quarter: Math.floor((month - 1) / 3) + 1, digits: String(day).replace(/-/g, "") };
+};
+
+export function companyIndexUrl(day) {
+  const { year, quarter, digits } = dayParts(day);
+  return `${SEC_DAILY_INDEX_URL}${year}/QTR${quarter}/company.${digits}.idx`;
+}
+
+export function dailyIndexJsonUrl(day) {
+  const { year, quarter, digits } = dayParts(day);
+  return `${SEC_DAILY_INDEX_URL}${year}/QTR${quarter}/index.${digits}.json`;
 }
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -105,6 +121,27 @@ export function createSecTransport({
     /** One older submissions history page from `filings.files[]`, named verbatim by EDGAR. */
     submissionsPage: (cik, name) => json(`${SEC_SUBMISSIONS_URL}${name}`),
     accessionIndex: (cik, accession) => json(`${accessionDirectoryUrl(cik, accession)}index.json`),
+
+    /** The day's company index text, or null when it has not been built (404/403). */
+    async companyIndex(day) {
+      try {
+        const response = await request(companyIndexUrl(day), "text/plain");
+        return await response.text();
+      } catch (err) {
+        if (err.status === 404 || err.status === 403) return null;
+        throw err;
+      }
+    },
+
+    /** The undocumented JSON index fallback, or null when it is absent too. */
+    async dailyIndexJson(day) {
+      try {
+        return await json(dailyIndexJsonUrl(day));
+      } catch (err) {
+        if (err.status === 404 || err.status === 403) return null;
+        throw err;
+      }
+    },
 
     /**
      * The raw XML of one accession, never the rendered XSL copy. An accession directory that
