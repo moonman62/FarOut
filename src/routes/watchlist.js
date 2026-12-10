@@ -1,0 +1,42 @@
+import { addWatch, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, watchlist } from "../repo.js";
+import { scoreIssuer } from "../scoring.js";
+import { sendJson, sendError, readJson } from "../http.js";
+
+export function register(router) {
+  router.get("/api/v1/watchlist", ({ db, res }) => {
+    const actors = listActors(db, { limit: 100 });
+    const actorById = new Map(actors.map((a) => [a.id, a]));
+    const now = new Date();
+    const items = [];
+    for (const row of watchlist(db)) {
+      const issuer = getIssuer(db, row.ticker);
+      if (!issuer) continue;
+      const score = scoreIssuer(issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price, actorById);
+      items.push({
+        ticker: issuer.ticker, name: issuer.name, sector: issuer.sector, note: row.note,
+        added_at: row.created_at, aix: score.aix, tier: score.tier, direction: score.direction,
+        confidence: score.confidence, reasons: score.reasons
+      });
+    }
+    sendJson(res, 200, { items, count: items.length, demo: true });
+  });
+
+  router.post("/api/v1/watchlist", async ({ db, res, req }) => {
+    let body;
+    try { body = await readJson(req); } catch (err) { return sendError(res, err.status ?? 400, "bad_body", err.message); }
+    const ticker = String(body.ticker ?? "").toUpperCase();
+    if (!ticker) return sendError(res, 400, "ticker_required", "Body needs a ticker.");
+    const issuer = getIssuer(db, ticker);
+    if (!issuer) return sendError(res, 404, "issuer_not_found", `No issuer ${ticker}.`);
+    const note = body.note ? String(body.note).slice(0, 200) : null;
+    addWatch(db, ticker, note, new Date().toISOString());
+    sendJson(res, 201, { ticker, watched: true, note });
+  });
+
+  router.del("/api/v1/watchlist/:ticker", ({ db, res, params }) => {
+    if (!isWatched(db, params.ticker)) return sendError(res, 404, "not_watched", "Ticker is not on the watchlist.");
+    removeWatch(db, params.ticker);
+    res.writeHead(204, { "Cache-Control": "no-store" });
+    res.end();
+  });
+}

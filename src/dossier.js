@@ -1,0 +1,134 @@
+// Dossier and agent-brief assembly. All text here is sourced or explicitly hedged.
+
+import { METHODOLOGY_VERSION, APP_NAME } from "./config.js";
+import { listActors, listNotes, isWatched, priceHistory, getIssuer, signalsForIssuer } from "./repo.js";
+import { scoreSignal, scoreIssuer, round } from "./scoring.js";
+
+const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
+
+function enrich(signal, actorById, issuer, now) {
+  const actor = signal.actor_id ? actorById.get(signal.actor_id) : null;
+  const scored = scoreSignal(signal, actor, now, issuer.price);
+  return {
+    ...signal,
+    evidence: {
+      quality: round(scored.quality, 3),
+      recency: round(scored.recency, 3),
+      weight: round(scored.weight, 3),
+      age_days: Math.round(scored.ageDays),
+      lag_days: Math.round(scored.lagDays),
+      realized: round(scored.realized, 4),
+      edge_remaining: round(scored.edgeRemaining, 3),
+      eligible: scored.eligible
+    },
+    actor_reliability: actor ? actor.alpha : null
+  };
+}
+
+export function buildDossier(db, ticker, now = new Date()) {
+  const issuer = getIssuer(db, ticker);
+  if (!issuer) return null;
+
+  const actors = listActors(db, { limit: 100 });
+  const actorById = new Map(actors.map((a) => [a.id, a]));
+  const raw = signalsForIssuer(db, issuer.ticker);
+  const signals = raw.map((s) => enrich(s, actorById, issuer, now));
+  const score = scoreIssuer(issuer, raw, now, issuer.price, actorById);
+
+  const counters = signals.filter((s) => s.direction !== score.direction && s.direction !== "neutral").slice(0, 4);
+  const notes = listNotes(db, issuer.ticker);
+  const history = priceHistory(db, issuer.ticker, 40);
+
+  const brief = buildBrief({ db, issuer, score, signals, counters, notes, now });
+
+  return {
+    ...issuer,
+    watched: isWatched(db, issuer.ticker),
+    score,
+    signals,
+    counters,
+    notes,
+    price_history: history,
+    lens_counts: {
+      insiders: signals.filter((s) => s.lens === "insiders").length,
+      disclosures: signals.filter((s) => s.lens === "disclosures").length,
+      positioning: signals.filter((s) => s.lens === "positioning").length
+    },
+    median_lag_days: median(signals.map((s) => s.evidence.lag_days)),
+    primary_sources: signals.filter((s) => s.provenance_quality >= 0.85).length,
+    brief,
+    methodology_version: METHODOLOGY_VERSION
+  };
+}
+
+export function buildBrief({ issuer, score, signals, counters, now }) {
+  const ranked = [...signals].sort(byWeight).slice(0, 6);
+  const facts = ranked.map((s) => {
+    const who = s.actor?.name ?? "Market signal";
+    const observed = s.observed_at;
+    return `${observed}: ${who} — ${s.title}. ${s.excerpt} (source: ${s.source_ref}, quality ${s.provenance_quality.toFixed(2)}, lag ${s.evidence.lag_days}d).`;
+  });
+
+  const unknowns = [];
+  for (const lens of ["insiders", "disclosures", "positioning"]) {
+    if (!signals.some((s) => s.lens === lens)) unknowns.push(`No ${lens} evidence in the window; the read is one-sided by construction.`);
+  }
+  const stale = signals.filter((s) => !s.evidence.eligible).length;
+  if (stale) unknowns.push(`${stale} older signal(s) sit beyond three half-lives and are excluded from the index.`);
+  const weak = signals.filter((s) => s.provenance_quality < 0.7).length;
+  if (weak) unknowns.push(`${weak} signal(s) rely on below-filing-grade provenance.`);
+  if ((score.components.crowding ?? 0) >= 0.55) unknowns.push(`Crowding is ${Math.round(score.components.crowding * 100)}%; consensus may already price part of this.`);
+  if (score.components.corroborating_actors < 2) unknowns.push("No second independent actor; this could be idiosyncratic.");
+  unknowns.push("Actor alpha is seeded fixture history, not a live measured track record.");
+  unknowns.push("Demo data: synthetic events on real tickers.");
+
+  const questions = [
+    score.direction === "bullish" ? "Has the bullish drift already happened since first disclosure?" : "Has the bearish drift already happened since first disclosure?",
+    "Which counterparty or customer evidence would confirm the disclosure change?",
+    "Does the position already sit in the public float and coverage?",
+    signals.some((s) => s.lens === "positioning") ? "Is the positioning consistent across expiries, or a single-expiry artifact?" : "What does the options book say that filings cannot?"
+  ];
+
+  return {
+    ticker: issuer.ticker,
+    name: issuer.name,
+    generated_at: now.toISOString(),
+    direction: score.direction,
+    aix: score.aix,
+    tier: score.tier,
+    confidence: score.confidence,
+    consensus_gap: score.consensus_gap,
+    thesis: thesisFor(issuer, score),
+    facts,
+    counters: counters.map((s) => `${s.observed_at}: ${s.title}. ${s.detail}`),
+    unknowns,
+    questions_for_agent: questions,
+    components: score.components,
+    provenance: ranked.map((s) => ({
+      signal_id: s.id,
+      source_kind: s.source_kind,
+      source_ref: s.source_ref,
+      source_url: s.source_url,
+      observed_at: s.observed_at,
+      informed_at: s.informed_at,
+      provenance_quality: s.provenance_quality
+    })),
+    reasons: score.reasons,
+    methodology_version: METHODOLOGY_VERSION,
+    demo: true,
+    disclaimer: `${APP_NAME} assists research. Synthetic demo events; not investment advice.`
+  };
+}
+
+function thesisFor(issuer, score) {
+  const lead = score.reasons[0] ?? "thin evidence";
+  const tone = score.direction === "bearish" ? "informed bearish" : score.direction === "bullish" ? "informed bullish" : "mixed";
+  return `${issuer.name} (${issuer.ticker}) carries ${tone} asymmetry at AIX ${score.aix} (${score.tier}). ${lead}. Confidence ${score.confidence}; consensus gap ${score.consensus_gap}.`;
+}
+
+export function median(values) {
+  if (!values.length) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
+}

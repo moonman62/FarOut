@@ -1,0 +1,80 @@
+// Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
+import { fileURLToPath } from "node:url";
+
+export const METHODOLOGY_VERSION = "aix-1";
+export const APP_NAME = "FarOut";
+export const APP_TAGLINE = "Who knew before the market did.";
+
+export const PORT = Number(process.env.FAROUT_PORT || 8787);
+export const HOST = process.env.FAROUT_HOST || "127.0.0.1";
+export const DB_PATH = process.env.FAROUT_DB || fileURLToPath(new URL("../data/farout.db", import.meta.url));
+export const KEY_PATH = process.env.FAROUT_KEY || fileURLToPath(new URL("../data/api-key.txt", import.meta.url));
+
+export const LENSES = {
+  insiders: { label: "Informed holders", blurb: "Insider open-market activity, 13F conviction changes, committee-relevant congressional trades." },
+  disclosures: { label: "Disclosure texture", blurb: "What changed between filings: risk factors, guidance language, concentration, segment reporting." },
+  positioning: { label: "Positioning", blurb: "Short-interest surges, options skew flips, unusual directional volume." }
+};
+
+// half_life: days until a signal keeps half its weight. expected: nominal move still available.
+export const KINDS = {
+  open_market_buy:      { lens: "insiders",    halfLife: 21, expected: 0.06, label: "Open-market purchase" },
+  open_market_sell:     { lens: "insiders",    halfLife: 21, expected: 0.06, label: "Open-market sale" },
+  cluster_buy:          { lens: "insiders",    halfLife: 18, expected: 0.08, label: "Cluster insider buy" },
+  plan_exit:            { lens: "insiders",    halfLife: 24, expected: 0.05, label: "10b5-1 plan exit" },
+  option_exercise_hold: { lens: "insiders",    halfLife: 26, expected: 0.04, label: "Exercise and hold" },
+
+  new_position:        { lens: "insiders",    halfLife: 30, expected: 0.05, label: "New 13F position" },
+  position_increase:   { lens: "insiders",    halfLife: 30, expected: 0.05, label: "13F position increase" },
+  position_exit:       { lens: "insiders",    halfLife: 30, expected: 0.05, label: "13F position exit" },
+
+  committee_adjacent_buy:  { lens: "insiders", halfLife: 14, expected: 0.04, label: "Committee-adjacent buy" },
+  committee_adjacent_sell: { lens: "insiders", halfLife: 14, expected: 0.04, label: "Committee-adjacent sale" },
+  late_disclosure:         { lens: "insiders", halfLife: 14, expected: 0.03, label: "Late STOCK Act disclosure" },
+
+  risk_factor_added:     { lens: "disclosures", halfLife: 45, expected: 0.05, label: "Risk factor added" },
+  risk_factor_removed:   { lens: "disclosures", halfLife: 45, expected: 0.05, label: "Risk factor removed" },
+  guidance_tone_shift:   { lens: "disclosures", halfLife: 35, expected: 0.06, label: "Guidance language shift" },
+  customer_concentration:{ lens: "disclosures", halfLife: 50, expected: 0.04, label: "Customer concentration" },
+  segment_disclosure_shift:{ lens: "disclosures", halfLife: 50, expected: 0.04, label: "Segment disclosure shift" },
+  mdna_hedge_added:      { lens: "disclosures", halfLife: 40, expected: 0.05, label: "MD&A hedge added" },
+
+  short_interest_surge:  { lens: "positioning", halfLife: 10, expected: 0.07, label: "Short-interest surge" },
+  short_interest_drop:   { lens: "positioning", halfLife: 10, expected: 0.07, label: "Short covering" },
+  options_skew_bearish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bearish skew flip" },
+  options_skew_bullish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bullish skew flip" },
+  unusual_call_volume:   { lens: "positioning", halfLife: 7,  expected: 0.08, label: "Unusual call volume" }
+};
+
+export const DIRECTIONS = ["bullish", "bearish", "neutral"];
+
+export const TIERS = [
+  { id: "critical", min: 72 },
+  { id: "high", min: 58 },
+  { id: "watch", min: 42 },
+  { id: "ambient", min: 0 }
+];
+
+export const WEIGHTS = {
+  reliabilityFloor: 0.35,
+  reliabilitySpan: 0.65,
+  structuralReliability: 0.55,
+  lagFloor: 0.8,
+  lagSpan: 0.2,
+  lagSaturationDays: 60,
+  corroborationStep: 0.12,
+  corroborationCap: 3,
+  freshnessHalfLife: 14,
+  crowdingFloor: 0.4,
+  crowdingSpan: 0.6,
+  edgeFloor: 0.45,
+  edgeSpan: 0.55,
+  freshnessFloor: 0.75,
+  freshnessSpan: 0.25,
+  scaleDivisor: 2.2,
+  tanhDivisor: 2.4
+};
+
+export const CORROBORATION_WINDOW_DAYS = 45;
+export const MAX_INDEX_AGE_HALFLIVES = 3;
+export const RATE_LIMIT = { windowMs: 60_000, max: 120 };

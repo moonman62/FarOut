@@ -1,0 +1,28 @@
+import { Router } from "../router.js";
+import { sendShell } from "../http.js";
+import * as system from "./system.js";
+import * as opportunities from "./opportunities.js";
+import * as issuers from "./issuers.js";
+import * as signals from "./signals.js";
+import * as actors from "./actors.js";
+import * as watchlist from "./watchlist.js";
+import * as alerts from "./alerts.js";
+import * as notes from "./notes.js";
+
+export function buildRouter(publicDir) {
+  const router = new Router();
+  system.register(router);
+  opportunities.register(router);
+  issuers.register(router);
+  signals.register(router);
+  actors.register(router);
+  watchlist.register(router);
+  alerts.register(router);
+  notes.register(router);
+
+  const shell = ({ res }) => sendShell(res, publicDir);
+  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/methodology", "/api-docs", "/about"]) {
+    router.get(path, shell);
+  }
+  return router;
+}

@@ -1,0 +1,34 @@
+# Agent notes
+
+## Run
+
+```
+pnpm seed
+pnpm start        # http://127.0.0.1:8787
+pnpm test
+```
+
+Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
+
+## Layout
+
+- `src/router.js` is hand-rolled; add routes in `src/routes/*.js` and register in `src/routes/index.js`.
+- All SQL belongs in `src/repo.js`. Pure math belongs in `src/scoring.js` and must stay I/O-free.
+- `src/config.js` holds every tunable constant and both allowed kind catalogues. Changing a weight means bumping `METHODOLOGY_VERSION`.
+- `public/` is a no-build ESM SPA. Views live one-per-file under `public/views/`; `app.js` routes. No framework, no bundler.
+- Fixtures come from `scripts/seed.js`; keep it deterministic.
+
+## Conventions
+
+- Money in USD numbers, dates ISO `YYYY-MM-DD`, timestamps ISO-8601 UTC, percentages as decimals unless named `_pct`.
+- JSON keys snake_case. DB columns snake_case. JS functions camelCase.
+- Every score payload carries `components` and `methodology_version`; never return a bare number.
+- New signal kind ⇒ add to `config.KINDS` with lens, half-life, expected move, then cover it in tests.
+- UI text is sentence case. No template engine, no `innerHTML` with unsanitised data.
+- Timestamps are computed from a single `now` passed into scoring so tests are stable.
+
+## Local rules
+
+- Bind loopback. Never log the API key.
+- Keep the demo disclaimer in `meta`, page footer and briefs.
+- `pnpm test` must pass before commit; the suite covers scoring invariants, API contracts, seed integrity and path traversal.

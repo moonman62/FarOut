@@ -1,0 +1,139 @@
+import { APP_NAME, APP_TAGLINE, KINDS, LENSES, METHODOLOGY_VERSION, TIERS, RATE_LIMIT } from "../config.js";
+import { currentKey, isLoopback } from "../auth.js";
+import { countIssuers, countSignals, sectors } from "../repo.js";
+import { sendJson, sendText, sendError } from "../http.js";
+
+export function register(router) {
+  router.get("/api/bootstrap", ({ req, res, db }) => {
+    if (!isLoopback(req)) return sendError(res, 403, "loopback_only", "Key bootstrap is available on loopback only.");
+    sendJson(res, 200, {
+      api_key: currentKey(),
+      demo: true,
+      methodology_version: METHODOLOGY_VERSION,
+      seeded_at: db.prepare("SELECT value FROM meta WHERE key='seeded_at'").get()?.value ?? null
+    });
+  });
+
+  router.get("/health", ({ res }) => sendJson(res, 200, { ok: true }));
+
+  router.get("/api/v1/meta", ({ res, db }) => {
+    sendJson(res, 200, {
+      app: APP_NAME,
+      tagline: APP_TAGLINE,
+      demo: true,
+      methodology_version: METHODOLOGY_VERSION,
+      rate_limit: `${RATE_LIMIT.max}/${RATE_LIMIT.windowMs / 1000}s`,
+      lenses: Object.entries(LENSES).map(([id, l]) => ({ id, ...l })),
+      kinds: Object.entries(KINDS).map(([id, k]) => ({
+        id, lens: k.lens, half_life_days: k.halfLife, expected_move: k.expected, label: k.label
+      })),
+      tiers: TIERS,
+      sectors: sectors(db),
+      counts: { issuers: countIssuers(db), signals: countSignals(db) },
+      disclaimers: [
+        "Synthetic demo events on real tickers. Not investment advice.",
+        "Scores describe unexploited informed activity, not future prices.",
+        "Actor alpha is seeded history, not live performance."
+      ]
+    });
+  });
+
+  router.get("/openapi.json", ({ res }) => sendJson(res, 200, openapi()));
+  router.get("/llms.txt", ({ res }) => sendText(res, 200, llms()));
+}
+
+function llms() {
+  return `# ${APP_NAME}
+${APP_TAGLINE}
+
+Local information-asymmetry desk for US equities. Demo data is synthetic; \`demo: true\`.
+
+Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
+Methodology: ${METHODOLOGY_VERSION} (docs/SCORING.md).
+
+Read this first:
+- GET /api/v1/meta
+- GET /api/v1/opportunities?min_aix=58&limit=20
+- GET /api/v1/issuers/{ticker}/brief
+
+For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast.
+
+Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes}. Writes are JSON.
+`;
+}
+
+function openapi() {
+  const ok = (schema) => ({ "200": { description: "OK", content: { "application/json": { schema } } } });
+  const err = { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } };
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: `${APP_NAME} API`,
+      version: "1.0.0",
+      description: "Information-asymmetry signals, dossiers and agent briefs. Demo data."
+    },
+    servers: [{ url: "http://127.0.0.1:8787" }],
+    security: [{ ApiKey: [] }],
+    paths: {
+      "/api/v1/meta": { get: { summary: "Universe, lenses, kinds, tiers, disclaimers", responses: { 200: { description: "OK" }, 401: err } } },
+      "/api/v1/opportunities": {
+        get: {
+          summary: "Ranked asymmetry opportunities",
+          parameters: [
+            { name: "lens", in: "query", schema: { enum: ["insiders", "disclosures", "positioning"] } },
+            { name: "tier", in: "query", schema: { enum: TIERS.map((t) => t.id) } },
+            { name: "direction", in: "query", schema: { enum: ["bullish", "bearish", "neutral"] } },
+            { name: "sector", in: "query", schema: { type: "string" } },
+            { name: "q", in: "query", schema: { type: "string" } },
+            { name: "min_aix", in: "query", schema: { type: "integer" } },
+            { name: "sort", in: "query", schema: { enum: ["aix", "freshness", "lag"] } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 100 } },
+            { name: "offset", in: "query", schema: { type: "integer" } }
+          ],
+          responses: { ...ok({ type: "object", properties: { items: { type: "array", items: { $ref: "#/components/schemas/Opportunity" } }, total: { type: "integer" }, methodology_version: { type: "string" } } }), 401: err }
+        }
+      },
+      "/api/v1/issuers": { get: { summary: "Issuer list", responses: { ...ok({ type: "object" }), 401: err } } },
+      "/api/v1/issuers/{ticker}": { get: { summary: "Full dossier", parameters: [{ name: "ticker", in: "path", required: true, schema: { type: "string" } }], responses: { ...ok({ $ref: "#/components/schemas/Dossier" }), 404: err, 401: err } } },
+      "/api/v1/issuers/{ticker}/brief": { get: { summary: "Agent brief with facts, counters and unknowns", parameters: [{ name: "ticker", in: "path", required: true, schema: { type: "string" } }], responses: { ...ok({ $ref: "#/components/schemas/Brief" }), 404: err, 401: err } } },
+      "/api/v1/signals": { get: { summary: "Filtered signal feed", responses: { ...ok({ type: "object" }), 401: err } } },
+      "/api/v1/actors": { get: { summary: "Actor leaderboard", responses: { ...ok({ type: "object" }), 401: err } } },
+      "/api/v1/watchlist": {
+        get: { summary: "Watchlist with current scores", responses: { ...ok({ type: "object" }), 401: err } },
+        post: { summary: "Track a ticker", requestBody: { content: { "application/json": { schema: { type: "object", required: ["ticker"], properties: { ticker: { type: "string" }, note: { type: "string" } } } } } }, responses: { 201: { description: "Created" }, 400: err, 401: err } }
+      },
+      "/api/v1/watchlist/{ticker}": { delete: { summary: "Untrack", parameters: [{ name: "ticker", in: "path", required: true, schema: { type: "string" } }], responses: { 204: { description: "Removed" }, 404: err } } },
+      "/api/v1/alerts": { get: { summary: "Watchlist alerts", responses: { ...ok({ type: "object" }), 401: err } } },
+      "/api/v1/alerts/read": { post: { summary: "Mark alerts read", responses: { ...ok({ type: "object" }), 401: err } } },
+      "/api/v1/notes": { post: { summary: "Add a desk note", responses: { 201: { description: "Created" }, 400: err } } },
+      "/api/v1/notes/{id}": { delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 204: { description: "Deleted" }, 404: err } } }
+    },
+    components: {
+      securitySchemes: { ApiKey: { type: "apiKey", in: "header", name: "X-API-Key" } },
+      schemas: {
+        Error: { type: "object", properties: { error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } } } },
+        Opportunity: {
+          type: "object",
+          properties: {
+            ticker: { type: "string" }, name: { type: "string" }, sector: { type: "string" },
+            aix: { type: "integer", minimum: 0, maximum: 100 }, tier: { type: "string" },
+            direction: { type: "string" }, confidence: { type: "number" }, consensus_gap: { type: "integer" },
+            signal_count: { type: "integer" }, lenses: { type: "array", items: { type: "string" } },
+            top_signal: { type: "string" }, components: { type: "object" }, reasons: { type: "array", items: { type: "string" } },
+            priced_since: { type: "number" }, methodology_version: { type: "string" }
+          }
+        },
+        Brief: {
+          type: "object",
+          properties: {
+            ticker: { type: "string" }, thesis: { type: "string" }, facts: { type: "array", items: { type: "string" } },
+            counters: { type: "array", items: { type: "string" } }, unknowns: { type: "array", items: { type: "string" } },
+            questions_for_agent: { type: "array", items: { type: "string" } }, provenance: { type: "array", items: { type: "object" } },
+            demo: { type: "boolean" }, methodology_version: { type: "string" }
+          }
+        },
+        Dossier: { type: "object", properties: { ticker: { type: "string" }, score: { $ref: "#/components/schemas/Opportunity" }, signals: { type: "array", items: { type: "object" } }, brief: { $ref: "#/components/schemas/Brief" } } }
+      }
+    }
+  };
+}

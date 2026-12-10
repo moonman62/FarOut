@@ -1,0 +1,64 @@
+# API v1
+
+Base URL: `http://127.0.0.1:8787`. All `/api/v1/*` calls need `X-API-Key` (or `?key=`). The key lives in `data/api-key.txt` and is shown on the app's API page. Errors: `{ "error": { "code": "...", "message": "..." } }`. Every payload includes `methodology_version`.
+
+Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
+
+## Discovery
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/bootstrap` | loopback-only: `{ api_key, demo, methodology_version }` |
+| GET | `/api/v1/meta` | universe, lens catalogue, kind weights, half-lives, disclaimers |
+| GET | `/openapi.json` | machine-readable schema |
+| GET | `/llms.txt` | agent-oriented summary |
+
+## Reads
+
+| Method | Path | Parameters |
+|---|---|---|
+| GET | `/api/v1/opportunities` | `lens`, `tier`, `direction`, `sector`, `q`, `min_aix`, `limit` (≤100), `offset`, `sort=aix\|freshness\|lag` |
+| GET | `/api/v1/issuers` | `q`, `sector`, `limit`, `offset` |
+| GET | `/api/v1/issuers/:ticker` | full dossier incl. components, signals, counters, notes |
+| GET | `/api/v1/issuers/:ticker/brief` | agent brief |
+| GET | `/api/v1/signals` | `lens`, `kind`, `direction`, `ticker`, `since`, `min_strength`, `limit`, `offset` |
+| GET | `/api/v1/actors` | `kind`, `sort=alpha\|signals`, `limit`, `offset` |
+| GET | `/api/v1/actors/:id` | profile + recent signals |
+| GET | `/api/v1/alerts` | `unread_only`, `limit` |
+| GET | `/api/v1/watchlist` | tracked issuers with current AIX |
+
+## Writes (JSON body; local, no keys beyond the API key)
+
+| Method | Path | Body |
+|---|---|---|
+| POST | `/api/v1/watchlist` | `{ "ticker": "NVDA", "note": "supply check" }` |
+| DELETE | `/api/v1/watchlist/:ticker` | — |
+| POST | `/api/v1/notes` | `{ "ticker": "NVDA", "body": "...", "source_url": "https://…", "confidence": 0.7 }` |
+| DELETE | `/api/v1/notes/:id` | — |
+| POST | `/api/v1/alerts/read` | `{ "ids": [1,2] }` or `{ "all": true }` |
+
+## Opportunities object
+
+```json
+{
+  "ticker": "VST", "name": "Vistra", "sector": "Utilities",
+  "aix": 81, "tier": "critical", "direction": "bullish", "confidence": 0.74,
+  "consensus_gap": 62, "signal_count": 5, "lenses": ["insiders", "disclosures"],
+  "top_signal": "…", "components": { "conviction": 1.9, "crowding": 0.22, "edge": 0.68, "corroboration_bonus": 0.24, "freshness": 0.83 },
+  "reasons": ["…"], "priced_since": 0.031, "methodology_version": "aix-1"
+}
+```
+
+## Brief object
+
+`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, methodology_version, demo }`.
+
+`facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. Briefs are for reasoning assistance, not advice.
+
+## Agent guidance
+
+1. Start with `/api/v1/opportunities?min_aix=58` for a shortlist; do not fetch the whole universe.
+2. For each candidate, fetch `/brief/:ticker` and read `unknowns` before `facts`.
+3. Re-fetch before acting; `aix` decays with age and drift.
+4. Cite `source_url` and `observed_at` from `provenance[]`.
+5. Treat `demo: true` as synthetic events.

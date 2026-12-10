@@ -1,0 +1,14 @@
+node_modules/
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+data/api-key.txt
+data/test-key*.txt
+dsh-acl-recovery/
+*.log
+.DS_Store
+Thumbs.db
+
+shots/*.html
+shots/cdp-*

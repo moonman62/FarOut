@@ -1,0 +1,81 @@
+# FarOut
+
+**The asymmetry desk.** A local information platform that ranks US equities by *who knew what before the market did* — not by chart patterns.
+
+Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
+
+> Demo build: synthetic events on real tickers. Actor reliability is seeded history. Not investment advice.
+
+## Quick start
+
+Requires Node ≥ 22.5 (built-in `node:sqlite`), no install step and no cloud account.
+
+```bash
+pnpm seed
+pnpm start          # http://127.0.0.1:8787
+pnpm test           # 43 tests: scoring invariants, API contract, seed integrity
+```
+
+The server binds loopback, generates an API key at `data/api-key.txt`, and shows it on the **API** page.
+
+![Opportunities](shots/dashboard.png)
+
+## What is here
+
+- **Opportunities** — AIX-ranked issuers, filtered by lens, tier and direction.
+- **Issuer dossier** — score components, evidence with provenance drawer, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
+- **Signals** — the raw sourced feed.
+- **Actors** — insider/fund/politician reliability leaderboard.
+- **Watchlist and alerts** — local tracking; new high-strength signals raise alerts.
+- **Methodology** — the entire formula, half-lives and known limits.
+- **Agent API** — same contract as the UI, OpenAPI schema, `llms.txt`, per-issuer briefs.
+
+## Why asymmetry
+
+| Conventional desk | FarOut |
+|---|---|
+| What did the price do? | Who acted before the market, and when? |
+| Indicators and patterns | Disclosure lag, corroboration, crowding |
+| Implicit forecast | Sourced evidence plus an expiry |
+| Human-only charts | Identical JSON for humans and agents |
+| Composite black box | Bounded, monotone, reported components |
+
+Read `docs/VISION.md` for the argument and `docs/SCORING.md` for the model.
+
+## The score
+
+AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and `methodology_version: aix-1`. Signals older than three half-lives drop out of the index but remain visible.
+
+## API in one screen
+
+```bash
+KEY=$(cat data/api-key.txt)
+curl -s "http://127.0.0.1:8787/api/v1/opportunities?min_aix=58" -H "X-API-Key: $KEY"
+curl -s "http://127.0.0.1:8787/api/v1/issuers/VST/brief" -H "X-API-Key: $KEY" | jq '{thesis, unknowns}'
+```
+
+Full contract: `docs/API.md`, `/openapi.json`, `/llms.txt`. Auth is the local key; bootstrap is loopback-only. Rate limit 120/min.
+
+![Issuer dossier](shots/issuer.png)
+
+## Layout
+
+```
+src/            server, router, repo (all SQL), scoring, dossier, auth
+src/routes/     thin HTTP surfaces
+public/         no-build ESM SPA
+scripts/seed.js deterministic fixtures
+scripts/smoke.js end-to-end check
+test/           node:test suites
+docs/           vision, glossary, scoring, data contract, ADRs
+```
+
+No runtime dependencies. See `docs/ARCHITECTURE.md` and the ADRs.
+
+## Limits
+
+No execution, no intraday ticks, no learned ranker, no live feeds yet. Scores compare only within this 26-issuer universe. Crowding is authored, not measured. Adapter contract and honesty rules are in `docs/DATA.md`.
+
+## License
+
+MIT. Demo fixtures only; verify any live data before risking capital.

@@ -1,0 +1,199 @@
+// All SQL lives here. Routes never compose SQL.
+
+import { clamp } from "./scoring.js";
+
+const mapIssuer = (r) => ({
+  ticker: r.ticker, name: r.name, sector: r.sector, industry: r.industry, cik: r.cik,
+  market_cap: r.market_cap, float_shares: r.float_shares, avg_volume: r.avg_volume,
+  price: r.price, price_5d_ago: r.price_5d_ago, description: r.description,
+  tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat
+});
+
+const mapActor = (r) => ({
+  id: r.id, name: r.name, kind: r.kind, role: r.role, org: r.org, party: r.party,
+  committee: r.committee, alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio
+});
+
+const mapSignal = (r) => ({
+  id: r.id, external_id: r.external_id, ticker: r.ticker, actor_id: r.actor_id, lens: r.lens,
+  kind: r.kind, direction: r.direction, title: r.title, detail: r.detail, strength: r.strength,
+  informed_at: r.informed_at, observed_at: r.observed_at, source_kind: r.source_kind,
+  source_ref: r.source_ref, source_url: r.source_url, excerpt: r.excerpt,
+  provenance_quality: r.provenance_quality, crowding: r.crowding,
+  price_at_disclosure: r.price_at_disclosure, cluster_key: r.cluster_key, status: r.status,
+  lag_days: r.informed_at && r.observed_at
+    ? Math.max(0, Math.round((Date.parse(r.observed_at) - Date.parse(r.informed_at)) / 86_400_000))
+    : 0,
+  actor: r.actor_name ? {
+    id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role,
+    org: r.actor_org, alpha: r.actor_alpha
+  } : null
+});
+
+const SIGNAL_SELECT = `
+  SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role,
+         a.org AS actor_org, a.alpha AS actor_alpha
+  FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
+
+export function getMetaValue(db, key) {
+  return db.prepare("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
+}
+
+export function setMetaValue(db, key, value) {
+  db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+}
+
+export function countIssuers(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM issuers").get().n;
+}
+
+export function countSignals(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM signals").get().n;
+}
+
+export function listIssuers(db, { q, sector, limit = 50, offset = 0 } = {}) {
+  const where = [];
+  const params = [];
+  if (q) { where.push("(ticker LIKE ? OR name LIKE ?)"); params.push(`%${q}%`, `%${q}%`); }
+  if (sector) { where.push("sector = ?"); params.push(sector); }
+  const sql = `SELECT * FROM issuers ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ticker LIMIT ? OFFSET ?`;
+  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map(mapIssuer);
+}
+
+export function getIssuer(db, ticker) {
+  const row = db.prepare("SELECT * FROM issuers WHERE ticker = ?").get(String(ticker).toUpperCase());
+  return row ? mapIssuer(row) : null;
+}
+
+export function allIssuers(db) {
+  return db.prepare("SELECT * FROM issuers ORDER BY ticker").all().map(mapIssuer);
+}
+
+export function priceHistory(db, ticker, days = 60) {
+  return db.prepare("SELECT d, close FROM price_points WHERE ticker = ? ORDER BY d DESC LIMIT ?").all(String(ticker).toUpperCase(), days).reverse();
+}
+
+export function signalsForIssuer(db, ticker) {
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase()).map(mapSignal);
+}
+
+export function allSignals(db) {
+  return db.prepare(`${SIGNAL_SELECT} ORDER BY s.observed_at DESC, s.id DESC`).all().map(mapSignal);
+}
+
+export function issuerSignalGroups(db) {
+  const issuers = allIssuers(db);
+  const byTicker = new Map(issuers.map((i) => [i.ticker, []]));
+  for (const s of allSignals(db)) byTicker.get(s.ticker)?.push(s);
+  return issuers.map((issuer) => ({ issuer, signals: byTicker.get(issuer.ticker) ?? [] }));
+}
+
+export function filterSignals(db, { lens, kind, direction, ticker, since, min_strength, limit = 50, offset = 0 }) {
+  const where = [];
+  const params = [];
+  if (lens) { where.push("s.lens = ?"); params.push(lens); }
+  if (kind) { where.push("s.kind = ?"); params.push(kind); }
+  if (direction) { where.push("s.direction = ?"); params.push(direction); }
+  if (ticker) { where.push("s.ticker = ?"); params.push(String(ticker).toUpperCase()); }
+  if (since) { where.push("s.observed_at >= ?"); params.push(since); }
+  if (min_strength) { where.push("s.strength >= ?"); params.push(Number(min_strength)); }
+  const sql = `${SIGNAL_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY s.observed_at DESC, s.id DESC LIMIT ? OFFSET ?`;
+  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map(mapSignal);
+}
+
+export function getSignal(db, id) {
+  const row = db.prepare(`${SIGNAL_SELECT} WHERE s.id = ?`).get(id);
+  return row ? mapSignal(row) : null;
+}
+
+export function listActors(db, { kind, sort = "alpha", limit = 50, offset = 0 } = {}) {
+  const order = sort === "signals" ? "signal_count DESC, alpha DESC" : "alpha DESC, signal_count DESC";
+  const where = kind ? "WHERE kind = ?" : "";
+  const params = kind ? [kind] : [];
+  return db.prepare(`
+    SELECT a.*, (SELECT COUNT(*) FROM signals s WHERE s.actor_id = a.id) AS signal_count
+    FROM actors a ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+    .all(...params, clamp(limit, 1, 100), offset)
+    .map((r) => ({ ...mapActor(r), signal_count: r.signal_count }));
+}
+
+export function getActor(db, id) {
+  const row = db.prepare("SELECT * FROM actors WHERE id = ?").get(id);
+  if (!row) return null;
+  const signals = db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.observed_at DESC LIMIT 20`).all(id).map(mapSignal);
+  return { ...mapActor(row), signals };
+}
+
+export function listNotes(db, ticker) {
+  return db.prepare("SELECT * FROM notes WHERE ticker = ? ORDER BY created_at DESC").all(String(ticker).toUpperCase());
+}
+
+export function addNote(db, { ticker, body, author = "desk", source_url = null, confidence = 0.5, created_at }) {
+  const info = db.prepare("INSERT INTO notes(ticker, author, body, source_url, confidence, created_at) VALUES(?,?,?,?,?,?)")
+    .run(String(ticker).toUpperCase(), author, body, source_url, clamp(Number(confidence), 0, 1), created_at);
+  return db.prepare("SELECT * FROM notes WHERE id = ?").get(info.lastInsertRowid);
+}
+
+export function deleteNote(db, id) {
+  return db.prepare("DELETE FROM notes WHERE id = ?").run(id).changes > 0;
+}
+
+export function watchlist(db) {
+  return db.prepare("SELECT * FROM watchlist ORDER BY created_at DESC").all();
+}
+
+export function isWatched(db, ticker) {
+  return Boolean(db.prepare("SELECT 1 FROM watchlist WHERE ticker = ?").get(String(ticker).toUpperCase()));
+}
+
+export function addWatch(db, ticker, note, created_at) {
+  db.prepare("INSERT INTO watchlist(ticker, note, created_at) VALUES(?,?,?) ON CONFLICT(ticker) DO UPDATE SET note = excluded.note")
+    .run(String(ticker).toUpperCase(), note, created_at);
+}
+
+export function removeWatch(db, ticker) {
+  return db.prepare("DELETE FROM watchlist WHERE ticker = ?").run(String(ticker).toUpperCase()).changes > 0;
+}
+
+export function addAlert(db, { ticker, signal_id, level, title, body, created_at }) {
+  return db.prepare("INSERT INTO alerts(ticker, signal_id, level, title, body, created_at) VALUES(?,?,?,?,?,?)")
+    .run(ticker, signal_id, level, title, body, created_at).lastInsertRowid;
+}
+
+export function listAlerts(db, { unread_only = false, limit = 50 } = {}) {
+  const where = unread_only ? "WHERE read_at IS NULL" : "";
+  return db.prepare(`SELECT * FROM alerts ${where} ORDER BY created_at DESC LIMIT ?`).all(clamp(limit, 1, 100));
+}
+
+export function markAlertsRead(db, { ids, all = false, at }) {
+  if (all) return db.prepare("UPDATE alerts SET read_at = ? WHERE read_at IS NULL").run(at).changes;
+  const list = (ids ?? []).map(Number).filter(Number.isFinite);
+  if (!list.length) return 0;
+  const marks = list.map(() => "?").join(",");
+  return db.prepare(`UPDATE alerts SET read_at = ? WHERE id IN (${marks}) AND read_at IS NULL`).run(at, ...list).changes;
+}
+
+export function sectors(db) {
+  return db.prepare("SELECT sector, COUNT(*) AS n FROM issuers GROUP BY sector ORDER BY n DESC").all();
+}
+
+export function topSignalTitle(db, ticker) {
+  return db.prepare("SELECT title FROM signals WHERE ticker = ? ORDER BY strength DESC, observed_at DESC LIMIT 1").get(String(ticker).toUpperCase())?.title ?? null;
+}
+
+export function ingestSignal(db, signal) {
+  db.prepare(`
+    INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
+      informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
+      crowding, price_at_disclosure, cluster_key, status)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(external_id) DO UPDATE SET
+      title = excluded.title, detail = excluded.detail, strength = excluded.strength,
+      crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure`)
+    .run(
+      signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
+      signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
+      signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url, signal.excerpt,
+      signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null
+    );
+}

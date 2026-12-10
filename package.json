@@ -1,0 +1,18 @@
+{
+  "name": "farout",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Information-asymmetry desk for US equities: sourced signals, edge decay, agent-ready API.",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "seed": "node --disable-warning=ExperimentalWarning scripts/seed.js",
+    "start": "node --disable-warning=ExperimentalWarning src/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test",
+    "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
+  }
+}
