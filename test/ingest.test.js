@@ -334,6 +334,21 @@ test("issuer errors carry an explicit stage rather than a stage name in cik", as
   }
 });
 
+test("a rerun over an already-materialised priced day still stamps as_of", async () => {
+  const db = liveDb();
+  const when = new Date("2026-12-09T22:00:00Z");
+  db.prepare("INSERT INTO ledger_days(d, created_at, rules_version, priced_count) VALUES('2026-12-09', ?, 'ledger-1', 1)")
+    .run(when.toISOString());
+  const transport = fakeSec({ submissions: { [CVCO]: feed([]) }, documents: {} });
+  try {
+    const report = await runDaily(db, baseOptions(transport, { now: when }));
+    assert.equal(report.status, "ok");
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'as_of'").get().value, when.toISOString());
+  } finally {
+    db.close();
+  }
+});
+
 test("weekend and holiday runs make no transport call and say why", async () => {
   for (const [now, reason] of [[WEEKEND, /Weekend/], [HOLIDAY, /Christmas/]]) {
     const db = liveDb();

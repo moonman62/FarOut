@@ -169,7 +169,17 @@ function appendCorrections(db, at) {
  * the stored rows and never rewrites them.
  */
 function storeSnapshot(db, { day, now, log }) {
-  if (ledgerDay(db, day)) return { created: false, ranked: 0, long: 0, short: 0, priced: 0, unpriced: 0 };
+  const existing = ledgerDay(db, day);
+  if (existing) {
+    return {
+      created: false,
+      ranked: existing.ranked_count,
+      long: existing.long_candidates,
+      short: existing.short_candidates,
+      priced: existing.priced_count,
+      unpriced: existing.unpriced_count
+    };
+  }
 
   const groups = new Map();
   for (const signal of currentLiveSignals(db)) {
