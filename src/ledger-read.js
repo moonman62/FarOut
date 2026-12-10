@@ -104,6 +104,9 @@ export function successRead(metrics, elapsedDays) {
     remaining_days: Math.max(0, LEDGER_SUCCESS.window_days - elapsedDays),
     ready,
     status: ready ? (metCount === rows.length ? "pass" : "miss") : "pending",
+    verdict: ready ? (metCount === rows.length ? "keep" : "retire the thesis") : "too early to read",
+    due_in: Math.max(0, LEDGER_SUCCESS.window_days - elapsedDays),
+    kill_in: Math.max(0, LEDGER_SUCCESS.kill_days - elapsedDays),
     met_count: metCount,
     threshold_count: rows.length,
     thresholds: rows

@@ -28,8 +28,8 @@ try {
     console.log(`Ledger sessions: ${sessions} · read due in ${read.due_in} · kill in ${read.kill_in}`);
     console.log(`Rules: ${metrics.rules_version} · closed 5-day cohorts: ${five.n} (IC pairs ${five.ic_n})`);
     console.log(`Mean 5-day excess: ${(five.mean_excess * 100).toFixed(3)}% · hit rate: ${(five.hit_rate * 100).toFixed(1)}% · IC: ${five.ic == null ? "n/a" : five.ic.toFixed(3)}`);
-    for (const check of read.checks) {
-      console.log(`${check.pass ? "PASS" : "fail"}  ${check.label}  (${check.value == null ? "n/a" : check.value})`);
+    for (const check of read.thresholds) {
+      console.log(`${check.met ? "PASS" : "fail"}  ${check.label}  (${check.value == null ? "n/a" : check.value})`);
     }
     console.log(`Verdict: ${read.status} — ${read.verdict}. Kill clock: ${kill.triggered ? "kill" : kill.reached ? "keep" : "running"}.`);
   }

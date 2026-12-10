@@ -54,8 +54,8 @@ function seedLedger(db) {
   position(shortId, "WIN", "bearish", 0.03);
 }
 
-function cli() {
-  return spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "scripts/ledger-read.js", "--json"], {
+function cli(args = ["--json"]) {
+  return spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "scripts/ledger-read.js", ...args], {
     cwd: root,
     env: { ...process.env, FAROUT_MODE: "live", FAROUT_DB: file },
     encoding: "utf8"
@@ -91,6 +91,11 @@ test("the CLI and the API report the same verdict on the same ledger", async () 
     assert.deepEqual(fromCli.success_read.thresholds.map((row) => [row.id, row.met]),
       fromApi.success_read.thresholds.map((row) => [row.id, row.met]));
     assert.equal(fromCli.kill_clock.triggered, fromApi.kill_clock.triggered);
+
+    const human = cli([]);
+    assert.equal(human.status, 0, human.stderr);
+    assert.match(human.stdout, /Verdict: pass/);
+    assert.match(human.stdout, /PASS  Portfolio excess after costs/);
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
