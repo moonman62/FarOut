@@ -32,9 +32,11 @@ FAROUT_MODE=live pnpm start
 
 A fresh live desk starts empty on purpose and points you at `pnpm ingest`. `pnpm seed` always targets the demo database unless `FAROUT_DB` is set explicitly. Every payload carries `source`, `as_of` and `demo`, all read from database metadata.
 
-Before the first ingest, resolve the committed universe and watchlist to CIKs:
+Before the first ingest, set the one contact EDGAR requires and resolve the committed universe and
+watchlist to CIKs:
 
 ```bash
+pnpm contact --email="you@example.com"   # the one SEC identity; ingest refuses while unset
 pnpm universe:dry   # validate and report; writes nothing
 pnpm universe       # write, and mark vanished names delisted
 ```
@@ -42,7 +44,7 @@ pnpm universe       # write, and mark vanished names delisted
 Then run the nightly pass by hand, or dry-run it first:
 
 ```bash
-pnpm ingest:dry     # list what would be fetched; writes nothing
+pnpm ingest:dry     # list what would be fetched; writes nothing (no prices, no ledger)
 pnpm ingest         # fetch, parse and store new Form 4s for the active universe + watchlist
 ```
 
@@ -57,6 +59,17 @@ pnpm backfill:report  # read role evidence and the survivorship/amendment biases
 
 See `docs/live/backfill.md` for the procedure and the biases, and `GET /api/v1/calibration` for the
 same read over the API.
+
+Install the unattended path on Windows, then let it run:
+
+```bash
+pnpm schedule       # register the nightly task at 23:30 New York, windowless, rot. log
+pnpm schedule:show  # inspect it; pnpm schedule:unregister removes it
+```
+
+The nightly task logs to a rotating `data/logs/ingest.log`; the desk rail shows the last run's
+health. `docs/RUNBOOK.md` covers throttle recovery, rejections, unpriced days, `partial` nights,
+the success verdict and stopping the task.
 
 ![Opportunities](shots/dashboard.png)
 

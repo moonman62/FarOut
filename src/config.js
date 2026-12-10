@@ -32,8 +32,9 @@ export const DEMO_DB_PATH = dbPathFor("demo", "");
 export const LIVE_DB_PATH = dbPathFor("live", "");
 export const DB_PATH = dbPathFor(MODE);
 
-// SEC fair-access identity. The declared contact is a placeholder until an operator sets one.
-export const SEC_USER_AGENT = `FarOut/0.2 (personal desk; ${process.env.FAROUT_CONTACT || "contact@example.com"})`;
+// SEC fair-access identity. The declared contact is one local file; ingest refuses while unset.
+export const CONTACT_FILE_PATH = process.env.FAROUT_CONTACT_FILE
+  || fileURLToPath(new URL("../data/contact.txt", import.meta.url));
 export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
 export const SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/";
 export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
@@ -43,6 +44,12 @@ export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
 export const SEC_MIN_REQUEST_INTERVAL_MS = 1000;
 export const SEC_MAX_ATTEMPTS = 3;
 export const SEC_BACKOFF_MS = 1000;
+
+// After a persistent 403/429 no scheduled run starts work again until this cooldown passes.
+// The SEC says access resumes after ten minutes under the limit, so fifteen is a safe floor.
+export const SEC_THROTTLE_COOLDOWN_MINUTES = 15;
+// The manual escape hatch the runbook names: it clears the cooldown and resumes the cursors.
+export const INGEST_RESUME_COMMAND = "pnpm ingest:resume";
 
 // Seven days of downtime are healed by the cursor floor; older gaps need the backfill.
 export const INGEST_CATCHUP_DAYS = 7;
@@ -59,6 +66,11 @@ export const BACKFILL_NOTES_PATH = fileURLToPath(new URL("../data/backfill/notes
 // A run that has been "running" longer than this is stale and no longer blocks a new one.
 export const INGEST_STALE_RUN_MINUTES = 60;
 export const RAW_DIR = fileURLToPath(new URL("../data/raw", import.meta.url));
+
+// The nightly task's rotating log. Five files of 5 MB are five bad weeks, not a disk-filler.
+export const INGEST_LOG_PATH = fileURLToPath(new URL("../data/logs/ingest.log", import.meta.url));
+export const INGEST_LOG_MAX_BYTES = 5_000_000;
+export const INGEST_LOG_KEEP = 5;
 
 // The committed ingest universe and the exchanges its tickers must resolve on.
 export const UNIVERSE_FILE_PATH = fileURLToPath(new URL("../data/universe.txt", import.meta.url));
@@ -213,6 +225,18 @@ export const LEDGER_SUCCESS = {
     { id: "ic", label: "Information coefficient", unit: "ratio", target: 0.05, comparator: ">=", horizon: 5 },
     { id: "portfolio_excess", label: "Portfolio excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 }
   ]
+};
+
+/**
+ * The pre-registered success read and kill clock from ADR-0006. Read at 60 recorded trading
+ * sessions against closed 5-day cohorts; at 120 with no positive read, retire AIX.
+ */
+export const SUCCESS_READ = {
+  sessions: 60,
+  killSessions: 120,
+  minCohorts: 150,
+  minHit: 0.52,
+  minIc: 0.05
 };
 
 /**
