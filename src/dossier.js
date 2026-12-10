@@ -34,6 +34,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const actorById = new Map(actors.map((a) => [a.id, a]));
   const raw = signalsForIssuer(db, issuer.ticker);
   const signals = raw.map((s) => enrich(s, actorById, issuer, now));
+  const excluded = signalsForIssuer(db, issuer.ticker, { currentOnly: false }).length - raw.length;
   const score = scoreIssuer(issuer, raw, now, issuer.price, actorById);
   score.methodology_version = meta.methodology_version;
 
@@ -41,7 +42,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const notes = listNotes(db, issuer.ticker);
   const history = priceHistory(db, issuer.ticker, 40);
 
-  const brief = buildBrief({ db, issuer, score, signals, counters, notes, now, meta });
+  const brief = buildBrief({ db, issuer, score, signals, counters, notes, now, meta, excluded });
 
   return {
     ...issuer,
@@ -64,7 +65,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   };
 }
 
-export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION } }) {
+export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0 }) {
   const ranked = [...signals].sort(byWeight).slice(0, 6);
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
@@ -82,6 +83,7 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   if (weak) unknowns.push(`${weak} signal(s) rely on below-filing-grade provenance.`);
   if ((score.components.crowding ?? 0) >= 0.55) unknowns.push(`Crowding is ${Math.round(score.components.crowding * 100)}%; consensus may already price part of this.`);
   if (score.components.corroborating_actors < 2) unknowns.push("No second independent actor; this could be idiosyncratic.");
+  if (excluded) unknowns.push(`${excluded} amended or withdrawn row(s) sit in history and are excluded from the index; never sum them with the current rows.`);
   if (meta.demo) {
     unknowns.push("Actor alpha is seeded fixture history, not a live measured track record.");
     unknowns.push("Demo data: synthetic events on real tickers.");

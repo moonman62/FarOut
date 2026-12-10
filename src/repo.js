@@ -24,7 +24,7 @@ const mapSignal = (r) => ({
   price_at_disclosure: r.price_at_disclosure, cluster_key: r.cluster_key, status: r.status,
   source: r.source ?? "demo", as_of: r.as_of ?? null,
   demo: (r.source ?? "demo") === "demo",
-  superseded_by: r.superseded_by ?? null, row_key: r.row_key ?? null,
+  superseded_by: r.superseded_by ?? null, withdrawn_at: r.withdrawn_at ?? null, row_key: r.row_key ?? null,
   co_owner_json: r.co_owner_json ?? "[]", co_owners: JSON.parse(r.co_owner_json || "[]"),
   accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
@@ -44,6 +44,12 @@ const SIGNAL_SELECT = `
   SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role,
          a.org AS actor_org, a.alpha AS actor_alpha
   FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
+
+/**
+ * The index a score or ledger build may read: a row a later document replaced, or that a
+ * post-acceptance deletion withdrew, stays in history but never counts twice.
+ */
+export const CURRENT_SIGNAL = "s.superseded_by IS NULL AND s.withdrawn_at IS NULL";
 
 export function getMetaValue(db, key) {
   return db.prepare("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
@@ -94,12 +100,13 @@ export function priceHistory(db, ticker, days = 60) {
   return db.prepare("SELECT d, close FROM price_points WHERE ticker = ? ORDER BY d DESC LIMIT ?").all(String(ticker).toUpperCase(), days).reverse();
 }
 
-export function signalsForIssuer(db, ticker) {
-  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase()).map(mapSignal);
+export function signalsForIssuer(db, ticker, { currentOnly = true } = {}) {
+  const where = currentOnly ? `AND ${CURRENT_SIGNAL}` : "";
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ${where} ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase()).map(mapSignal);
 }
 
 export function allSignals(db) {
-  return db.prepare(`${SIGNAL_SELECT} ORDER BY s.observed_at DESC, s.id DESC`).all().map(mapSignal);
+  return db.prepare(`${SIGNAL_SELECT} WHERE ${CURRENT_SIGNAL} ORDER BY s.observed_at DESC, s.id DESC`).all().map(mapSignal);
 }
 
 export function issuerSignalGroups(db) {
@@ -110,7 +117,7 @@ export function issuerSignalGroups(db) {
 }
 
 export function filterSignals(db, { lens, kind, direction, ticker, since, min_strength, limit = 50, offset = 0 }) {
-  const where = [];
+  const where = [CURRENT_SIGNAL];
   const params = [];
   if (lens) { where.push("s.lens = ?"); params.push(lens); }
   if (kind) { where.push("s.kind = ?"); params.push(kind); }
@@ -257,21 +264,23 @@ export function ingestSignal(db, signal) {
   db.prepare(`
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
       informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
-      crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, row_key,
+      crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
       shares = excluded.shares, price_usd = excluded.price_usd,
-      value_usd = excluded.value_usd, price_fallback = excluded.price_fallback`)
+      value_usd = excluded.value_usd, price_fallback = excluded.price_fallback,
+      superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at`)
     .run(
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
       signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url, signal.excerpt,
       signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null,
-      signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null, signal.row_key ?? null,
+      signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null,
+      signal.withdrawn_at ?? null, signal.row_key ?? null,
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
       signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
@@ -312,6 +321,67 @@ export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
 
 export function inboxState(db, accession) {
   return db.prepare("SELECT state FROM filings_inbox WHERE accession = ?").get(accession)?.state ?? null;
+}
+
+export function inboxRow(db, accession) {
+  return db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession) ?? null;
+}
+
+/* --------------------------------------------------------------- amendments */
+
+/**
+ * The filings a 4/A may supersede: same issuer, period, owner set and original submission date.
+ * A chain of earlier 4/As is included so a second amendment never leaves the first one counting.
+ */
+export function amendmentCandidates(db, { cik, periodOfReport, originalSubmissionDate, excludeAccession }) {
+  if (!periodOfReport || !originalSubmissionDate) return [];
+  const date = String(originalSubmissionDate).slice(0, 10);
+  return db.prepare(`
+    SELECT f.accession, f.form_type, f.filed_at FROM filings_inbox f
+    WHERE f.cik = ? AND f.accession <> ? AND f.period_of_report = ?
+      AND f.state IN ('parsed','superseded','deleted')
+      AND ((f.form_type = '4' AND substr(f.filed_at, 1, 10) = ?)
+        OR (f.form_type = '4/A' AND f.original_submission_date = ?))
+    ORDER BY f.filed_at, f.accession`).all(String(cik), excludeAccession, periodOfReport, date, date);
+}
+
+/** The reporting-owner CIK set recorded on an accession's rows; the lead actor ids are padded. */
+export function accessionOwnerCiks(db, accession) {
+  const owners = new Set();
+  for (const row of db.prepare("SELECT actor_id, co_owner_json FROM signals WHERE accession = ?").all(accession)) {
+    if (row.actor_id?.startsWith("owner:")) owners.add(row.actor_id.slice("owner:".length));
+    for (const co of JSON.parse(row.co_owner_json || "[]")) if (co?.cik) owners.add(co.cik);
+  }
+  return owners;
+}
+
+/** Row content used to tell a restated row from a withdrawn one; accession and index may shift. */
+export function accessionRowContent(db, accession) {
+  return db.prepare(`SELECT "table", kind, informed_at, shares FROM signals WHERE accession = ? ORDER BY row_index`).all(accession);
+}
+
+export function supersedeAccession(db, { accession, supersededBy, note, at }) {
+  const changed = db.prepare(`
+    UPDATE signals SET superseded_by = ?, withdrawn_at = NULL
+    WHERE accession = ? AND COALESCE(superseded_by, '') <> ?`)
+    .run(supersededBy, accession, supersededBy).changes;
+  db.prepare(`
+    UPDATE filings_inbox SET state = 'superseded', superseded_by = ?, reject_reason = NULL,
+      note = COALESCE(?, note), deleted_at = NULL
+    WHERE accession = ?`).run(supersededBy, note ?? null, accession);
+  return changed;
+}
+
+/** A tolerated post-acceptance deletion: the accession stays visible, its rows leave the index. */
+export function markAccessionDeleted(db, { accession, note, at }) {
+  const withdrawn = db.prepare(`
+    UPDATE signals SET withdrawn_at = ?
+    WHERE accession = ? AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(at, accession).changes;
+  db.prepare(`
+    UPDATE filings_inbox SET state = 'deleted', reject_reason = NULL, note = ?,
+      deleted_at = ?
+    WHERE accession = ?`).run(note, at, accession);
+  return withdrawn;
 }
 
 const mapRun = (row) => ({

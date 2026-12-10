@@ -171,10 +171,11 @@ test("an amendment records its original-submission date and form type", () => {
       sourceUrl: "https://www.sec.gov/Archives/edgar/data/1654465/000110465926134843/tm2631245-1_4aseq1.xml"
     });
     assert.equal(outcome.state, "parsed");
-    assert.equal(outcome.amendment_of, "2026-09-15");
+    assert.equal(outcome.amendment_of, null, "the original was never stored, so no accession matches");
     const [item] = listFilings(db);
     assert.equal(item.form_type, "4/A");
-    assert.equal(item.amendment_of, "2026-09-15");
+    assert.equal(item.amendment_of, null);
+    assert.equal(item.original_submission_date, "2026-09-15");
     assert.equal(item.ticker, "GMRS");
     const signal = db.prepare("SELECT * FROM signals").get();
     assert.equal(signal.document_type, "4/A");

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { INGEST_STALE_RUN_MINUTES, RAW_DIR } from "./config.js";
 import { transaction } from "./db.js";
 import { selectNewFilings } from "./discovery.js";
-import { storeFiling } from "./filings.js";
+import { recordDeletedFiling, storeFiling } from "./filings.js";
 import { marketClosedReason } from "./market-calendar.js";
 import {
   advanceIngestCursor,
@@ -35,6 +35,7 @@ function reportBase(runId, dryRun) {
     fetch_planned: 0,
     signals_stored: 0,
     rejects: 0,
+    deletions: 0,
     would_fetch: [],
     errors: []
   };
@@ -113,7 +114,10 @@ export async function runDaily(db, {
 
     for (const candidate of selected) {
       const known = inboxState(db, candidate.accession);
-      if (known && known !== "fetched") {
+      // A parsed accession is fetched again only when discovery offers it (a rewound cursor or the
+      // backfill), so a post-acceptance deletion is detectable; the row key makes that idempotent.
+      const refetchable = known === null || known === "fetched" || known === "parsed";
+      if (!refetchable) {
         if (!dryRun) transaction(db, () => advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at }));
         continue;
       }
@@ -134,17 +138,15 @@ export async function runDaily(db, {
           report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
           break;
         }
-        // Post-acceptance deletions happen; keep the evidence that we looked.
+        // Post-acceptance deletions happen; the accession keeps its evidence and leaves the index.
         transaction(db, () => {
-          storeFiling(db, {
+          recordDeletedFiling(db, {
             accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, rawXml: null
+            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status
           });
-          db.prepare("UPDATE filings_inbox SET reject_reason = ? WHERE accession = ?")
-            .run(`HTTP ${err.status} (tolerated post-acceptance deletion).`, candidate.accession);
           advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
         });
-        report.rejects++;
+        report.deletions++;
         continue;
       }
 
@@ -189,7 +191,7 @@ export async function runDaily(db, {
     dryRun
       ? `Dry run: ${report.fetch_planned} filing(s) would be fetched and stored across ${report.issuers_polled} issuer(s).`
       : `Ingest ${status}: ${report.issuers_polled} issuer(s) polled, ${report.filings_fetched} fetched, ` +
-        `${report.signals_stored} signal(s) stored, ${report.rejects} rejected.`
+        `${report.signals_stored} signal(s) stored, ${report.rejects} rejected, ${report.deletions} tolerated deletion(s).`
   );
   return finish(status, {
     issuersPolled: report.issuers_polled,
