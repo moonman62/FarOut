@@ -170,3 +170,50 @@ export const RATE_LIMIT = { windowMs: 60_000, max: 120 };
 
 /** Live watchlist alerts fire at or above this derived strength (4 or 5 of 5). */
 export const ALERT_MIN_STRENGTH = 4;
+
+/**
+ * Paper ledger rules, pre-registered in ADR-0006 and never fitted to the data. A later change to
+ * any of these must bump `LEDGER_RULES_VERSION` and restart the count.
+ */
+export const LEDGER_RULES_VERSION = "ledger-1";
+export const LEDGER = {
+  minAix: 58,
+  bookSize: 10,
+  notional: 100_000,
+  // 15 bps round trip, charged once against each position's return: entry and exit together.
+  costRate: 0.0015,
+  horizons: [5, 20],
+  benchmark: "SPY"
+};
+
+/**
+ * Sector ETF secondary benchmark. Keys are lower-cased sector names; a name whose sector is not
+ * mapped still gets the SPY leg and says the sector benchmark is missing.
+ */
+export const SECTOR_ETFS = {
+  "semiconductors": "SMH",
+  "utilities": "XLU",
+  "solar": "TAN",
+  "biotechnology": "XBI",
+  "electrical equipment": "XLI",
+  "engineering & construction": "XLI",
+  "machinery": "XLI",
+  "consumer staples": "XLP",
+  "apparel": "XLY",
+  "beverages": "XLP",
+  "restaurants": "XLY",
+  "fintech": "XLF",
+  "banks": "XLF",
+  "interactive media": "XLC",
+  "software": "XLK",
+  "oil & gas": "XLE"
+};
+
+/** The secondary benchmark for a sector, or null when the sector has no mapped ETF. */
+export function sectorEtfFor(sector) {
+  if (!sector) return null;
+  return SECTOR_ETFS[String(sector).trim().toLowerCase()] ?? null;
+}
+
+/** Every benchmark symbol the ledger prices explicitly. */
+export const BENCHMARK_SYMBOLS = [LEDGER.benchmark, ...new Set(Object.values(SECTOR_ETFS))];
