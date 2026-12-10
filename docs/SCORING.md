@@ -8,7 +8,7 @@ All constants live in `src/config.js`; every multiplier is reported in `componen
 
 ### Strength, derived not supplied
 
-Base 1–5 by transaction value: `< $50k` 1, `$50k–$150k` 2, `$150k–$500k` 3, `$500k–$2M` 4, `> $2M` 5. Then `+1` for an open-market purchase by CEO, CFO or 10% owner; `−1` for any sale; `−1` for a flagged 10b5-1 sale; `+1` when at least three same-direction filings hit the issuer within five trading days. Clamp 1–5. A derived cluster takes kind `cluster_buy` with a floor of 4; a sale cluster takes the bonus but keeps the sale kind.
+Base 1–5 by transaction value: `< $50k` 1, `$50k–$150k` 2, `$150k–$500k` 3, `$500k–$2M` 4, `> $2M` 5. Then `+1` for an open-market purchase by CEO, CFO or 10% owner; `−1` for any sale; `−1` for a flagged 10b5-1 sale; `+1` when at least three same-direction filings hit the issuer within five trading days. Clamp 1–5. Every derived cluster is floored at 4; a purchase cluster takes kind `cluster_buy`, while a sale cluster keeps the sale kind.
 
 The value is the split-invariant transaction value (`shares × reported price`). When the transaction price is unreported the store values the trade at the transaction day's cached close and sets `price_fallback`; when no value can be established at all the strength holds the midpoint 3 rather than the bottom tier, and `value_source` says `unknown`. Strength is derived again at score time, so a stored figure is only a cache.
 
@@ -39,6 +39,14 @@ The twelve-month backfill (`pnpm backfill`) records per-role hit evidence into `
 Half-lives: `open_market_buy` 21d, `open_market_sell` 24d, `cluster_buy` 18d, `plan_exit` 24d. Expected moves: purchases 5%, sales 4%.
 
 The aggregation, corroboration, confidence and tier formulas are unchanged from AIX-1 below, except that crowding and alpha arrive from the definitions above.
+
+### Paper ledger cost
+
+The ledger charges one flat 15 bps round-trip cost per position, applied once across entry and exit:
+`net = direction_sign × (exit / entry − 1) − 0.0015`. It is **not** 15 bps on each side, so a
+position that enters and exits flat returns exactly −0.15% before benchmarks; the benchmark legs
+carry no cost. `LEDGER.costRate` is the single constant and every cohort and pick stores the rate it
+opened under.
 
 ### Live additions
 

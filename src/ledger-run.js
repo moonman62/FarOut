@@ -355,6 +355,7 @@ export function runLedgerDay(db, { day, now = new Date(), log = () => {} } = {})
     day,
     snapshot: snapshot.created,
     ranked: snapshot.ranked,
+    priced: snapshot.priced,
     long_book: booksCreated.long,
     short_book: booksCreated.short,
     cohorts_opened: cohortsOpened,

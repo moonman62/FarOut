@@ -10,7 +10,7 @@ AIX is unfalsifiable while its inputs are authored. We need an honest scoreboard
 
 - **Cohorts:** every live signal opens a virtual position in its direction, held 5 days primary and 20 days secondary, entry at the next trading-day close.
 - **Portfolio:** two unlevered books. Daily snapshot of AIX: the top 10 bullish names at ≥58 form the long book; the top 10 bearish at ≥58 form the separately-reported short book. Equal weight within each, same entry and holds, overlapping, no compounding. $100k notional per book for cost maths.
-- **Costs:** 15 bps round-trip on every entry and exit.
+- **Costs:** one flat 15 bps round-trip cost per position, charged **once** across entry and exit (not 15 bps per side). It is applied as a single subtraction from the position's issuer return when the horizon closes; the benchmark legs carry no cost.
 - **Benchmarks:** SPY primary, sector ETF secondary.
 - **Validity:** a pick or cohort needs a usable entry close; otherwise it is recorded `unpriced` and excluded from metrics, never filled at a guess.
 - **Timing:** ingest at 23:30 ET builds the day's snapshot on that day's close; entry is the next close.
