@@ -36,6 +36,15 @@ const INBOX_COLUMNS = {
   deleted_at: "TEXT"
 };
 
+// Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
+// the partial uniqueness guard never collides with the authored fixtures.
+const ALERT_COLUMNS = {
+  day: "TEXT",
+  count: "INTEGER NOT NULL DEFAULT 1",
+  source_url: "TEXT",
+  amends_accession: "TEXT"
+};
+
 function addMissingColumns(db) {
   const have = new Set(db.prepare("PRAGMA table_info(signals)").all().map((row) => row.name));
   for (const [column, ddl] of Object.entries(SIGNAL_COLUMNS)) {
@@ -50,6 +59,13 @@ function addMissingColumns(db) {
     if (inboxHave.has(column)) continue;
     db.exec(`ALTER TABLE filings_inbox ADD COLUMN ${column} ${ddl}`);
   }
+
+  const alertHave = new Set(db.prepare("PRAGMA table_info(alerts)").all().map((row) => row.name));
+  for (const [column, ddl] of Object.entries(ALERT_COLUMNS)) {
+    if (alertHave.has(column)) continue;
+    db.exec(`ALTER TABLE alerts ADD COLUMN ${column} ${ddl}`);
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_ticker_day ON alerts(ticker, day) WHERE day IS NOT NULL");
 }
 
 // Live mode can watch a resolved universe name before an issuer row exists, so the
