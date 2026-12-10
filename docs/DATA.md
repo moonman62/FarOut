@@ -86,6 +86,14 @@ Rejection codes are stable and land on the inbox row: `missing_accession`, `abse
 
 Live ingest is bounded by `data/universe.txt`: a committed, quarterly-refreshed S&P 500 plus Nasdaq-100 membership snapshot with provenance in its header. Tickers are data; CIK is identity after `pnpm universe` resolves them through the official `company_tickers_exchange.json`. The watchlist is folded in even outside the committed file. A name that leaves the exchange file is marked `delisted_at` and kept; `activeUniverse`/`universeForPricing` are the only row sets a discovery or price pass should use, so a delisted symbol never carries a stale close forward. `pnpm universe:dry` validates and reports unmatched names without writing.
 
+## Price bars and unpriced days
+
+`src/prices.js` fetches one Yahoo `v8/chart` file per active universe ticker per day, with a browser User-Agent and a 1 request/second pace. A file is cached to `price_bars` with raw `open/high/low/close`, `adjclose`, split and dividend events and a `retrieved_at` stamp. A second fetch for the same ticker and day is a cache hit, including a negative one. A 404, throttling or absent bar lands in `price_unpriced_days` with a reason and is counted in `GET /api/v1/meta` `prices`; it is never filled with the previous close. Delisted universe names are skipped but keep their bars.
+
+Ledger values use the raw `close` with a split-adjusted share count (`splitAdjustedShares`/`marketValue`); returns use raw closes with the same split factor (`returnBetween`). `adjclose` is stored for reference and never mixed into a raw figure.
+
+Signals carry `shares`, `price_usd`, `value_usd` and `price_fallback`. The fallback is set when the filing omits `transactionPricePerShare`; the store then uses that day's cached raw close if one exists, otherwise the value stays null for scoring to exclude.
+
 ## Fixture generation
 
 `scripts/seed.js` uses mulberry32 with seed `0xFAR0UT` (numeric `20261210`). Given the same seed and date anchor it produces the same universe and signals. Price series are random walks anchored to the fixture price with per-issuer volatility. Nothing in the fixtures claims real events; the UI banner and `meta.demo` say so.

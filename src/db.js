@@ -18,7 +18,11 @@ const SIGNAL_COLUMNS = {
   document_type: "TEXT",
   plan_flag: "INTEGER NOT NULL DEFAULT 0",
   timeliness: "TEXT",
-  raw_path: "TEXT"
+  raw_path: "TEXT",
+  shares: "REAL",
+  price_usd: "REAL",
+  value_usd: "REAL",
+  price_fallback: "INTEGER NOT NULL DEFAULT 0"
 };
 
 // Columns added to the inbox after ticket 03 drafted it.
