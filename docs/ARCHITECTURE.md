@@ -17,17 +17,20 @@ AI agent (JSON + API key) ─┘
 - `src/server.js` — process entry: config, DB open, router, static files, graceful shutdown.
 - `src/db.js` — mode-aware open, additive migrations, database metadata (`demo`, `source`, `as_of`, methodology).
 - `src/router.js` — method+path dispatch with `:param` capture; no framework.
-- `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `filings`, `agent`, `system`.
+- `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `filings`, `ingest`, `ledger`, `system`.
 - `src/repo.js` — all SQL. Routes never build SQL strings.
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
 - `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
 - `src/alerts.js` — live watchlist rule: one append-only alert per ticker and observed day, recounted from stored rows inside the ingest transaction.
+- `src/ledger.js` — pure ledger rules: eligibility, book selection, signed net return, excess, hit, IC, drawdown. No I/O.
+- `src/ledger-run.js` — the transactional ledger day and the raw metrics read.
+- `src/ledger-read.js` — read model over the engine: rules version, counts, metrics, thin-labelled success read, kill clock, book and cohort rows.
 - `src/market-calendar.js` — pure New York market calendar: weekends and observed exchange holidays.
 - `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
 - `src/run-daily.js` — the single-flight ingest job: cheap exit, discovery, store, cursor, run record.
-- `src/ingest-status.js` — health payload: last run, last success, counts, current errors.
+- `src/ingest-status.js` — health payload: health, last run, last success, last bad night, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
 - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
