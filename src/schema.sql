@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS signals (
   source TEXT NOT NULL DEFAULT 'demo' CHECK (source IN ('demo','live')),
   as_of TEXT,
   superseded_by TEXT,
+  withdrawn_at TEXT,
   row_key TEXT,
   co_owner_json TEXT NOT NULL DEFAULT '[]',
   accession TEXT,
@@ -155,8 +156,11 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   note TEXT,
   raw_path TEXT,
   document_url TEXT,
+  period_of_report TEXT,
+  original_submission_date TEXT,
   superseded_by TEXT,
-  amendment_of TEXT
+  amendment_of TEXT,
+  deleted_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC);
 

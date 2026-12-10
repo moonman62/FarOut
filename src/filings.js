@@ -4,7 +4,10 @@
 // amendment supersession and 403/404 deletion tolerance.
 
 import { ownerActorId, parseForm4 } from "./form4.js";
-import { ingestSignal, rawClose } from "./repo.js";
+import {
+  accessionOwnerCiks, accessionRowContent, amendmentCandidates, inboxRow, ingestSignal,
+  markAccessionDeleted, rawClose, supersedeAccession
+} from "./repo.js";
 import { transaction } from "./db.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
@@ -60,21 +63,79 @@ function upsertInbox(db, filing, state, extra = {}) {
   const fetchedAt = filing.fetchedAt;
   db.prepare(`
     INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
-      reject_reason, note, raw_path, document_url, amendment_of)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      reject_reason, note, raw_path, document_url, period_of_report, original_submission_date,
+      deleted_at, amendment_of)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(accession) DO UPDATE SET
       cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
       form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
-      state = excluded.state, reject_reason = excluded.reject_reason, note = excluded.note,
+      state = CASE
+        WHEN excluded.state = 'parsed' AND filings_inbox.superseded_by IS NOT NULL
+        THEN 'superseded' ELSE excluded.state END,
+      reject_reason = excluded.reject_reason, note = excluded.note,
       raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
       document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
+      period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
+      original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
+      deleted_at = excluded.deleted_at,
       amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
     .run(
       filing.accession.trim(), padCik(filing.cik), filing.ticker ?? null, filing.formType ?? "4",
       filing.filedAt ?? null, fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
       filing.rawPath ?? null, filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession),
+      extra.periodOfReport ?? null, extra.originalSubmissionDate ?? null, extra.deletedAt ?? null,
       extra.amendmentOf ?? null
     );
+}
+
+const sameOwnerSet = (a, b) => a.size > 0 && a.size === b.size && [...a].every((cik) => b.has(cik));
+
+const rowSignature = (row) => `${row.table}|${row.kind}|${row.informed_at}|${row.shares}`;
+
+/**
+ * Supersede the filings a 4/A restates. Candidates must agree on issuer, period, owner set and
+ * original submission date, and share at least one row; every candidate (including earlier
+ * amendments in the chain) is retained and points at the newest document. Rows the amendment no
+ * longer carries are withdrawn simply by not being repeated.
+ *
+ * @returns {{original:string|null, restated:number, withdrawn:number, superseder:string|null}|null}
+ */
+function applyAmendment(db, { accession, document, signals, filedAt, at }) {
+  const owners = new Set(document.owners.map((owner) => owner.cik).filter(Boolean));
+  const candidates = amendmentCandidates(db, {
+    cik: padCik(document.issuerCik),
+    periodOfReport: document.periodOfReport,
+    originalSubmissionDate: document.dateOfOriginalSubmission,
+    excludeAccession: accession
+  }).filter((candidate) => sameOwnerSet(accessionOwnerCiks(db, candidate.accession), owners));
+  if (!candidates.length) return null;
+
+  const amended = new Set(signals.map(rowSignature));
+  const rows = new Map(candidates.map((candidate) => [candidate.accession, accessionRowContent(db, candidate.accession)]));
+  if (!candidates.some((candidate) => rows.get(candidate.accession).some((row) => amended.has(rowSignature(row))))) return null;
+
+  let original = null;
+  let restated = 0;
+  let withdrawn = 0;
+  for (const candidate of candidates) {
+    const candidateRows = rows.get(candidate.accession);
+    const matched = candidateRows.filter((row) => amended.has(rowSignature(row))).length;
+    restated += matched;
+    withdrawn += candidateRows.length - matched;
+    original ??= candidate.accession;
+    supersedeAccession(db, {
+      accession: candidate.accession,
+      supersededBy: accession,
+      note: `Superseded by ${accession}: ${matched} row(s) restated, ${candidateRows.length - matched} withdrawn.`,
+      at
+    });
+  }
+
+  // A refetch of an older 4/A after a newer one already landed must not put its rows back.
+  const newer = candidates
+    .filter((candidate) => candidate.form_type === "4/A" && Date.parse(candidate.filed_at) > Date.parse(filedAt ?? ""))
+    .at(-1);
+  return { original, restated, withdrawn, superseder: newer?.accession ?? null };
 }
 
 /**
@@ -104,10 +165,26 @@ export function storeFiling(db, filing) {
     });
 
     const base = { ...filing, accession };
+    const existing = inboxRow(db, accession);
+    // A 4/A replaces the rows it restates; the original and any earlier amendment stay as history.
+    const supersession = parsed.ok && parsed.filing.documentType === "4/A"
+      ? applyAmendment(db, {
+        accession, document: parsed.filing, signals: parsed.signals, filedAt: filing.filedAt, at: filing.fetchedAt
+      })
+      : null;
+    const superseder = supersession?.superseder ?? existing?.superseded_by ?? null;
+    const amendmentNote = supersession
+      ? `Amends ${supersession.original}: ${supersession.restated} row(s) restated, ${supersession.withdrawn} withdrawn.`
+      : null;
+
     upsertInbox(db, base, parsed.ok ? "parsed" : "rejected", {
       rejectReason: parsed.ok ? null : parsed.rejection.message,
-      note: parsed.ok && parsed.warnings.length ? parsed.warnings.map((w) => w.message).join(" ") : null,
-      amendmentOf: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
+      note: parsed.ok
+        ? [parsed.warnings.map((w) => w.message).join(" "), amendmentNote].filter(Boolean).join(" ") || null
+        : null,
+      amendmentOf: supersession?.original ?? null,
+      periodOfReport: parsed.ok ? parsed.filing.periodOfReport : null,
+      originalSubmissionDate: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
     });
 
     if (!parsed.ok) {
@@ -115,6 +192,10 @@ export function storeFiling(db, filing) {
     }
 
     const { filing: document, signals } = parsed;
+    for (const signal of signals) {
+      signal.superseded_by = superseder;
+      signal.withdrawn_at = null;
+    }
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
     ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
 
@@ -140,8 +221,27 @@ export function storeFiling(db, filing) {
       rejection: null,
       warnings: parsed.warnings,
       row_keys: signals.map((s) => s.row_key),
-      amendment_of: document.dateOfOriginalSubmission
+      amendment_of: supersession?.original ?? null
     };
+  });
+}
+
+/**
+ * A previously accepted accession now answers 403/404. Keep the inbox evidence, date the deletion
+ * and withdraw the accession's rows from the index; a run never fails on this.
+ */
+export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status }) {
+  return transaction(db, () => {
+    const trimmed = String(accession ?? "").trim();
+    if (!trimmed) throw new Error("recordDeletedFiling needs an accession.");
+    if (!fetchedAt) throw new Error("recordDeletedFiling needs a fetchedAt timestamp.");
+    const note = `HTTP ${status} on re-fetch (tolerated post-acceptance deletion).`;
+    upsertInbox(db, { accession: trimmed, cik, ticker, formType, filedAt, fetchedAt }, "deleted", {
+      note,
+      deletedAt: fetchedAt
+    });
+    const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt });
+    return { state: "deleted", withdrawn };
   });
 }
 
@@ -159,7 +259,9 @@ function mapInbox(row) {
     note: row.note,
     raw_path: row.raw_path,
     amendment_of: row.amendment_of,
+    original_submission_date: row.original_submission_date ?? null,
     superseded_by: row.superseded_by,
+    deleted_at: row.deleted_at ?? null,
     provenance_url: row.document_url ?? directoryUrl(row.cik, row.accession)
   };
 }

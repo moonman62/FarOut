@@ -69,6 +69,7 @@ if (MODE !== "live") {
       console.log(`Run ${report.run_id} finished ${report.status}.`);
       if (report.signals_stored) console.log(`Signals stored: ${report.signals_stored}.`);
       if (report.rejects) console.log(`Rejected filings kept in the inbox: ${report.rejects}.`);
+      if (report.deletions) console.log(`Tolerated post-acceptance deletions: ${report.deletions}.`);
       if (report.errors.length) {
         console.error("Issuer errors (the cursor stays put for the next run):");
         for (const error of report.errors) console.error(`  ${error.ticker ?? "issuer"} (${error.cik}): ${error.message}`);

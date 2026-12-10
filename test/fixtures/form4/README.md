@@ -26,5 +26,8 @@ Hand-written and shaped after real filings:
 | `no-supported-rows.xml` | Only `A` and `F`; `no_supported_rows` |
 | `holding-only.xml` | `nonDerivativeHolding`, no transactions; `no_supported_rows` |
 | `pre-2023-no-flags.xml` | `schemaVersion` `X0306`, no `aff10b5One`, no timeliness |
+| `gmrs-original.xml` | The original the real 4/A restates: an erroneous `F` row plus the unchanged `S` row |
+| `withdrawal-original.xml` | Two `S` rows so a 4/A can restate one and withdraw the other |
+| `withdrawal-amendment.xml` | 4/A that restates the 92,680-share sale and drops the 40,000-share one |
 
 Absent XML is covered by passing `rawXml: null`; no file is needed.
