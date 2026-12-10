@@ -19,6 +19,7 @@ import { recordDeletedFiling, storeFiling } from "./filings.js";
 import { runLedgerDay } from "./ledger-run.js";
 import { etDate, marketClosedReason } from "./market-calendar.js";
 import { priceLedgerDay } from "./prices.js";
+import { pruneRawXml } from "./retention.js";
 import {
   advanceIngestCursor,
   clearMetaValue,
@@ -50,6 +51,7 @@ function reportBase(runId, dryRun) {
     signals_stored: 0,
     rejects: 0,
     deletions: 0,
+    pruned_raw: 0,
     throttled: false,
     throttle_until: null,
     resume_command: null,
@@ -109,8 +111,9 @@ export async function runDaily(db, {
   const report = reportBase(runId, dryRun);
 
   const finish = (status, extra = {}) => {
+    const finishedAt = new Date().toISOString();
     finishIngestRun(db, runId, {
-      at: new Date().toISOString(),
+      at: finishedAt,
       status,
       issuersPolled: extra.issuersPolled ?? 0,
       fetched: extra.fetched ?? 0,
@@ -118,6 +121,9 @@ export async function runDaily(db, {
       rejects: extra.rejects ?? 0,
       error: extra.error ?? null
     });
+    // Every payload's `as_of` dates the prices and scores the run left behind; a dry run wrote
+    // nothing, so it never moves it.
+    if (!dryRun) setMetaValue(db, "as_of", finishedAt);
     report.status = status;
     return report;
   };
@@ -201,7 +207,8 @@ export async function runDaily(db, {
         transaction(db, () => {
           recordDeletedFiling(db, {
             accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status
+            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status,
+            ingestRunId: runId
           });
           advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
         });
@@ -224,7 +231,7 @@ export async function runDaily(db, {
             formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at,
             rawXml: document.xml, rawPath,
             sourceUrl: document.url ?? documentUrl(issuer.cik, candidate.accession, document.name),
-            rawDocumentName: document.name
+            rawDocumentName: document.name, ingestRunId: runId
           });
           advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
           return stored;
@@ -259,10 +266,22 @@ export async function runDaily(db, {
     }
   }
 
+  // Raw XML ages out after the retention window, but only once no open pick or cohort cites it.
+  // A retention failure is reported and never counted as an issuer failure.
+  if (!dryRun && dataMeta(db).demo === false) {
+    try {
+      report.pruned_raw = pruneRawXml(db, { now, rawDir }).pruned;
+      if (report.pruned_raw) log(`Pruned ${report.pruned_raw} raw XML document(s) past retention.`);
+    } catch (err) {
+      report.errors.push({ cik: "retention", ticker: null, message: `Raw XML prune failed: ${err.message}` });
+    }
+  }
+
   // A ledger failure is reported but never counted as an issuer failure: the ingest itself may
   // still have been complete. A throttle is always a failed run, even when earlier issuers
   // succeeded, because discovery did not finish; the cursors that did advance stay advanced.
-  const issuerErrors = report.errors.filter((error) => error.cik !== "ledger").length;
+  const issuerErrors = report.errors
+    .filter((error) => error.cik !== "ledger" && error.cik !== "retention").length;
   const failed = issuerErrors > 0 && issuerErrors === report.issuers_polled;
   const detail = report.errors
     .map((e) => `${e.ticker ?? "issuer"} (${e.cik}): ${e.message}`)

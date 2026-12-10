@@ -78,6 +78,7 @@ function upsertInbox(db, filing, state, extra = {}) {
         THEN 'superseded' ELSE excluded.state END,
       reject_reason = excluded.reject_reason, note = excluded.note,
       raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
+      raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE filings_inbox.raw_pruned_at END,
       document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
       period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
       original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
@@ -195,7 +196,7 @@ function clusterTitle(title, kind) {
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
  *          fetchedAt:string, rawXml:string|null, rawPath?:string, sourceUrl?:string,
- *          rawDocumentName?:string}} filing
+ *          rawDocumentName?:string, ingestRunId?:number|null}} filing
  * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
  *           amendment_of:string|null}}
  */
@@ -246,6 +247,7 @@ export function storeFiling(db, filing) {
     for (const signal of signals) {
       signal.superseded_by = superseder;
       signal.withdrawn_at = null;
+      signal.ingest_run_id = filing.ingestRunId ?? null;
       signal.calibration = filing.calibration ? 1 : 0;
       signal.calibration_run = filing.calibrationRun ?? null;
       // The lead owner's role at filing time, so calibration keeps the role the filing carried
@@ -280,11 +282,18 @@ export function storeFiling(db, filing) {
     // amendment replaces its original instead of adding to it, and a rerun updates one row.
     const amends = supersession?.original ?? null;
     for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
-      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends });
+      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends, runId: filing.ingestRunId ?? null });
     }
     // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
     for (const peer of refreshedPeers) {
-      if (peer.observed_at) recordWatchedAlert(db, { ticker: document.ticker, day: etDate(new Date(peer.observed_at)), at: filing.fetchedAt });
+      if (peer.observed_at) {
+        recordWatchedAlert(db, {
+          ticker: document.ticker,
+          day: etDate(new Date(peer.observed_at)),
+          at: filing.fetchedAt,
+          runId: filing.ingestRunId ?? null
+        });
+      }
     }
 
     db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
@@ -302,7 +311,7 @@ export function storeFiling(db, filing) {
  * A previously accepted accession now answers 403/404. Keep the inbox evidence, date the deletion
  * and withdraw the accession's rows from the index; a run never fails on this.
  */
-export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status }) {
+export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null }) {
   return transaction(db, () => {
     const trimmed = String(accession ?? "").trim();
     if (!trimmed) throw new Error("recordDeletedFiling needs an accession.");
@@ -316,7 +325,7 @@ export function recordDeletedFiling(db, { accession, cik, ticker, formType, file
     // No new alert for a deletion; an alert already standing for that day is recounted so the
     // withdrawn rows leave its body too.
     for (const pair of accessionAlertDays(db, trimmed)) {
-      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt });
+      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt, runId: ingestRunId });
     }
     return { state: "deleted", withdrawn };
   });
@@ -335,6 +344,7 @@ function mapInbox(row) {
     reject_reason: row.reject_reason,
     note: row.note,
     raw_path: row.raw_path,
+    raw_pruned_at: row.raw_pruned_at ?? null,
     amendment_of: row.amendment_of,
     original_submission_date: row.original_submission_date ?? null,
     superseded_by: row.superseded_by,

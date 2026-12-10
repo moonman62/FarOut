@@ -61,6 +61,12 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
         el("span", { class: `method ${method.toLowerCase()}` }, method),
         el("div", {}, el("code", {}, path), el("p", {}, desc))))),
 
+    el("h2", {}, "Live mode and the ledger"),
+    el("p", {}, "In live mode every payload says ", el("code", {}, "demo: false"), " and ", el("code", {}, "source: \"live\""), ", and dates itself with ", el("code", {}, "as_of"), ". A live brief names the ingest run that stored its evidence in ", el("code", {}, "ingest_run"), "; a ", el("code", {}, "partial"), " run is cited as partial so an interrupted night is visible. A brief never cites demo rows: rows from the other mode are counted in ", el("code", {}, "unknowns"), "."),
+    el("p", {}, "Live briefs also state unpriced days, superseded or withdrawn filings and actors below the five-cohort floor. Calibration rows from the pre-go-live backfill inform priors and half-lives, and never open a forward-ledger cohort or an alert."),
+    el("p", {}, "The paper ledger is forward-only and pre-registered in ADR-0006: two unlevered books, next-close entries, 5- and 20-day cohorts, 15 bps costs, excess against SPY and a sector ETF. ", el("code", {}, "/api/v1/ledger"), " carries the rules version, counts and metrics with the 60-day success read and 120-day kill clock; books and cohorts are readable separately. Results arrive only once a horizon closes, so a young ledger is labelled thin."),
+    el("p", {}, "Raw XML is pruned after 90 days. Signals, bars, inbox and ledger remain, and every signal keeps its accession and SEC URL. A document still cited by an open pick or cohort is never pruned."),
+
     el("h2", {}, "Agent etiquette"),
     el("ul", {},
       el("li", {}, "Start from opportunities with ", el("code", {}, "min_aix=58"), "; do not walk the universe."),
@@ -68,7 +74,8 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
       el("li", {}, "Re-fetch before acting. Age and price drift reduce AIX between calls."),
       el("li", {}, "Treat ", el("code", {}, "demo: true"), " as synthetic events, not live disclosure."),
       el("li", {}, "Treat the ledger as paper: read ", el("code", {}, "success_read"), " and ", el("code", {}, "kill_clock"), " before any metric, and carry ", el("code", {}, "n"), " beside IC or drawdown."),
-      el("li", {}, "In live mode read ", el("code", {}, "as_of"), " before trusting a score; it dates the prices behind it.")),
+      el("li", {}, "In live mode read ", el("code", {}, "as_of"), " and ", el("code", {}, "ingest_run"), " before trusting a score; together they date the evidence and say whether the night was clean."),
+      el("li", {}, "Read the scoreboard through ", el("code", {}, "/api/v1/ledger"), " rather than re-deriving it; the thresholds are pre-registered and the rules version is on every response.")),
 
     el("p", { class: "small faint" }, "The key lives in this browser's sessionStorage only; it is never logged by the server."),
     el("div", { style: { "margin-top": "18px" } }, chip("No cloud dependency"), " ", chip("No execution"), " ", chip("JSON only"))

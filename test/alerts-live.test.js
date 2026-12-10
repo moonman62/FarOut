@@ -426,6 +426,26 @@ test("a later-day amendment alerts its own day and marks the original it amends"
   }
 });
 
+test("an alert names the ingest run that produced it and a rerun replaces the id", async () => {
+  const db = liveDb();
+  const transport = fakeSec({ submissions: { [ACME]: feed([{ accession: ACCESSION }]) }, documents: { [ACCESSION]: form4({}) } });
+  try {
+    const first = await runDaily(db, baseOptions(transport));
+    const [alert] = alerts(db);
+    assert.ok(alert, "the alert exists");
+    assert.equal(alert.run_id, first.run_id, "the alert points at the run that stored it");
+    assert.ok(db.prepare("SELECT 1 FROM ingest_runs WHERE id = ?").get(alert.run_id), "the run is a real row");
+
+    db.prepare("DELETE FROM ingest_cursors").run();
+    const second = await runDaily(db, baseOptions(transport));
+    const rows = alerts(db);
+    assert.equal(rows.length, 1, "the same (ticker, day) keeps one row");
+    assert.equal(rows[0].run_id, second.run_id, "a later run owns the recount");
+  } finally {
+    db.close();
+  }
+});
+
 test("reading the alerts page never creates an alert", async () => {
   const db = liveDb();
   const app = await serve(db);
@@ -467,6 +487,8 @@ test("alerts expose provenance and dossier links and support mark-one and mark-a
     assert.equal(listed.json.unread, 2, "the bell count is the total, not the page");
     const item = listed.json.items[0];
     assert.match(item.source_url, /sec\.gov/);
+    assert.ok(item.run_id, "the alert names the run that produced it");
+    assert.equal(typeof item.run_id, "number");
     assert.equal(item.dossier_url, `#/issuer/${item.ticker}`);
 
     const unreadBefore = await app.call("/api/v1/alerts?unread_only=true");

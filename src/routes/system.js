@@ -66,15 +66,28 @@ Local information-asymmetry desk for US equities. \`FAROUT_MODE=live\` serves re
 Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
 Methodology: ${version} (docs/SCORING.md).
 
+Live mode means:
+- \`demo: false\` and \`source: "live"\` on every payload, with \`as_of\` dating the prices and scores behind it.
+- Live briefs cite the ingest run in \`ingest_run\` and name a \`partial\` run as partial, so an interrupted night is visible in the evidence.
+- A live brief cannot cite demo rows; rows from the other source mode are counted in \`unknowns\`, not scored.
+- Live \`unknowns\` state unpriced days (outcomes wait rather than guess), superseded or withdrawn filings and actors below the five-cohort floor.
+- \`calibration\` rows from the pre-go-live backfill inform priors and half-lives but never open a forward-ledger cohort or a watchlist alert.
+
+The paper ledger is forward-only and pre-registered (ADR-0006): two unlevered books, next-close entries, 5- and 20-day cohorts, 15 bps costs, excess against SPY and a sector ETF. It is read-only through the API; the rules version is on every response and a rules change restarts the count. The success read opens at 60 trading days against fixed thresholds; the kill clock runs to 120.
+
 Read this first:
 - GET /api/v1/meta
 - GET /api/v1/opportunities?min_aix=58&limit=20
 - GET /api/v1/issuers/{ticker}/brief
 - GET /api/v1/ledger (live only) and /api/v1/ledger/{books,cohorts}
+- GET /api/v1/ingest/status and /api/v1/filings (how fresh the evidence is, what was rejected)
+- GET /api/v1/calibration (pre-go-live role evidence; no forward ledger rows)
 
 For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast. The ledger is paper, equal weight and pre-registered; \`success_read\` and \`kill_clock\` are the verdict, and thin samples say so.
 
-Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ledger,ingest}. Writes are JSON.
+Retention: raw XML is pruned after 90 days. Signals, price bars, filings inbox and the ledger stay forever, and every signal keeps its accession and SEC provenance URL after the local file is gone. A document still cited by an open pick or cohort is never pruned.
+
+Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ledger,ingest,calibration}. Writes are JSON.
 
 The live desk ingests nightly at 23:30 New York. Read ingest health at GET /api/v1/ingest/status (last run, last success, rejects, throttle). Throttle recovery and the success read are in docs/RUNBOOK.md; a throttled run resumes with \`pnpm ingest:resume\`.
 `;
@@ -88,7 +101,7 @@ function openapi() {
     info: {
       title: `${APP_NAME} API`,
       version: "1.0.0",
-      description: "Information-asymmetry signals, dossiers and agent briefs. Live or demo by FAROUT_MODE; every payload says which."
+      description: "Information-asymmetry signals, dossiers, agent briefs and the paper ledger. Live or demo by FAROUT_MODE; every payload says which, dates itself with `as_of` and carries the methodology version."
     },
     servers: [{ url: "http://127.0.0.1:8787" }],
     security: [{ ApiKey: [] }],
@@ -222,6 +235,7 @@ function openapi() {
             ticker: { type: "string" }, thesis: { type: "string" }, facts: { type: "array", items: { type: "string" } },
             counters: { type: "array", items: { type: "string" } }, unknowns: { type: "array", items: { type: "string" } },
             questions_for_agent: { type: "array", items: { type: "string" } }, provenance: { type: "array", items: { type: "object" } },
+            ingest_run: { type: ["object", "null"], properties: { run_id: { type: "integer" }, status: { type: "string" }, partial: { type: "boolean" } } },
             demo: { type: "boolean" }, source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, methodology_version: { type: "string" }
           }
         },

@@ -25,7 +25,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/filings` | `state=fetched\|parsed\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset` |
 | GET | `/api/v1/actors` | `kind`, `sort=alpha\|signals`, `limit`, `offset` |
 | GET | `/api/v1/actors/:id` | profile + recent signals |
-| GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `source_url`, `dossier_url` |
+| GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `run_id`, `source_url`, `dossier_url` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
 | GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, filing/signal/run counts, current errors, throttle cooldown and its `resume_command` |
 | GET | `/api/v1/ledger` | rules version, counts, metrics, five 60-day thresholds, kill clock, corrections |
@@ -43,7 +43,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | DELETE | `/api/v1/notes/:id` | — |
 | POST | `/api/v1/alerts/read` | `{ "ids": [1,2] }` or `{ "all": true }` |
 
-`GET /api/v1/alerts` returns `unread` as the total unread backlog, independent of `limit`, so the bell dot is not page-size dependent. An alert is one per watched issuer per observed day (`day`), a `count` of qualifying live signals, a primary-filing `source_url` and a `dossier_url`; `read_at` is null until marked. Live alerts come only from ingest.
+`GET /api/v1/alerts` returns `unread` as the total unread backlog, independent of `limit`, so the bell dot is not page-size dependent. An alert is one per watched issuer per observed day (`day`), a `count` of qualifying live signals, the ingest `run_id` that produced it, a primary-filing `source_url` and a `dossier_url`; `read_at` is null until marked. Live alerts come only from ingest, and calibration backfill rows mint none.
 
 ## Opportunities object
 
@@ -61,9 +61,13 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 
 ## Brief object
 
-`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, methodology_version, demo, source, as_of }`.
+`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, ingest_run, methodology_version, demo, source, as_of }`.
 
-`facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. A brief whose issuer has amended or withdrawn rows says how many are excluded from the index. Briefs are for reasoning assistance, not advice.
+`facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. A live brief also names unpriced days, superseded or withdrawn rows, actors below the five-cohort floor and calibration rows on the file. `ingest_run` is `{ run_id, status, started_at, finished_at, partial }` and a `partial` or `failed` run is stated in `unknowns`. A brief only cites rows from its own `source`: rows from the other mode are counted in `unknowns`. Briefs are for reasoning assistance, not advice.
+
+## Retention
+
+Raw XML is pruned automatically after 90 days. Signals, price bars, the filing inbox and the ledger are permanent; a pruned signal keeps its `accession`, `source_url` and `raw_path`, with `raw_pruned_at` dating the prune. A document still cited by an open pick or open cohort is never removed.
 
 ## Filings inbox object
 

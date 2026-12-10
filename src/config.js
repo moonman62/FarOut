@@ -66,6 +66,8 @@ export const BACKFILL_NOTES_PATH = fileURLToPath(new URL("../data/backfill/notes
 // A run that has been "running" longer than this is stale and no longer blocks a new one.
 export const INGEST_STALE_RUN_MINUTES = 60;
 export const RAW_DIR = fileURLToPath(new URL("../data/raw", import.meta.url));
+// Raw XML is kept 90 days; signals, bars and the ledger stay forever and keep their SEC URL.
+export const RAW_RETENTION_DAYS = 90;
 
 // The nightly task's rotating log. Five files of 5 MB are five bad weeks, not a disk-filler.
 export const INGEST_LOG_PATH = fileURLToPath(new URL("../data/logs/ingest.log", import.meta.url));

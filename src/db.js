@@ -24,6 +24,8 @@ const SIGNAL_COLUMNS = {
   price_usd: "REAL",
   value_usd: "REAL",
   price_fallback: "INTEGER NOT NULL DEFAULT 0",
+  ingest_run_id: "INTEGER",
+  raw_pruned_at: "TEXT",
   calibration: "INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1))",
   calibration_run: "INTEGER",
   actor_role: "TEXT"
@@ -36,7 +38,8 @@ const INBOX_COLUMNS = {
   document_url: "TEXT",
   period_of_report: "TEXT",
   original_submission_date: "TEXT",
-  deleted_at: "TEXT"
+  deleted_at: "TEXT",
+  raw_pruned_at: "TEXT"
 };
 
 // Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
@@ -45,7 +48,8 @@ const ALERT_COLUMNS = {
   day: "TEXT",
   count: "INTEGER NOT NULL DEFAULT 1",
   source_url: "TEXT",
-  amends_accession: "TEXT"
+  amends_accession: "TEXT",
+  run_id: "INTEGER"
 };
 
 // Columns added to the ledger tables after ticket 08 drafted them: the provenance of the source
