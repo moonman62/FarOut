@@ -435,7 +435,10 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
       alpha_usable: indexed.some((s) => s.components.alpha_usable),
       clusters: indexed.filter((s) => s.components.cluster).length,
       priced_count: indexed.length,
-      unpriced_count: unpriced
+      unpriced_count: unpriced,
+      // Ledger eligibility gates on this: a name with no priced signal is not bookable, whatever
+      // its `priced_since` drift says.
+      priced: indexed.length > 0
     });
   }
 

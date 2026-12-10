@@ -102,3 +102,30 @@ export function marketClosedReason(now) {
   if (holiday) return { code: "holiday", message: `Holiday: ${holiday}.` };
   return null;
 }
+
+/* ------------------------------------------------- ledger scheduling */
+
+const DAY = 86_400_000;
+const addDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + DAY).toISOString().slice(0, 10);
+
+/** A regular trading session: a weekday that is not an observed exchange holiday. */
+export function isTradingDay(day) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && marketClosedReason(new Date(`${day}T17:00:00Z`)) === null;
+}
+
+/** The next trading session strictly after `day`; the ledger's next-entry date. */
+export function nextTradingDay(day) {
+  let cursor = day;
+  for (let guard = 0; guard < 10; guard++) {
+    cursor = addDay(cursor);
+    if (isTradingDay(cursor)) return cursor;
+  }
+  throw new Error(`No trading day found within ten days of ${day}.`);
+}
+
+/** The close `count` trading sessions after `day`; the exact horizon. */
+export function addTradingDays(day, count) {
+  let cursor = day;
+  for (let i = 0; i < count; i++) cursor = nextTradingDay(cursor);
+  return cursor;
+}
