@@ -1,0 +1,201 @@
+// The nightly ingest job: cheap exit, bounded discovery, one store per accession, run record.
+//
+// `runDaily(db, { transport, now })` is the one seam the job suite drives. It is single-flight,
+// exits before any transport call on a weekend or exchange holiday, advances a per-issuer cursor
+// only after a filing is stored or rejected, and never wraps the whole run in one transaction —
+// storeFiling owns its own transaction and the cursor write joins it.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { INGEST_STALE_RUN_MINUTES, RAW_DIR } from "./config.js";
+import { transaction } from "./db.js";
+import { selectNewFilings } from "./discovery.js";
+import { storeFiling } from "./filings.js";
+import { marketClosedReason } from "./market-calendar.js";
+import {
+  advanceIngestCursor,
+  finishIngestRun,
+  inboxState,
+  ingestCursor,
+  ingestUniverse,
+  latestIngestRun,
+  startIngestRun
+} from "./repo.js";
+
+const tolerated = (status) => status === 403 || status === 404;
+
+function reportBase(runId, dryRun) {
+  return {
+    run_id: runId,
+    status: "ok",
+    dry_run: Boolean(dryRun),
+    skipped_reason: null,
+    issuers_polled: 0,
+    filings_fetched: 0,
+    fetch_planned: 0,
+    signals_stored: 0,
+    rejects: 0,
+    would_fetch: [],
+    errors: []
+  };
+}
+
+/**
+ * Run one discovery pass.
+ *
+ * @param {import("node:sqlite").DatabaseSync} db
+ * @param {{transport: {submissions:Function, fetchAccession:Function}, now?: Date, dryRun?: boolean,
+ *          trigger?: string, rawDir?: string|null, log?: Function, staleMinutes?: number}} options
+ */
+export async function runDaily(db, {
+  transport,
+  now = new Date(),
+  dryRun = false,
+  trigger = "manual",
+  rawDir = RAW_DIR,
+  log = () => {},
+  staleMinutes = INGEST_STALE_RUN_MINUTES
+} = {}) {
+  if (!transport) throw new Error("runDaily needs a transport.");
+
+  const at = now.toISOString();
+  const running = latestIngestRun(db);
+  if (running?.status === "running" && now.getTime() - Date.parse(running.started_at) <= staleMinutes * 60_000) {
+    log(`Ingest already running since ${running.started_at}; nothing to do.`);
+    return { ...reportBase(running.id, dryRun), status: "skipped", skipped_reason: "An ingest run is already running." };
+  }
+
+  const runId = startIngestRun(db, { at, trigger, dryRun });
+  const report = reportBase(runId, dryRun);
+
+  const finish = (status, extra = {}) => {
+    finishIngestRun(db, runId, {
+      at: new Date().toISOString(),
+      status,
+      issuersPolled: extra.issuersPolled ?? 0,
+      fetched: extra.fetched ?? 0,
+      stored: extra.stored ?? 0,
+      rejects: extra.rejects ?? 0,
+      error: extra.error ?? null
+    });
+    report.status = status;
+    return report;
+  };
+
+  const skip = (reason) => {
+    log(reason);
+    report.skipped_reason = reason;
+    return finish("skipped", { error: reason });
+  };
+
+  const universe = ingestUniverse(db);
+  if (!universe.length) {
+    return skip("The universe is empty; run pnpm universe before the first ingest.");
+  }
+
+  const closed = marketClosedReason(now);
+  if (closed) return skip(`Market closed. ${closed.message} Nothing was fetched.`);
+
+  const documentUrl = (cik, accession, name) =>
+    `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${String(accession).replace(/-/g, "")}/${name ?? ""}`;
+
+  for (const issuer of universe) {
+    report.issuers_polled++;
+    let submissions;
+    try {
+      submissions = await transport.submissions(issuer.cik);
+    } catch (err) {
+      report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
+      continue;
+    }
+
+    const { selected } = selectNewFilings(submissions, { cursor: ingestCursor(db, issuer.cik), now });
+
+    for (const candidate of selected) {
+      const known = inboxState(db, candidate.accession);
+      if (known && known !== "fetched") {
+        if (!dryRun) transaction(db, () => advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at }));
+        continue;
+      }
+
+      if (dryRun) {
+        report.would_fetch.push({
+          cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
+          form: candidate.form, accepted_at: candidate.acceptedAt
+        });
+        continue;
+      }
+
+      let document;
+      try {
+        document = await transport.fetchAccession(issuer.cik, candidate.accession);
+      } catch (err) {
+        if (!tolerated(err.status)) {
+          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
+          break;
+        }
+        // Post-acceptance deletions happen; keep the evidence that we looked.
+        transaction(db, () => {
+          storeFiling(db, {
+            accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
+            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, rawXml: null
+          });
+          db.prepare("UPDATE filings_inbox SET reject_reason = ? WHERE accession = ?")
+            .run(`HTTP ${err.status} (tolerated post-acceptance deletion).`, candidate.accession);
+          advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
+        });
+        report.rejects++;
+        continue;
+      }
+
+      let rawPath = null;
+      if (rawDir) {
+        mkdirSync(rawDir, { recursive: true });
+        rawPath = join(rawDir, `${candidate.accession.replace(/[^0-9A-Za-z-]/g, "")}.xml`);
+        writeFileSync(rawPath, document.xml ?? "");
+      }
+
+      let outcome;
+      try {
+        outcome = transaction(db, () => {
+          const stored = storeFiling(db, {
+            accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
+            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at,
+            rawXml: document.xml, rawPath,
+            sourceUrl: document.url ?? documentUrl(issuer.cik, candidate.accession, document.name),
+            rawDocumentName: document.name
+          });
+          advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
+          return stored;
+        });
+      } catch (err) {
+        report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
+        break;
+      }
+
+      report.filings_fetched++;
+      if (outcome.state === "rejected") report.rejects++;
+      else report.signals_stored += outcome.row_keys.length;
+    }
+  }
+
+  report.fetch_planned = report.would_fetch.length;
+  const failed = report.errors.length && report.errors.length === report.issuers_polled;
+  const errorText = report.errors.length
+    ? report.errors.map((e) => `${e.ticker ?? "issuer"} (${e.cik}): ${e.message}`).join("; ").slice(0, 2000)
+    : null;
+  const status = report.errors.length ? (failed ? "failed" : "partial") : "ok";
+  log(
+    dryRun
+      ? `Dry run: ${report.fetch_planned} filing(s) would be fetched and stored across ${report.issuers_polled} issuer(s).`
+      : `Ingest ${status}: ${report.issuers_polled} issuer(s) polled, ${report.filings_fetched} fetched, ` +
+        `${report.signals_stored} signal(s) stored, ${report.rejects} rejected.`
+  );
+  return finish(status, {
+    issuersPolled: report.issuers_polled,
+    fetched: dryRun ? 0 : report.filings_fetched,
+    stored: report.signals_stored,
+    rejects: report.rejects,
+    error: errorText
+  });
+}

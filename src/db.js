@@ -91,14 +91,28 @@ export function setMeta(db, key, value) {
   db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
 }
 
+// Transactions nest through savepoints, so a caller can wrap a unit of work (an issuer's
+// discovery pass) around callees that already open their own transaction (storeFiling).
+// Depth is per connection: two open databases are independent.
+const DEPTHS = new WeakMap();
+
 export function transaction(db, fn) {
-  db.exec("BEGIN");
+  const depth = DEPTHS.get(db) ?? 0;
+  const savepoint = `farout_sp_${depth}`;
+  db.exec(depth === 0 ? "BEGIN" : `SAVEPOINT ${savepoint}`);
+  DEPTHS.set(db, depth + 1);
+  const settle = () => { if (depth === 0) DEPTHS.delete(db); else DEPTHS.set(db, depth); };
   try {
     const out = fn();
-    db.exec("COMMIT");
+    db.exec(depth === 0 ? "COMMIT" : `RELEASE ${savepoint}`);
+    settle();
     return out;
   } catch (err) {
-    db.exec("ROLLBACK");
+    try {
+      db.exec(depth === 0 ? "ROLLBACK" : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
+    } finally {
+      settle();
+    }
     throw err;
   }
 }

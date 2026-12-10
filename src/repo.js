@@ -279,6 +279,92 @@ export function ingestSignal(db, signal) {
     );
 }
 
+/* ----------------------------------------------------------------- ingest */
+
+/**
+ * The issuer set a discovery pass may poll: the active universe plus watched names, including a
+ * watched name that has since delisted. CIK is the key, so a ticker appears once.
+ */
+export function ingestUniverse(db) {
+  return db.prepare(`
+    SELECT u.cik, u.ticker, u.name FROM universe u
+    WHERE u.delisted_at IS NULL OR u.ticker IN (SELECT ticker FROM watchlist)
+    ORDER BY u.ticker`).all();
+}
+
+export function ingestCursor(db, cik) {
+  return db.prepare("SELECT * FROM ingest_cursors WHERE cik = ?").get(String(cik)) ?? null;
+}
+
+/** Advance the cursor forward only; a late older acceptance never winds it back. */
+export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
+  db.prepare(`
+    INSERT INTO ingest_cursors(cik, last_accession, last_acceptance_at, updated_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(cik) DO UPDATE SET
+      last_accession = CASE
+        WHEN ingest_cursors.last_acceptance_at IS NULL OR excluded.last_acceptance_at >= ingest_cursors.last_acceptance_at
+        THEN excluded.last_accession ELSE ingest_cursors.last_accession END,
+      last_acceptance_at = MAX(COALESCE(ingest_cursors.last_acceptance_at, excluded.last_acceptance_at), excluded.last_acceptance_at),
+      updated_at = excluded.updated_at`)
+    .run(String(cik), accession, acceptedAt, at);
+}
+
+export function inboxState(db, accession) {
+  return db.prepare("SELECT state FROM filings_inbox WHERE accession = ?").get(accession)?.state ?? null;
+}
+
+const mapRun = (row) => ({
+  id: row.id,
+  started_at: row.started_at,
+  finished_at: row.finished_at,
+  status: row.status,
+  trigger: row.trigger,
+  dry_run: Boolean(row.dry_run),
+  issuers_polled: row.issuers_polled,
+  filings_fetched: row.filings_fetched,
+  signals_stored: row.signals_stored,
+  rejects: row.rejects,
+  error: row.error
+});
+
+export function startIngestRun(db, { at, trigger, dryRun = false }) {
+  return db.prepare("INSERT INTO ingest_runs(started_at, status, trigger, dry_run) VALUES(?, 'running', ?, ?)")
+    .run(at, trigger, dryRun ? 1 : 0).lastInsertRowid;
+}
+
+export function finishIngestRun(db, id, { at, status, issuersPolled = 0, fetched = 0, stored = 0, rejects = 0, error = null }) {
+  db.prepare(`
+    UPDATE ingest_runs SET finished_at = ?, status = ?, issuers_polled = ?, filings_fetched = ?,
+      signals_stored = ?, rejects = ?, error = ? WHERE id = ?`)
+    .run(at, status, issuersPolled, fetched, stored, rejects, error, id);
+}
+
+export function latestIngestRun(db, statuses = null) {
+  const row = statuses?.length
+    ? db.prepare(`SELECT * FROM ingest_runs WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY started_at DESC, id DESC LIMIT 1`).get(...statuses)
+    : db.prepare("SELECT * FROM ingest_runs ORDER BY started_at DESC, id DESC LIMIT 1").get();
+  return row ? mapRun(row) : null;
+}
+
+export function recentIngestErrors(db, limit = 5) {
+  return db.prepare(`
+    SELECT id, started_at, finished_at, status, error FROM ingest_runs
+    WHERE error IS NOT NULL AND status IN ('partial','failed') AND COALESCE(dry_run, 0) = 0
+    ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 50));
+}
+
+export function ingestRunCounts(db) {
+  const counts = { running: 0, ok: 0, partial: 0, failed: 0, skipped: 0 };
+  for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM ingest_runs GROUP BY status").all()) {
+    if (row.status in counts) counts[row.status] = row.n;
+  }
+  return counts;
+}
+
+export function countLiveSignals(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM signals WHERE source = 'live'").get().n;
+}
 // --- Daily price cache. Raw bars only; adjusted and raw never share a figure. ---
 
 export function upsertPriceBar(db, bar) {

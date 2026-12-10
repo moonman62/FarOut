@@ -1,0 +1,39 @@
+// Ingest health payload: what the last run did, whether it succeeded, and what is currently wrong.
+// Reading it is how a silent nightly failure becomes visible.
+
+import { INGEST_STALE_RUN_MINUTES } from "./config.js";
+import {
+  countLiveSignals,
+  dataMeta,
+  ingestRunCounts,
+  latestIngestRun,
+  recentIngestErrors
+} from "./repo.js";
+import { filingCounts } from "./filings.js";
+
+export function ingestStatus(db, { now = new Date(), staleMinutes = INGEST_STALE_RUN_MINUTES } = {}) {
+  const lastRun = latestIngestRun(db);
+  const lastSuccess = latestIngestRun(db, ["ok", "partial"]);
+  const running = lastRun?.status === "running" ? lastRun : null;
+  const stale = running ? now.getTime() - Date.parse(running.started_at) > staleMinutes * 60_000 : false;
+
+  return {
+    ...dataMeta(db),
+    last_run: lastRun,
+    last_success: lastSuccess,
+    running: Boolean(running) && !stale,
+    stale_running: stale,
+    counts: {
+      filings: filingCounts(db),
+      live_signals: countLiveSignals(db),
+      runs: ingestRunCounts(db)
+    },
+    errors: recentIngestErrors(db).map((row) => ({
+      run_id: row.id,
+      started_at: row.started_at,
+      finished_at: row.finished_at,
+      status: row.status,
+      error: row.error
+    }))
+  };
+}

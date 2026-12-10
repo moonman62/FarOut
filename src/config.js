@@ -30,6 +30,20 @@ export const DB_PATH = dbPathFor(MODE);
 // SEC fair-access identity. The declared contact is a placeholder until an operator sets one.
 export const SEC_USER_AGENT = `FarOut/0.2 (personal desk; ${process.env.FAROUT_CONTACT || "contact@example.com"})`;
 export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
+export const SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/";
+export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
+
+// Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
+// with bounded exponential backoff on 403/429 and 5xx.
+export const SEC_MIN_REQUEST_INTERVAL_MS = 1000;
+export const SEC_MAX_ATTEMPTS = 3;
+export const SEC_BACKOFF_MS = 1000;
+
+// Seven days of downtime are healed by the cursor floor; older gaps need the backfill.
+export const INGEST_CATCHUP_DAYS = 7;
+// A run that has been "running" longer than this is stale and no longer blocks a new one.
+export const INGEST_STALE_RUN_MINUTES = 60;
+export const RAW_DIR = fileURLToPath(new URL("../data/raw", import.meta.url));
 
 // The committed ingest universe and the exchanges its tickers must resolve on.
 export const UNIVERSE_FILE_PATH = fileURLToPath(new URL("../data/universe.txt", import.meta.url));

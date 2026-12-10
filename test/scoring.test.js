@@ -108,3 +108,12 @@ test("consensus gap is negative for bearish conviction", () => {
   assert.ok(s.consensus_gap < 0);
   assert.equal(s.direction, "bearish");
 });
+
+test("an unpriced issuer and signal still score finite numbers", () => {
+  const scored = scoreSignal(signal({ price_at_disclosure: 0 }), actor(), NOW, 0);
+  assert.ok(Number.isFinite(scored.realized));
+  assert.ok(Number.isFinite(scored.edgeRemaining));
+  const scored_no_price = scoreIssuer(issuer, [signal({ price_at_disclosure: 0 })], NOW, 0, map);
+  assert.ok(Number.isFinite(scored_no_price.aix), "aix");
+  assert.ok(Number.isFinite(scored_no_price.components.edge), "edge component");
+});

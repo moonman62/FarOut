@@ -15,13 +15,20 @@ function directoryUrl(cik, accession) {
   return `${DOCUMENT_BASE}/${Number(cik)}/${String(accession).replace(/-/g, "")}/`;
 }
 
-/** Keep the issuer row alive without clobbering anything a universe refresh already wrote. */
+/**
+ * Keep the issuer row alive without clobbering a priced row a universe refresh or ticket 06 wrote.
+ * A zero-price stub is not truth: it follows the newest filing's CIK, so ticker reuse does not
+ * leave the desk pointing at the old issuer. Ticket 06 fills the prices and market cap in.
+ */
 function ensureIssuer(db, { ticker, name, cik }) {
   db.prepare(`
     INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
       price, price_5d_ago, description)
     VALUES(?, ?, 'Unknown', 'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
-    ON CONFLICT(ticker) DO NOTHING`)
+    ON CONFLICT(ticker) DO UPDATE SET
+      cik = excluded.cik,
+      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
+    WHERE issuers.market_cap = 0`)
     .run(ticker, name || ticker, cik);
 }
 

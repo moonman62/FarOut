@@ -42,8 +42,11 @@ export function scoreSignal(signal, actor, now, priceNow) {
   const lagValue = clamp(Math.log1p(lagDays) / Math.log1p(WEIGHTS.lagSaturationDays), 0, 1);
 
   const expected = KINDS[signal.kind].expected;
-  const realized = directionSign(signal.direction) * (priceNow / signal.price_at_disclosure - 1);
-  const edgeRemaining = clamp(1 - realized / expected, 0, 1);
+  // Ticket 06 owns prices; an issuer or signal at zero has no entry price yet. Stay finite and
+  // neutral instead of dividing by zero, so an unpriced live signal still renders.
+  const priced = priceNow > 0 && signal.price_at_disclosure > 0;
+  const realized = priced ? directionSign(signal.direction) * (priceNow / signal.price_at_disclosure - 1) : 0;
+  const edgeRemaining = priced ? clamp(1 - realized / expected, 0, 1) : 0.5;
 
   return {
     weight: quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue),
