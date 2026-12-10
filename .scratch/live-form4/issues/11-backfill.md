@@ -1,10 +1,10 @@
-# 11: Twelve-month backfill for calibration
+﻿# 11: Twelve-month backfill for calibration
 
 **What to build:** Historical Form 4 ingest for the universe covering twelve months, used only to calibrate strength, half-lives and actor priors. The ledger stays forward-only and empty until go-live.
 
 **Blocked by:** 05, 06
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] A backfill command walks submissions history pages and parses historical filings at the polite rate.
 - [x] Backfilled signals are marked for calibration and dated by acceptance and transaction dates.
@@ -16,7 +16,7 @@
 
 ## Comments
 
-2026-12-10 — Implemented on `ticket/11`. `runBackfill(db, { transport, now })` is the seam: it
+2026-12-10 â€” Implemented on `ticket/11`. `runBackfill(db, { transport, now })` is the seam: it
 walks `filings.recent` and `filings.files[]` pages through `transport.submissionsPage`, newest
 first, stops at the twelve-month floor, fetches the raw XML at the transport's one-request-a-second
 pace, and stores through `storeFiling` with `calibration = 1` and the run id. `src/backfill.js` is
@@ -44,7 +44,7 @@ Ledger isolation: the job imports no ledger module and writes no `cohorts`, `pap
 `paper_positions` or `outcomes` row. A test pre-seeds a sentinel cohort and book and asserts they
 survive; the next ticket can build cohorts from live rows without a retroactive backfill. With
 ticket 08 merged, the *nightly* ledger day does open cohorts for every current live signal the
-backfill left behind — 08's designed "settle a past entry" path — so the backfill leaves the ledger
+backfill left behind â€” 08's designed "settle a past entry" path â€” so the backfill leaves the ledger
 empty, but the first job after it will not.
 
 Calibration: a hit is a backfilled P/S row whose direction-signed issuer return over the next 20
@@ -52,7 +52,7 @@ trading days, entered at the next close and split-adjusted, is positive. Evidenc
 `calibration_evidence` per role (never per cohort), is recomputed from scratch so a resume cannot
 inflate a sample, and is readable at `pnpm backfill:report` and `GET /api/v1/calibration`. Signals
 without an entry or exit bar stay `pending` and excluded. Role priors stay the ADR-0007 constants;
-the report shows the prior, `n`, hits, empirical, shrunk posterior and `usable` at `n ≥ 5` so a
+the report shows the prior, `n`, hits, empirical, shrunk posterior and `usable` at `n â‰¥ 5` so a
 human can decide whether to tune them. The bias list is `operator_notes` on the read and the
 generated file.
 
@@ -66,3 +66,8 @@ pass without network.
 
 Out of scope and left for later: cohort creation from live signals (08), ledger reads for agents
 (12), the 90-day raw XML prune (12), and the scheduled runbook (13).
+
+## Completion
+
+Implemented on integration/v0.2, reviewed and merged to main (118a280). Acceptance evidence is in the ticket tests and docs/live/acceptance.md.
+

@@ -1,10 +1,10 @@
-# 06: Daily price cache and unpriced days
+﻿# 06: Daily price cache and unpriced days
 
 **What to build:** A cached daily price source on the Yahoo chart transport: raw close, adjusted close and corporate-action events, fetched once per trading day with split-adjusted share counts. A missing bar records an unpriced day instead of a guess.
 
 **Blocked by:** 02
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] The price transport fetches one daily bar file per ticker with a browser User-Agent and paced requests.
 - [x] Bars persist raw open/high/low/close, adjusted close and events with a retrieval timestamp.
@@ -21,3 +21,8 @@ Implementation: `src/prices.js` (paced browser-UA Yahoo transport, chart parser,
 Covered by `test/prices.test.js` with a fake transport: UA/URL/pacing/429 backoff, persistence, same-day cache, absent bar, 404, failure continuation, split value versus raw return, delisting, meta/SPA visibility and signal value columns. Never a live network call. `pnpm test` and `pnpm smoke` pass.
 
 Yahoo's range is `1y` so splits older than the day are in the file for adjustment; only the newest file's bars are persisted and each event is attached to the bar on or before its date. A weekend day is `non_trading_day` and is not counted unpriced.
+
+## Completion
+
+Implemented on integration/v0.2, reviewed and merged to main (118a280). Acceptance evidence is in the ticket tests and docs/live/acceptance.md.
+

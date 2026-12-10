@@ -1,10 +1,10 @@
-# 10: Live watchlist alerts
+﻿# 10: Live watchlist alerts
 
 **What to build:** Alerts when a watched issuer receives a high-strength live signal, at most once per issuer per day, with the signal's provenance and a link to the dossier. The alert bell and page work in live mode.
 
 **Blocked by:** 04, 07
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] A new live signal of strength 4 or 5 on a watched issuer creates one alert.
 - [x] Further qualifying signals for the same issuer on the same day do not create another alert, but the alert body counts them.
@@ -15,7 +15,7 @@
 
 ## Comments
 
-2026-12-10 — Implemented on `ticket/10`.
+2026-12-10 â€” Implemented on `ticket/10`.
 
 Rule: `src/alerts.js` is called by `storeFiling` inside the filing transaction, after `applyAmendment` supersession and after `applyClusterAndCrowding`, never from a route or view. It gates on `isWatched`, on `source = 'live'`, and on the stored derived `strength >= ALERT_MIN_STRENGTH` (the new `config.js` constant, 4), then counts only current stored rows (`superseded_by IS NULL AND withdrawn_at IS NULL`). An unpriced high-strength row still alerts; only index weight needs a price.
 
@@ -25,6 +25,11 @@ Amendments and deletions: a `4/A` sets `amends_accession` and its body says `Ame
 
 Surfaces: `GET /api/v1/alerts` returns `unread` as the total unread backlog (not the page's item count, so the existing bell dot in `public/app.js` is page-size safe) plus `source_url` and `dossier_url` on every item; `POST /api/v1/alerts/read` already accepted `{ ids }` and `{ all }` and now backs a per-item "Mark read" and the page's "Mark all read". The view renders a primary-filing link and the dossier link.
 
-Tests: `test/alerts-live.test.js` drives `runDaily` with fake transports and an in-memory live DB — creation, same-day recount, New York day boundary, unwatched silence, low-strength silence, unpriced strength 4, cluster rewriting every member's day, same-day amendment (one alert, amends marked, count 2 not 3), later-day amendment (its own day, the earlier alert kept), tolerated deletion (no new alert, count 0), rerun idempotency, reading the page creating nothing, and the API read/dossier/provenance contract. `test/db-columns.test.js` covers the additive migration and rebuilds the index. `pnpm test` 237 pass; `pnpm smoke` passes; no live network.
+Tests: `test/alerts-live.test.js` drives `runDaily` with fake transports and an in-memory live DB â€” creation, same-day recount, New York day boundary, unwatched silence, low-strength silence, unpriced strength 4, cluster rewriting every member's day, same-day amendment (one alert, amends marked, count 2 not 3), later-day amendment (its own day, the earlier alert kept), tolerated deletion (no new alert, count 0), rerun idempotency, reading the page creating nothing, and the API read/dossier/provenance contract. `test/db-columns.test.js` covers the additive migration and rebuilds the index. `pnpm test` 237 pass; `pnpm smoke` passes; no live network.
 
 Out of scope for ticket 12: alerts do not carry the ingest run id and a backfill (11) will emit alerts for historical observed days. Retention pruning removes raw XML only; `source_url` is the EDGAR permalink and is unaffected.
+
+## Completion
+
+Implemented on integration/v0.2, reviewed and merged to main (118a280). Acceptance evidence is in the ticket tests and docs/live/acceptance.md.
+
