@@ -57,7 +57,7 @@ function llms() {
   return `# ${APP_NAME}
 ${APP_TAGLINE}
 
-Local information-asymmetry desk for US equities. Demo data is synthetic; \`demo: true\`.
+Local information-asymmetry desk for US equities. \`FAROUT_MODE=live\` serves real EDGAR Form 4 data from a separate database; demo is the default and is synthetic. Every payload carries \`source\`, \`as_of\` and \`demo\`.
 
 Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
 Methodology: ${METHODOLOGY_VERSION} (docs/SCORING.md).
@@ -81,7 +81,7 @@ function openapi() {
     info: {
       title: `${APP_NAME} API`,
       version: "1.0.0",
-      description: "Information-asymmetry signals, dossiers and agent briefs. Demo data."
+      description: "Information-asymmetry signals, dossiers and agent briefs. Live or demo by FAROUT_MODE; every payload says which."
     },
     servers: [{ url: "http://127.0.0.1:8787" }],
     security: [{ ApiKey: [] }],
@@ -131,7 +131,8 @@ function openapi() {
             direction: { type: "string" }, confidence: { type: "number" }, consensus_gap: { type: "integer" },
             signal_count: { type: "integer" }, lenses: { type: "array", items: { type: "string" } },
             top_signal: { type: "string" }, components: { type: "object" }, reasons: { type: "array", items: { type: "string" } },
-            priced_since: { type: "number" }, methodology_version: { type: "string" }
+            priced_since: { type: "number" }, methodology_version: { type: "string" },
+            source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, demo: { type: "boolean" }
           }
         },
         Brief: {
@@ -140,7 +141,7 @@ function openapi() {
             ticker: { type: "string" }, thesis: { type: "string" }, facts: { type: "array", items: { type: "string" } },
             counters: { type: "array", items: { type: "string" } }, unknowns: { type: "array", items: { type: "string" } },
             questions_for_agent: { type: "array", items: { type: "string" } }, provenance: { type: "array", items: { type: "object" } },
-            demo: { type: "boolean" }, methodology_version: { type: "string" }
+            demo: { type: "boolean" }, source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, methodology_version: { type: "string" }
           }
         },
         Dossier: { type: "object", properties: { ticker: { type: "string" }, score: { $ref: "#/components/schemas/Opportunity" }, signals: { type: "array", items: { type: "object" } }, brief: { $ref: "#/components/schemas/Brief" } } }

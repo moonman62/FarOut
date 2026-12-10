@@ -3,18 +3,20 @@
 ## Run
 
 ```
-pnpm seed
-pnpm start        # http://127.0.0.1:8787
+pnpm seed         # demo fixtures into data/farout.db
+pnpm start        # http://127.0.0.1:8787 (demo default)
 pnpm test
+pnpm smoke
 ```
 
-Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
+`FAROUT_MODE=live` selects `data/live.db`, the live banner and an empty desk until `pnpm ingest` runs. Live and demo never share rows. `FAROUT_DB` overrides the path when set. Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
 
 ## Layout
 
 - `src/router.js` is hand-rolled; add routes in `src/routes/*.js` and register in `src/routes/index.js`.
 - All SQL belongs in `src/repo.js`. Pure math belongs in `src/scoring.js` and must stay I/O-free.
-- `src/config.js` holds every tunable constant and both allowed kind catalogues. Changing a weight means bumping `METHODOLOGY_VERSION`.
+- `src/config.js` holds every tunable constant and both allowed kind catalogues. Changing a weight means bumping `METHODOLOGY_VERSION`. `FAROUT_MODE` and the per-mode DB paths live here too.
+- `src/db.js` opens a database for one mode, applies schema migrations and stamps `demo`/`source`/`as_of` metadata. Payloads read those meta values; never hardcode them.
 - `public/` is a no-build ESM SPA. Views live one-per-file under `public/views/`; `app.js` routes. No framework, no bundler.
 - Fixtures come from `scripts/seed.js`; keep it deterministic.
 

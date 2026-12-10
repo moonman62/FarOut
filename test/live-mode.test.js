@@ -2,7 +2,7 @@ import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { modeFromEnv, dbPathFor } from "../src/config.js";
@@ -329,6 +329,28 @@ test("FAROUT_MODE=live boots a fresh live database instead of refusing", async (
       try { if (existsSync(`${dbFile}${suffix}`)) unlinkSync(`${dbFile}${suffix}`); } catch { /* brief windows lock */ }
     }
     try { if (existsSync(keyFile)) unlinkSync(keyFile); } catch { /* best effort */ }
+  }
+});
+
+test("the ingest entry prepares the live database without fetching", () => {
+  const tag = randomBytes(4).toString("hex");
+  const dbFile = new URL(`../data/test-ingest-${tag}.db`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  try {
+    const out = spawnSync(process.execPath, ["--disable-warning=ExperimentalWarning", "src/ingest.js"], {
+      cwd: root, env: { ...process.env, FAROUT_MODE: "live", FAROUT_DB: dbFile }, encoding: "utf8"
+    });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /foundation ready/);
+
+    const db = openDb(dbFile, { mode: "live" });
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'source'").get().value, "live");
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'demo'").get().value, "false");
+    db.close();
+  } finally {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      try { if (existsSync(`${dbFile}${suffix}`)) unlinkSync(`${dbFile}${suffix}`); } catch { /* brief windows lock */ }
+    }
   }
 });
 

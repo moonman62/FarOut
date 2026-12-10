@@ -1,6 +1,6 @@
 # API v1
 
-Base URL: `http://127.0.0.1:8787`. All `/api/v1/*` calls need `X-API-Key` (or `?key=`). The key lives in `data/api-key.txt` and is shown on the app's API page. Errors: `{ "error": { "code": "...", "message": "..." } }`. Every payload includes `methodology_version`.
+Base URL: `http://127.0.0.1:8787`. All `/api/v1/*` calls need `X-API-Key` (or `?key=`). The key lives in `data/api-key.txt` and is shown on the app's API page. Errors: `{ "error": { "code": "...", "message": "..." } }`. Every successful payload includes `source` (`live`|`demo`), `as_of` (ISO timestamp or `null` before the first live ingest) and `demo`; every score payload also includes `methodology_version`. `FAROUT_MODE=live` serves `data/live.db`; demo is the default.
 
 Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 
@@ -51,7 +51,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 
 ## Brief object
 
-`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, methodology_version, demo }`.
+`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, methodology_version, demo, source, as_of }`.
 
 `facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. Briefs are for reasoning assistance, not advice.
 

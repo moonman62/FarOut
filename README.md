@@ -12,11 +12,25 @@ Requires Node ≥ 22.5 (built-in `node:sqlite`), no install step and no cloud ac
 
 ```bash
 pnpm seed
-pnpm start          # http://127.0.0.1:8787
-pnpm test           # 43 tests: scoring invariants, API contract, seed integrity
+pnpm start          # demo desk, http://127.0.0.1:8787
+pnpm test           # scoring invariants, API contract, seed integrity, live-mode foundation
 ```
 
 The server binds loopback, generates an API key at `data/api-key.txt`, and shows it on the **API** page.
+
+### Sources and modes
+
+`FAROUT_MODE` selects the database and the banner. It defaults to `demo`, which uses synthetic fixtures in `data/farout.db`. Live mode is explicit and owns `data/live.db`; the two never share rows.
+
+```bash
+# PowerShell
+$env:FAROUT_MODE="live"; pnpm start
+
+# bash
+FAROUT_MODE=live pnpm start
+```
+
+A fresh live desk starts empty on purpose and points you at `pnpm ingest`. `pnpm seed` always targets the demo database unless `FAROUT_DB` is set explicitly. Every payload carries `source`, `as_of` and `demo`, all read from database metadata.
 
 ![Opportunities](shots/dashboard.png)
 
@@ -74,7 +88,7 @@ No runtime dependencies. See `docs/ARCHITECTURE.md` and the ADRs.
 
 ## Limits
 
-No execution, no intraday ticks, no learned ranker, no live feeds yet. Scores compare only within this 26-issuer universe. Crowding is authored, not measured. Adapter contract and honesty rules are in `docs/DATA.md`.
+No execution, no intraday ticks, no learned ranker, no live feeds yet. Scores compare only within this 26-issuer demo universe. Crowding is authored in demo mode. Adapter contract and honesty rules are in `docs/DATA.md`.
 
 ## License
 

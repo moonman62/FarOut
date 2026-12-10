@@ -12,6 +12,7 @@
     "seed": "node --disable-warning=ExperimentalWarning scripts/seed.js",
     "start": "node --disable-warning=ExperimentalWarning src/server.js",
     "dev": "node --disable-warning=ExperimentalWarning --watch src/server.js",
+    "ingest": "node --disable-warning=ExperimentalWarning src/ingest.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   }
