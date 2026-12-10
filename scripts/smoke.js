@@ -21,7 +21,10 @@ try {
     ["GET", "/api/v1/issuers/VST/brief"],
     ["GET", "/api/v1/signals?lens=positioning"],
     ["GET", "/api/v1/filings"],
-    ["GET", "/api/v1/ingest/status"]
+    ["GET", "/api/v1/ingest/status"],
+    ["GET", "/api/v1/ledger"],
+    ["GET", "/api/v1/ledger/books"],
+    ["GET", "/api/v1/ledger/cohorts"]
   ];
   for (const [method, path] of checks) {
     const res = await fetch(base + path, { method, headers });

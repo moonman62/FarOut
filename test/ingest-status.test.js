@@ -37,6 +37,8 @@ test("an empty ingest history answers nulls and zero counts", async () => {
     assert.equal(res.json.source, "live");
     assert.equal(res.json.last_run, null);
     assert.equal(res.json.last_success, null);
+    assert.equal(res.json.last_bad_night, null);
+    assert.equal(res.json.health, "never");
     assert.equal(res.json.running, false);
     assert.deepEqual(res.json.errors, []);
     assert.equal(res.json.counts.live_signals, 0);
@@ -79,6 +81,58 @@ test("a long-running run is marked stale rather than running", async () => {
     assert.equal(res.json.last_run.status, "running");
     assert.equal(res.json.running, false);
     assert.equal(res.json.stale_running, true);
+    assert.equal(res.json.health, "stale");
+  } finally {
+    await stop(server, db);
+  }
+});
+
+test("a partial run is a bad night, never the last success", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    const okId = startIngestRun(db, { at: "2026-12-09T22:00:00.000Z", trigger: "schedule" });
+    finishIngestRun(db, okId, { at: "2026-12-09T22:05:00.000Z", status: "ok", issuersPolled: 3 });
+
+    // The ledger stage failing makes the whole night partial even though ingest itself completed.
+    const partialId = startIngestRun(db, { at: "2026-12-10T22:00:00.000Z", trigger: "schedule" });
+    finishIngestRun(db, partialId, {
+      at: "2026-12-10T22:05:00.000Z", status: "partial", issuersPolled: 3,
+      error: "issuer (ledger): Ledger day failed: unpriced exit"
+    });
+
+    const degraded = await status(base);
+    assert.equal(degraded.json.last_run.id, partialId);
+    assert.equal(degraded.json.last_success.id, okId);
+    assert.equal(degraded.json.last_success.status, "ok");
+    assert.equal(degraded.json.health, "degraded");
+    assert.equal(degraded.json.last_bad_night.id, partialId);
+    assert.equal(degraded.json.last_bad_night.status, "partial");
+    assert.match(degraded.json.last_bad_night.error, /Ledger day failed/);
+
+    const recoveredId = startIngestRun(db, { at: "2026-12-11T22:00:00.000Z", trigger: "schedule" });
+    finishIngestRun(db, recoveredId, { at: "2026-12-11T22:04:00.000Z", status: "ok", issuersPolled: 3 });
+
+    const recovered = await status(base);
+    assert.equal(recovered.json.health, "ok");
+    assert.equal(recovered.json.last_success.id, recoveredId);
+    assert.equal(recovered.json.last_bad_night.id, partialId, "the bad night stays visible after recovery");
+    assert.equal(recovered.json.counts.runs.partial, 1);
+  } finally {
+    await stop(server, db);
+  }
+});
+
+test("a failed run reports failed health and is kept as the bad night", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    const failedId = startIngestRun(db, { at: "2026-12-10T22:00:00.000Z", trigger: "schedule" });
+    finishIngestRun(db, failedId, { at: "2026-12-10T22:01:00.000Z", status: "failed", error: "HTTP 500" });
+    const res = await status(base);
+    assert.equal(res.json.health, "failed");
+    assert.equal(res.json.last_success, null);
+    assert.equal(res.json.last_bad_night.id, failedId);
   } finally {
     await stop(server, db);
   }

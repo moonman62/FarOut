@@ -70,10 +70,11 @@ Read this first:
 - GET /api/v1/meta
 - GET /api/v1/opportunities?min_aix=58&limit=20
 - GET /api/v1/issuers/{ticker}/brief
+- GET /api/v1/ledger (live only) and /api/v1/ledger/{books,cohorts}
 
-For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast.
+For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast. The ledger is paper, equal weight and pre-registered; \`success_read\` and \`kill_clock\` are the verdict, and thin samples say so.
 
-Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings}. Writes are JSON.
+Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ledger,ingest}. Writes are JSON.
 `;
 }
 
@@ -139,12 +140,68 @@ function openapi() {
           summary: "Ingest health: last run, last success, counts and current errors",
           responses: { ...ok({ type: "object" }), 401: err }
         }
+      },
+      "/api/v1/ledger": {
+        get: {
+          summary: "Paper ledger: rules version, counts, metrics, five 60-day thresholds, kill clock and corrections",
+          responses: { ...ok({ $ref: "#/components/schemas/LedgerSummary" }), 401: err }
+        }
+      },
+      "/api/v1/ledger/books": {
+        get: {
+          summary: "Long and short paper books with entry, outcome and unpriced state",
+          parameters: [
+            { name: "side", in: "query", schema: { enum: ["long", "short"] } },
+            { name: "state", in: "query", schema: { enum: ["all", "open", "closed", "unpriced", "superseded"] } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
+          ],
+          responses: { ...ok({ type: "object" }), 401: err }
+        }
+      },
+      "/api/v1/ledger/cohorts": {
+        get: {
+          summary: "Cohorts with horizon, outcome and unpriced state",
+          parameters: [
+            { name: "horizon", in: "query", schema: { enum: [5, 20] } },
+            { name: "state", in: "query", schema: { enum: ["all", "open", "closed", "unpriced", "superseded"] } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
+          ],
+          responses: { ...ok({ type: "object" }), 401: err }
+        }
       }
     },
     components: {
       securitySchemes: { ApiKey: { type: "apiKey", in: "header", name: "X-API-Key" } },
       schemas: {
         Error: { type: "object", properties: { error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } } } },
+        LedgerThreshold: {
+          type: "object",
+          properties: {
+            id: { type: "string" }, label: { type: "string" }, unit: { type: "string" },
+            target: { type: "number" }, comparator: { type: "string" }, value: { type: ["number", "null"] },
+            n: { type: "integer" }, thin: { type: "boolean" }, met: { type: "boolean" },
+            progress: { type: ["number", "null"] }
+          }
+        },
+        LedgerSummary: {
+          type: "object",
+          properties: {
+            source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] },
+            demo: { type: "boolean" }, available: { type: "boolean" },
+            rules_version: { type: "string" }, paper: { type: "boolean" }, equal_weight: { type: "boolean" },
+            thin_sample: { type: "integer" }, counts: { type: "object" }, metrics: { type: "object" },
+            success_read: {
+              type: "object",
+              properties: {
+                window_days: { type: "integer" }, ready: { type: "boolean" },
+                status: { type: "string", enum: ["pending", "pass", "miss"] },
+                met_count: { type: "integer" },
+                thresholds: { type: "array", items: { $ref: "#/components/schemas/LedgerThreshold" } }
+              }
+            },
+            kill_clock: { type: "object" }, corrections: { type: "array", items: { type: "object" } }
+          }
+        },
         Opportunity: {
           type: "object",
           properties: {

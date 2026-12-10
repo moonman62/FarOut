@@ -8,6 +8,7 @@ import { renderActor } from "./views/actor.js";
 import { renderWatchlist } from "./views/watchlist.js";
 import { renderAlerts } from "./views/alerts.js";
 import { renderFilings } from "./views/filings.js";
+import { renderLedger } from "./views/ledger.js";
 import { renderMethodology } from "./views/methodology.js";
 import { renderApiDocs } from "./views/api-docs.js";
 import { renderAbout } from "./views/about.js";
@@ -26,6 +27,7 @@ const NAV = [
   ["Watchlist", "watchlist", "W"],
   ["Alerts", "alerts", "!"],
   ["Filings", "filings", "F"],
+  ["Ledger", "ledger", "L"],
   ["Methodology", "methodology", "M"],
   ["API", "api", "{}"],
   ["About", "about", "?"]
@@ -39,8 +41,10 @@ function banner(data) {
 }
 
 function shell() {
+  // Demo mode has no ledger page; hide its nav item by mode, not by whether the route resolves.
+  const items = NAV.filter(([, route]) => !(meta.demo && route === "ledger"));
   nav = el("nav", { class: "nav", "aria-label": "Desk sections" },
-    NAV.map(([label, route, key]) => el("a", {
+    items.map(([label, route, key]) => el("a", {
       class: "nav-item", href: `#/${route}`, dataset: { route }, "data-key": key
     }, el("span", { class: "nav-key", "aria-hidden": "true" }, key), el("span", {}, label)))
   );
@@ -140,6 +144,7 @@ const ROUTES = [
   { pattern: ["watchlist"], view: renderWatchlist, title: "Watchlist" },
   { pattern: ["alerts"], view: renderAlerts, title: "Alerts" },
   { pattern: ["filings"], view: renderFilings, title: "Filings inbox" },
+  { pattern: ["ledger"], view: renderLedger, title: "Paper ledger" },
   { pattern: ["methodology"], view: renderMethodology, title: "Methodology" },
   { pattern: ["api"], view: renderApiDocs, title: "Agent API" },
   { pattern: ["about"], view: renderAbout, title: "About" }

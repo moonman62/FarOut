@@ -24,7 +24,11 @@ export async function renderApiDocs(ctx) {
     ["GET", "/api/v1/watchlist", "Tracked issuers with live scores."],
     ["POST", "/api/v1/watchlist", "Body { ticker, note? }."],
     ["POST", "/api/v1/notes", "Body { ticker, body, source_url?, confidence? }."],
-    ["POST", "/api/v1/alerts/read", "Body { ids } or { all: true }."]
+    ["POST", "/api/v1/alerts/read", "Body { ids } or { all: true }."],
+    ["GET", "/api/v1/ledger", "Paper ledger: rules version, counts, metrics, five 60-day thresholds, kill clock."],
+    ["GET", "/api/v1/ledger/books", "Long and short books with entry, outcome and unpriced state. side, state, limit."],
+    ["GET", "/api/v1/ledger/cohorts", "Cohorts with horizon, state, outcome and unpriced reason. horizon, state, limit."],
+    ["GET", "/api/v1/ingest/status", "Ingest health: last run, last ok, last bad night, rejects."]
   ];
 
   const curl = `curl -s http://127.0.0.1:8787/api/v1/opportunities?min_aix=58 \\
@@ -63,6 +67,7 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
       el("li", {}, "Read ", el("code", {}, "unknowns"), " before ", el("code", {}, "facts"), ", then cite ", el("code", {}, "provenance[].source_url"), "."),
       el("li", {}, "Re-fetch before acting. Age and price drift reduce AIX between calls."),
       el("li", {}, "Treat ", el("code", {}, "demo: true"), " as synthetic events, not live disclosure."),
+      el("li", {}, "Treat the ledger as paper: read ", el("code", {}, "success_read"), " and ", el("code", {}, "kill_clock"), " before any metric, and carry ", el("code", {}, "n"), " beside IC or drawdown."),
       el("li", {}, "In live mode read ", el("code", {}, "as_of"), " before trusting a score; it dates the prices behind it.")),
 
     el("p", { class: "small faint" }, "The key lives in this browser's sessionStorage only; it is never logged by the server."),
