@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
+import { LEDGER_RULES_VERSION, LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
 
 const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
@@ -39,6 +39,61 @@ const INBOX_COLUMNS = {
   deleted_at: "TEXT"
 };
 
+// Columns added to the ledger tables after ticket 08 drafted them: the provenance of the source
+// row, the sector benchmark leg, the cost/version the row was opened under, and the correction
+// markers. Economic columns are written once at fill/close; only the markers move afterwards.
+const COHORT_COLUMNS = {
+  accession: "TEXT",
+  aix: "INTEGER",
+  cost_rate: "REAL NOT NULL DEFAULT 0.0015",
+  rules_version: "TEXT",
+  sector_symbol: "TEXT",
+  sector_entry_close: "REAL",
+  sector_exit_close: "REAL",
+  sector_return: "REAL",
+  sector_excess_return: "REAL",
+  superseded_at: "TEXT",
+  superseded_by: "TEXT"
+};
+
+const POSITION_COLUMNS = {
+  accession: "TEXT",
+  direction: "TEXT",
+  exit_date: "TEXT",
+  exit_close: "REAL",
+  benchmark_symbol: "TEXT",
+  benchmark_entry: "REAL",
+  benchmark_exit: "REAL",
+  issuer_return: "REAL",
+  benchmark_return: "REAL",
+  excess_return: "REAL",
+  cost_rate: "REAL NOT NULL DEFAULT 0.0015",
+  rules_version: "TEXT",
+  sector_symbol: "TEXT",
+  sector_entry_close: "REAL",
+  sector_exit_close: "REAL",
+  sector_return: "REAL",
+  sector_excess_return: "REAL",
+  superseded_at: "TEXT",
+  superseded_by: "TEXT"
+};
+
+const OUTCOME_COLUMNS = {
+  benchmark_symbol: "TEXT",
+  sector_symbol: "TEXT",
+  sector_return: "REAL",
+  sector_excess_return: "REAL",
+  rules_version: "TEXT"
+};
+
+function addColumns(db, table, columns) {
+  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
+  for (const [column, ddl] of Object.entries(columns)) {
+    if (have.has(column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
+}
+
 function addMissingColumns(db) {
   const have = new Set(db.prepare("PRAGMA table_info(signals)").all().map((row) => row.name));
   for (const [column, ddl] of Object.entries(SIGNAL_COLUMNS)) {
@@ -54,6 +109,14 @@ function addMissingColumns(db) {
     if (inboxHave.has(column)) continue;
     db.exec(`ALTER TABLE filings_inbox ADD COLUMN ${column} ${ddl}`);
   }
+
+  addColumns(db, "cohorts", COHORT_COLUMNS);
+  addColumns(db, "paper_positions", POSITION_COLUMNS);
+  addColumns(db, "outcomes", OUTCOME_COLUMNS);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_cohorts_signal ON cohorts(signal_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_positions_state ON paper_positions(state, entry_date)");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_cohort ON outcomes(cohort_id, horizon_days) WHERE cohort_id IS NOT NULL");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_position ON outcomes(position_id, horizon_days) WHERE position_id IS NOT NULL");
 
   // The trigger label landed after the backfill run table itself.
   const backfillHave = new Set(db.prepare("PRAGMA table_info(backfill_runs)").all().map((row) => row.name));
@@ -83,6 +146,7 @@ function initMetadata(db, mode) {
   seed("demo", live ? "false" : "true");
   seed("source", live ? "live" : "demo");
   seed("methodology_version", live ? LIVE_METHODOLOGY_VERSION : METHODOLOGY_VERSION);
+  seed("ledger_rules_version", LEDGER_RULES_VERSION);
   // A live database opened by an older build may still carry `aix-1`. Scoring is per mode, so the
   // stored version is corrected here; the demo desk is never touched.
   if (live) {

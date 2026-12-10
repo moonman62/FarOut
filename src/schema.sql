@@ -236,9 +236,21 @@ CREATE TABLE IF NOT EXISTS cohorts (
   excess_return REAL,
   state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed','unpriced')),
   unpriced_reason TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  accession TEXT,
+  aix INTEGER,
+  cost_rate REAL NOT NULL DEFAULT 0.0015,
+  rules_version TEXT,
+  sector_symbol TEXT,
+  sector_entry_close REAL,
+  sector_exit_close REAL,
+  sector_return REAL,
+  sector_excess_return REAL,
+  superseded_at TEXT,
+  superseded_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_cohorts_state ON cohorts(state, observed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cohorts_signal ON cohorts(signal_id);
 
 CREATE TABLE IF NOT EXISTS paper_books (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -256,15 +268,35 @@ CREATE TABLE IF NOT EXISTS paper_positions (
   ticker TEXT NOT NULL,
   rank INTEGER NOT NULL,
   aix INTEGER NOT NULL,
+  direction TEXT NOT NULL,
   signal_id INTEGER REFERENCES signals(id) ON DELETE SET NULL,
   entry_date TEXT,
   entry_close REAL,
   horizon_days INTEGER NOT NULL,
   state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed','unpriced')),
   unpriced_reason TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  accession TEXT,
+  exit_date TEXT,
+  exit_close REAL,
+  benchmark_symbol TEXT,
+  benchmark_entry REAL,
+  benchmark_exit REAL,
+  issuer_return REAL,
+  benchmark_return REAL,
+  excess_return REAL,
+  cost_rate REAL NOT NULL DEFAULT 0.0015,
+  rules_version TEXT,
+  sector_symbol TEXT,
+  sector_entry_close REAL,
+  sector_exit_close REAL,
+  sector_return REAL,
+  sector_excess_return REAL,
+  superseded_at TEXT,
+  superseded_by TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_positions_book ON paper_positions(book_id, rank);
+CREATE INDEX IF NOT EXISTS idx_positions_state ON paper_positions(state, entry_date);
 
 CREATE TABLE IF NOT EXISTS outcomes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -275,8 +307,45 @@ CREATE TABLE IF NOT EXISTS outcomes (
   issuer_return REAL,
   benchmark_return REAL,
   excess_return REAL,
-  hit INTEGER CHECK (hit IN (0,1))
+  hit INTEGER CHECK (hit IN (0,1)),
+  benchmark_symbol TEXT,
+  sector_symbol TEXT,
+  sector_return REAL,
+  sector_excess_return REAL,
+  rules_version TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_cohort ON outcomes(cohort_id, horizon_days) WHERE cohort_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_position ON outcomes(position_id, horizon_days) WHERE position_id IS NOT NULL;
+
+-- One row per day the ledger materialised a snapshot. Append-only: a later rebuild of the same day
+-- reads the stored ranks instead of scoring again.
+CREATE TABLE IF NOT EXISTS ledger_days (
+  d TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL,
+  rules_version TEXT NOT NULL,
+  ranked_count INTEGER NOT NULL DEFAULT 0,
+  long_candidates INTEGER NOT NULL DEFAULT 0,
+  short_candidates INTEGER NOT NULL DEFAULT 0,
+  priced_count INTEGER NOT NULL DEFAULT 0,
+  unpriced_count INTEGER NOT NULL DEFAULT 0,
+  benchmark_priced INTEGER NOT NULL DEFAULT 0,
+  note TEXT
+);
+
+-- Append-only ledger event log. A correction (a superseded or withdrawn source filing) is a new
+-- row here; the cohort or pick it touches keeps its original entry and fills.
+CREATE TABLE IF NOT EXISTS ledger_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  cohort_id INTEGER REFERENCES cohorts(id) ON DELETE SET NULL,
+  position_id INTEGER REFERENCES paper_positions(id) ON DELETE SET NULL,
+  accession TEXT,
+  superseded_by TEXT,
+  note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_events_cohort ON ledger_events(cohort_id);
+CREATE INDEX IF NOT EXISTS idx_ledger_events_position ON ledger_events(position_id);
 
 CREATE TABLE IF NOT EXISTS universe (
   cik TEXT PRIMARY KEY,

@@ -824,3 +824,328 @@ export function splitFactor(db, ticker, from, to) {
     .reduce((factor, event) => factor * (event.numerator / event.denominator), 1);
 }
 
+/* ----------------------------------------------------------------- ledger */
+
+/** Current, non-superseded, non-withdrawn live signals. Unpaged: `filterSignals` stops at 100. */
+export function currentLiveSignals(db, { direction = null } = {}) {
+  const params = [];
+  let where = `s.source = 'live' AND ${CURRENT_SIGNAL}`;
+  if (direction) { where += " AND s.direction = ?"; params.push(direction); }
+  return db.prepare(`${SIGNAL_SELECT} WHERE ${where} ORDER BY s.observed_at, s.id`).all(...params)
+    .map((row) => withAdjustedPrices(db, mapSignal(row)));
+}
+
+/** Current live signals that have never opened a cohort; the ledger opens both horizons. */
+export function signalsWithoutCohorts(db) {
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.source = 'live' AND ${CURRENT_SIGNAL}
+    AND NOT EXISTS (SELECT 1 FROM cohorts c WHERE c.signal_id = s.id)
+    ORDER BY s.observed_at, s.id`).all()
+    .map((row) => withAdjustedPrices(db, mapSignal(row)));
+}
+
+/** The day's stored AIX snapshot row for an issuer, if the day was materialised. */
+export function dailyRank(db, d, ticker) {
+  return db.prepare("SELECT * FROM daily_ranks WHERE d = ? AND ticker = ?").get(d, String(ticker).toUpperCase()) ?? null;
+}
+
+export function dailyRanks(db, d) {
+  return db.prepare("SELECT * FROM daily_ranks WHERE d = ? ORDER BY rank").all(d);
+}
+
+export function latestDailyRank(db, ticker, onOrBefore = null) {
+  const row = onOrBefore
+    ? db.prepare("SELECT * FROM daily_ranks WHERE ticker = ? AND d <= ? ORDER BY d DESC LIMIT 1").get(String(ticker).toUpperCase(), onOrBefore)
+    : db.prepare("SELECT * FROM daily_ranks WHERE ticker = ? ORDER BY d DESC LIMIT 1").get(String(ticker).toUpperCase());
+  return row ?? null;
+}
+
+export function ledgerDay(db, d) {
+  return db.prepare("SELECT * FROM ledger_days WHERE d = ?").get(d) ?? null;
+}
+
+export function recordLedgerDay(db, day) {
+  db.prepare(`INSERT INTO ledger_days(d, created_at, rules_version, ranked_count, long_candidates,
+    short_candidates, priced_count, unpriced_count, benchmark_priced, note)
+    VALUES(?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(d) DO NOTHING`)
+    .run(day.d, day.created_at, day.rules_version, day.ranked_count, day.long_candidates,
+      day.short_candidates, day.priced_count, day.unpriced_count, day.benchmark_priced, day.note ?? null);
+}
+
+export function insertDailyRank(db, rank) {
+  db.prepare(`INSERT INTO daily_ranks(d, ticker, aix, tier, direction, components_json, rank,
+    methodology_version, created_at) VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(d, ticker) DO NOTHING`)
+    .run(rank.d, rank.ticker, rank.aix, rank.tier, rank.direction, rank.components_json,
+      rank.rank, rank.methodology_version, rank.created_at);
+}
+
+export function ledgerDays(db, limit = 200) {
+  return db.prepare("SELECT * FROM ledger_days ORDER BY d DESC LIMIT ?").all(clamp(limit, 1, 1000));
+}
+
+export function insertBook(db, { d, side, rules_version, notional, created_at }) {
+  const info = db.prepare(`INSERT INTO paper_books(d, side, rules_version, notional, created_at)
+    VALUES(?,?,?,?,?) ON CONFLICT(d, side) DO NOTHING`)
+    .run(d, side, rules_version, notional, created_at);
+  if (info.changes) return Number(info.lastInsertRowid);
+  return db.prepare("SELECT id FROM paper_books WHERE d = ? AND side = ?").get(d, side)?.id ?? null;
+}
+
+export function insertPosition(db, position) {
+  return Number(db.prepare(`
+    INSERT INTO paper_positions(book_id, ticker, rank, aix, direction, signal_id, entry_date,
+      entry_close, horizon_days, exit_date, state, created_at, accession, benchmark_symbol,
+      sector_symbol, cost_rate, rules_version)
+    VALUES(?,?,?,?,?,?,?,NULL,?,?,'open',?,?,?,?,?,?)`)
+    .run(position.book_id, String(position.ticker).toUpperCase(), position.rank, position.aix,
+      position.direction, position.signal_id ?? null, position.entry_date, position.horizon_days,
+      position.exit_date, position.created_at, position.accession ?? null,
+      position.benchmark_symbol ?? null, position.sector_symbol ?? null, position.cost_rate,
+      position.rules_version).lastInsertRowid);
+}
+
+export function positionSignal(db, ticker, direction) {
+  return db.prepare(`SELECT s.id, s.accession FROM signals s WHERE s.ticker = ? AND s.direction = ?
+    AND s.source = 'live' AND ${CURRENT_SIGNAL} ORDER BY s.observed_at DESC, s.id DESC LIMIT 1`)
+    .get(String(ticker).toUpperCase(), direction) ?? null;
+}
+
+/** Entry fills still waiting: the scheduled close is today or already past. */
+export function pendingPositionEntries(db, day) {
+  return db.prepare(`SELECT p.*, b.side, b.d AS book_d FROM paper_positions p JOIN paper_books b ON b.id = p.book_id
+    WHERE p.state = 'open' AND p.entry_close IS NULL AND p.entry_date IS NOT NULL AND p.entry_date <= ?
+    ORDER BY p.entry_date, p.id`).all(day);
+}
+
+export function fillPositionEntry(db, id, { entryClose, benchmarkEntry, sectorEntry }) {
+  db.prepare(`UPDATE paper_positions SET entry_close = ?, benchmark_entry = ?, sector_entry_close = ?
+    WHERE id = ? AND entry_close IS NULL`)
+    .run(entryClose, benchmarkEntry ?? null, sectorEntry ?? null, id);
+}
+
+export function markPositionUnpriced(db, id, reason) {
+  db.prepare("UPDATE paper_positions SET state = 'unpriced', unpriced_reason = ? WHERE id = ? AND state = 'open'")
+    .run(reason, id);
+}
+
+/** Rows whose exact horizon close has arrived. */
+export function positionsDueExit(db, day) {
+  return db.prepare(`SELECT * FROM paper_positions WHERE state = 'open' AND entry_close IS NOT NULL
+    AND exit_date IS NOT NULL AND exit_date <= ? ORDER BY exit_date, id`).all(day);
+}
+
+export function closePosition(db, id, { exitClose, benchmarkExit, sectorExit, issuerReturn, benchmarkReturn, excessReturn, sectorReturn, sectorExcessReturn }) {
+  db.prepare(`UPDATE paper_positions SET state = 'closed', exit_close = ?, benchmark_exit = ?,
+    sector_exit_close = ?, issuer_return = ?, benchmark_return = ?, excess_return = ?,
+    sector_return = ?, sector_excess_return = ?
+    WHERE id = ? AND state = 'open'`)
+    .run(exitClose, benchmarkExit ?? null, sectorExit ?? null, issuerReturn, benchmarkReturn ?? null,
+      excessReturn ?? null, sectorReturn ?? null, sectorExcessReturn ?? null, id);
+}
+
+export function pendingCohortEntries(db, day) {
+  return db.prepare(`SELECT * FROM cohorts WHERE state = 'open' AND entry_close IS NULL
+    AND entry_date IS NOT NULL AND entry_date <= ? ORDER BY entry_date, id`).all(day);
+}
+
+export function insertCohort(db, cohort) {
+  return Number(db.prepare(`
+    INSERT INTO cohorts(signal_id, row_key, ticker, direction, kind, observed_at, entry_date,
+      entry_close, horizon_days, exit_date, state, created_at, accession, aix, cost_rate,
+      rules_version, benchmark_symbol, sector_symbol)
+    VALUES(?,?,?,?,?,?,?,NULL,?,?,'open',?,?,?,?,?,?,?)`)
+    .run(cohort.signal_id, cohort.row_key, String(cohort.ticker).toUpperCase(), cohort.direction,
+      cohort.kind, cohort.observed_at, cohort.entry_date, cohort.horizon_days, cohort.exit_date,
+      cohort.created_at, cohort.accession ?? null, cohort.aix ?? null, cohort.cost_rate,
+      cohort.rules_version, cohort.benchmark_symbol, cohort.sector_symbol ?? null).lastInsertRowid);
+}
+
+export function fillCohortEntry(db, id, { entryClose, benchmarkEntry, sectorEntry }) {
+  db.prepare(`UPDATE cohorts SET entry_close = ?, benchmark_entry = ?, sector_entry_close = ?
+    WHERE id = ? AND entry_close IS NULL`)
+    .run(entryClose, benchmarkEntry ?? null, sectorEntry ?? null, id);
+}
+
+export function markCohortUnpriced(db, id, reason) {
+  db.prepare("UPDATE cohorts SET state = 'unpriced', unpriced_reason = ? WHERE id = ? AND state = 'open'")
+    .run(reason, id);
+}
+
+export function cohortsDueExit(db, day) {
+  return db.prepare(`SELECT * FROM cohorts WHERE state = 'open' AND entry_close IS NOT NULL
+    AND exit_date IS NOT NULL AND exit_date <= ? ORDER BY exit_date, id`).all(day);
+}
+
+export function closeCohort(db, id, { exitClose, benchmarkExit, sectorExit, issuerReturn, benchmarkReturn, excessReturn, sectorReturn, sectorExcessReturn }) {
+  db.prepare(`UPDATE cohorts SET state = 'closed', exit_close = ?, benchmark_exit = ?,
+    sector_exit_close = ?, issuer_return = ?, benchmark_return = ?, excess_return = ?,
+    sector_return = ?, sector_excess_return = ?
+    WHERE id = ? AND state = 'open'`)
+    .run(exitClose, benchmarkExit ?? null, sectorExit ?? null, issuerReturn, benchmarkReturn ?? null,
+      excessReturn ?? null, sectorReturn ?? null, sectorExcessReturn ?? null, id);
+}
+
+/** One outcome per cohort/position and horizon; a duplicate close is ignored. */
+export function insertOutcome(db, outcome) {
+  db.prepare(`
+    INSERT INTO outcomes(cohort_id, position_id, horizon_days, measured_at, issuer_return,
+      benchmark_return, excess_return, hit, benchmark_symbol, sector_symbol, sector_return,
+      sector_excess_return, rules_version)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT DO NOTHING`)
+    .run(outcome.cohort_id ?? null, outcome.position_id ?? null, outcome.horizon_days,
+      outcome.measured_at, outcome.issuer_return ?? null, outcome.benchmark_return ?? null,
+      outcome.excess_return ?? null, outcome.hit == null ? null : outcome.hit ? 1 : 0,
+      outcome.benchmark_symbol ?? null, outcome.sector_symbol ?? null,
+      outcome.sector_return ?? null, outcome.sector_excess_return ?? null, outcome.rules_version);
+}
+
+/**
+ * Cohorts and picks whose source filing was superseded or withdrawn after they opened. The marked
+ * columns stay null until the correction is appended, so a rerun never logs the same event twice.
+ */
+export function uncorrectedCohorts(db) {
+  return db.prepare(`SELECT c.id, c.accession, c.row_key, s.superseded_by, s.withdrawn_at
+    FROM cohorts c JOIN signals s ON s.id = c.signal_id
+    WHERE c.superseded_at IS NULL AND (s.superseded_by IS NOT NULL OR s.withdrawn_at IS NOT NULL)
+    ORDER BY c.id`).all();
+}
+
+export function uncorrectedPositions(db) {
+  return db.prepare(`SELECT p.id, p.accession, s.superseded_by, s.withdrawn_at
+    FROM paper_positions p JOIN signals s ON s.id = p.signal_id
+    WHERE p.superseded_at IS NULL AND (s.superseded_by IS NOT NULL OR s.withdrawn_at IS NOT NULL)
+    ORDER BY p.id`).all();
+}
+
+export function markCohortCorrected(db, id, { at, supersededBy }) {
+  db.prepare("UPDATE cohorts SET superseded_at = COALESCE(superseded_at, ?), superseded_by = COALESCE(superseded_by, ?) WHERE id = ?")
+    .run(at, supersededBy ?? null, id);
+}
+
+export function markPositionCorrected(db, id, { at, supersededBy }) {
+  db.prepare("UPDATE paper_positions SET superseded_at = COALESCE(superseded_at, ?), superseded_by = COALESCE(superseded_by, ?) WHERE id = ?")
+    .run(at, supersededBy ?? null, id);
+}
+
+export function appendLedgerEvent(db, event) {
+  db.prepare(`INSERT INTO ledger_events(at, kind, cohort_id, position_id, accession, superseded_by, note)
+    VALUES(?,?,?,?,?,?,?)`)
+    .run(event.at, event.kind, event.cohort_id ?? null, event.position_id ?? null,
+      event.accession ?? null, event.superseded_by ?? null, event.note ?? null);
+}
+
+export function ledgerEvents(db, limit = 200) {
+  return db.prepare("SELECT * FROM ledger_events ORDER BY at DESC, id DESC LIMIT ?").all(clamp(limit, 1, 1000));
+}
+
+/* ---------------------------------------------------------- ledger reads */
+
+export function closedCohorts(db, { horizon = 5, rulesVersion = null } = {}) {
+  const params = [horizon];
+  let sql = `SELECT c.id, c.ticker, c.direction, c.aix, c.issuer_return, c.benchmark_return,
+    c.excess_return, c.sector_return, c.sector_excess_return, c.unpriced_reason, c.rules_version
+    FROM cohorts c WHERE c.state = 'closed' AND c.horizon_days = ?`;
+  if (rulesVersion) { sql += " AND c.rules_version = ?"; params.push(rulesVersion); }
+  return db.prepare(sql).all(...params);
+}
+
+export function cohortCounts(db, rulesVersion = null) {
+  const params = [];
+  let where = "";
+  if (rulesVersion) { where = " WHERE rules_version = ?"; params.push(rulesVersion); }
+  const counts = { open: 0, closed: 0, unpriced: 0 };
+  for (const row of db.prepare(`SELECT state, COUNT(*) AS n FROM cohorts${where} GROUP BY state`).all(...params)) {
+    if (row.state in counts) counts[row.state] = row.n;
+  }
+  counts.superseded = db.prepare(`SELECT COUNT(*) AS n FROM cohorts WHERE superseded_at IS NOT NULL${rulesVersion ? " AND rules_version = ?" : ""}`).get(...params).n;
+  return counts;
+}
+
+export function books(db, { side = null } = {}) {
+  const where = side ? "WHERE side = ?" : "";
+  return db.prepare(`SELECT * FROM paper_books ${where} ORDER BY d DESC, side`).all(...(side ? [side] : []));
+}
+
+export function positionsForBook(db, bookId) {
+  return db.prepare("SELECT * FROM paper_positions WHERE book_id = ? ORDER BY horizon_days, rank").all(bookId);
+}
+
+export function pricedPositionsForSide(db, side) {
+  return db.prepare(`SELECT p.*, b.d AS book_d FROM paper_positions p JOIN paper_books b ON b.id = p.book_id
+    WHERE b.side = ? AND p.state <> 'unpriced' AND p.entry_close IS NOT NULL
+    ORDER BY b.d, p.rank`).all(side);
+}
+
+export function positionCounts(db, rulesVersion = null) {
+  const params = [];
+  let where = "";
+  if (rulesVersion) { where = " WHERE rules_version = ?"; params.push(rulesVersion); }
+  const counts = { open: 0, closed: 0, unpriced: 0 };
+  for (const row of db.prepare(`SELECT state, COUNT(*) AS n FROM paper_positions${where} GROUP BY state`).all(...params)) {
+    if (row.state in counts) counts[row.state] = row.n;
+  }
+  counts.superseded = db.prepare(`SELECT COUNT(*) AS n FROM paper_positions WHERE superseded_at IS NOT NULL${rulesVersion ? " AND rules_version = ?" : ""}`).get(...params).n;
+  return counts;
+}
+
+/** Positions whose scheduled entry or exit date has arrived but whose price is absent. */
+export function pendingEntriesDue(db, day) {
+  const counts = db.prepare(`SELECT
+    (SELECT COUNT(*) FROM cohorts WHERE state = 'open' AND entry_close IS NULL AND entry_date <= ?) AS cohorts,
+    (SELECT COUNT(*) FROM paper_positions WHERE state = 'open' AND entry_close IS NULL AND entry_date <= ?) AS positions`).get(day, day);
+  return counts;
+}
+
+/** Every actor with its cohort evidence, unpaged, for one snapshot's shrinkage. */
+export function allActorsWithEvidence(db) {
+  const evidence = actorEvidence(db);
+  return db.prepare("SELECT * FROM actors").all().map((row) => {
+    const entry = evidence.get(row.id);
+    return { ...mapActor(row), cohort_n: entry?.n ?? 0, cohort_hits: entry?.hits ?? 0 };
+  });
+}
+
+/** Tickers the ledger must price on top of the universe: open rows and both benchmark legs. */
+export function ledgerOpenSymbols(db) {
+  const rows = db.prepare(`
+    SELECT ticker AS symbol FROM cohorts WHERE state = 'open'
+    UNION SELECT ticker FROM paper_positions WHERE state = 'open'
+    UNION SELECT benchmark_symbol FROM cohorts WHERE benchmark_symbol IS NOT NULL
+    UNION SELECT sector_symbol FROM cohorts WHERE sector_symbol IS NOT NULL
+    UNION SELECT benchmark_symbol FROM paper_positions WHERE benchmark_symbol IS NOT NULL
+    UNION SELECT sector_symbol FROM paper_positions WHERE sector_symbol IS NOT NULL`).all();
+  return rows.map((row) => row.symbol).filter(Boolean);
+}
+
+export function bookHasPositions(db, bookId) {
+  return Boolean(db.prepare("SELECT 1 FROM paper_positions WHERE book_id = ? LIMIT 1").get(bookId));
+}
+
+/** Recent closes for one ticker, for marking a paper book's equity curve. */
+export function closeSeries(db, ticker, from, to) {
+  return db.prepare("SELECT d, close FROM price_bars WHERE ticker = ? AND d >= ? AND d <= ? ORDER BY d")
+    .all(String(ticker).toUpperCase(), from, to);
+}
+
+export function ledgerDayAxis(db) {
+  return db.prepare("SELECT d FROM ledger_days ORDER BY d").all().map((row) => row.d);
+}
+
+/** Closed cohorts of one horizon under the current rules version, with the AIX they opened at. */
+export function closedCohortRows(db, { horizon, rulesVersion }) {
+  return db.prepare(`SELECT aix, issuer_return, benchmark_return, excess_return, sector_return,
+    sector_excess_return FROM cohorts
+    WHERE state = 'closed' AND horizon_days = ? AND rules_version = ?
+    ORDER BY observed_at`).all(horizon, rulesVersion);
+}
+
+/** Closed book positions of one side and horizon under the current rules version. */
+export function closedPositionRows(db, { side, horizon, rulesVersion }) {
+  return db.prepare(`SELECT p.excess_return, p.issuer_return FROM paper_positions p
+    JOIN paper_books b ON b.id = p.book_id
+    WHERE b.side = ? AND p.state = 'closed' AND p.horizon_days = ? AND p.rules_version = ?`)
+    .all(side, horizon, rulesVersion);
+}
+

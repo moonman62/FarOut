@@ -8,12 +8,13 @@
 // Yahoo is unofficial and keyless: we identify as a browser, pace our own calls and retry 429/5xx
 // with exponential backoff. Tests inject a fake transport, never the network.
 
-import { BACKFILL_PRICE_CHUNK_DAYS, YAHOO_MAX_RANGE_DAYS } from "./config.js";
+import { BACKFILL_PRICE_CHUNK_DAYS, BENCHMARK_SYMBOLS, YAHOO_MAX_RANGE_DAYS } from "./config.js";
 import { transaction } from "./db.js";
 import {
   clearUnpricedDay,
   getPriceBar,
   getUnpricedDay,
+  ledgerOpenSymbols,
   priceRangeCovering,
   rawClose,
   recordPriceRange,
@@ -299,8 +300,34 @@ export async function priceUniverse(db, { transport, day, now = new Date(), forc
   return report;
 }
 
-/* --------------------------------------------------- ledger values and returns */
+/**
+ * Price the ledger's day: every active universe name, both benchmark legs (SPY and the sector
+ * ETFs) and any ticker still held or pending, even a delisted one. `priceUniverse` alone would
+ * leave the benchmarks unpriced, and a benchmark is not optional for excess return.
+ */
+export async function priceLedgerDay(db, { transport, day, now = new Date(), force = false } = {}) {
+  if (!transport) throw new Error("priceLedgerDay needs a price transport.");
+  const target = day ?? now.toISOString().slice(0, 10);
+  const symbols = new Set([
+    ...universeForPricing(db).map((row) => row.ticker),
+    ...BENCHMARK_SYMBOLS,
+    ...ledgerOpenSymbols(db)
+  ]);
+  const report = { d: target, requested: 0, priced: 0, cached: 0, unpriced: 0, benchmarks: 0, results: [] };
 
+  for (const symbol of [...symbols].sort()) {
+    report.requested += 1;
+    if (BENCHMARK_SYMBOLS.includes(symbol)) report.benchmarks += 1;
+    const result = await fetchDailyPrice(db, symbol, target, { transport, now, force });
+    report.results.push({ symbol, state: result.state, reason: result.reason ?? null });
+    if (result.state === "priced") report.priced += 1;
+    else if (result.state === "cached") report.cached += 1;
+    else if (result.state === "unpriced" || result.state === "cached_unpriced") report.unpriced += 1;
+  }
+  return report;
+}
+
+/* --------------------------------------------------- ledger values and returns */
 /** Share count on `to`, adjusted for splits strictly after `from`. */
 export function splitAdjustedShares(db, { ticker, shares, from, to }) {
   return Number(shares) * splitFactor(db, ticker, from, to);

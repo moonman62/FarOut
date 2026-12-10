@@ -9,7 +9,7 @@ pnpm test
 pnpm smoke
 pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
 pnpm universe:dry # the same without writing
-pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist
+pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist, then prices, snapshot and ledger
 pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing
 pnpm backfill     # live, manual: 12 months of Form 4 history as calibration only
 pnpm backfill:dry # the same walk, counts what would be fetched, stores nothing

@@ -42,7 +42,10 @@ survivorship bias; the notes state what remains.
 
 Ledger isolation: the job imports no ledger module and writes no `cohorts`, `paper_books`,
 `paper_positions` or `outcomes` row. A test pre-seeds a sentinel cohort and book and asserts they
-survive; the next ticket can build cohorts from live rows without a retroactive backfill.
+survive; the next ticket can build cohorts from live rows without a retroactive backfill. With
+ticket 08 merged, the *nightly* ledger day does open cohorts for every current live signal the
+backfill left behind — 08's designed "settle a past entry" path — so the backfill leaves the ledger
+empty, but the first job after it will not.
 
 Calibration: a hit is a backfilled P/S row whose direction-signed issuer return over the next 20
 trading days, entered at the next close and split-adjusted, is positive. Evidence lands in

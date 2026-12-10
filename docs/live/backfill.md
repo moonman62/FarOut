@@ -36,7 +36,10 @@ range and each covered chunk is remembered, so a resume does not spend the rate 
   as the nightly ingest does.
 - A 403/404 on a re-offered accession is a tolerated post-acceptance deletion: the row leaves the
   index and stays in history.
-- No cohort, pick, position or outcome row is written.
+- No cohort, pick, position or outcome row is written. The backfill leaves the ledger empty, but
+  the next nightly ledger day will open cohorts for every current backfilled signal (the ledger's
+  designed settlement of a past entry). Run the backfill before go-live so that settlement is
+  deliberate; the picks a later nightly makes are still next-close, never retroactive.
 
 ## Biases to hold while reading the calibration
 

@@ -1,4 +1,4 @@
-﻿// Twelve-month calibration backfill: page walking, calibration marks, resume, historical pricing,
+// Twelve-month calibration backfill: page walking, calibration marks, resume, historical pricing,
 // out-of-order re-derivation and the role evidence it leaves behind. Fakes only, no network.
 
 import { test, before, after } from "node:test";
@@ -613,9 +613,11 @@ test("a later nightly refetch keeps the calibration mark on the stored row", asy
   try {
     await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(db.prepare("SELECT calibration FROM signals").get().calibration, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 0, "the backfill itself opened no cohort");
 
     // The nightly job sees the same accession again (a manual backdated run); the row must stay
-    // calibration evidence instead of flipping to a forward-only signal.
+    // calibration evidence instead of flipping to a forward-only signal. The ledger day then
+    // settles the backfilled history, which is ticket 08's designed behaviour.
     const { runDaily } = await import("../src/run-daily.js");
     db.prepare("DELETE FROM ingest_cursors").run();
     await runDaily(db, { transport, now: OPEN, rawDir: null, trigger: "manual", log: noLog });
@@ -624,6 +626,8 @@ test("a later nightly refetch keeps the calibration mark on the stored row", asy
     assert.ok(row.calibration_run);
     assert.equal(row.actor_role, "Chief Executive Officer");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 1, "no duplicate");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 2, "the nightly ledger opens both horizons");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM paper_books").get().n, 0, "one signal is not a ten-name book");
   } finally {
     db.close();
   }
