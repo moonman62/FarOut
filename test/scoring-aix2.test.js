@@ -131,7 +131,7 @@ test("filings more than five trading days away do not cluster", () => {
   assert.equal(derived.cluster, false);
 });
 
-test("a sale cluster still takes the bonus but keeps the sale kind and no floor", () => {
+test("a sale cluster keeps the sale kind but is floored like any cluster", () => {
   const target = signal({ direction: "bearish", kind: "open_market_sell", value_usd: 60_000, observed_at: "2026-12-03" });
   const derived = deriveStrength(target, {
     peers: [target, peer(2, { direction: "bearish", kind: "open_market_sell" }), peer(3, { direction: "bearish", kind: "open_market_sell" })]
@@ -139,7 +139,7 @@ test("a sale cluster still takes the bonus but keeps the sale kind and no floor"
   assert.equal(derived.cluster, true);
   assert.equal(derived.cluster_bonus, 1);
   assert.equal(derived.kind, "open_market_sell");
-  assert.equal(derived.strength, 2);
+  assert.equal(derived.strength, 4);
 });
 
 /* ------------------------------------------------------------- crowding */

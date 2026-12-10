@@ -34,6 +34,12 @@
                 <transactionPricePerShare><value>9.5</value></transactionPricePerShare>
                 <transactionAcquiredDisposedCode><value>A</value></transactionAcquiredDisposedCode>
             </transactionAmounts>
+            <postTransactionAmounts>
+                <sharesOwnedFollowingTransaction><value>90000</value></sharesOwnedFollowingTransaction>
+            </postTransactionAmounts>
+            <ownershipNature>
+                <directOrIndirectOwnership><value>D</value></directOrIndirectOwnership>
+            </ownershipNature>
         </nonDerivativeTransaction>
     </nonDerivativeTable>
 </ownershipDocument>

@@ -25,6 +25,9 @@ const REASONS = {
   missing_issuer: "The filing names no issuer CIK.",
   missing_symbol: "The filing names no trading symbol and the context supplies none.",
   missing_owners: "The filing names no reporting owner.",
+  too_many_owners: "The filing names more than ten reporting owners.",
+  missing_non_derivative_table: "The filing has no non-derivative table.",
+  misordered_document: "The document elements are out of the v5.4 sequence.",
   malformed_row: "A non-derivative transaction row is incomplete.",
   unknown_code: "A non-derivative row carries an unknown transaction code.",
   no_supported_rows: "No non-derivative P or S transaction rows."
@@ -191,6 +194,29 @@ const elements = (node) => (node?.children ?? []).filter((child) => typeof child
 const child = (node, name) => elements(node).find((c) => c.name === name) ?? null;
 const children = (node, name) => elements(node).filter((c) => c.name === name);
 
+/**
+ * The v5.4 element sequence this validator checks. It is a hand-rolled order check, not a general
+ * XSD engine: it does not validate types, facets or namespace prefixes beyond what parsing enforces.
+ * Unknown elements are ignored rather than rejected, so later schema additions stay parseable.
+ */
+const DOCUMENT_SEQUENCE = [
+  "schemaVersion", "documentType", "periodOfReport", "dateOfOriginalSubmission",
+  "notSubjectToSection16", "issuer", "reportingOwner", "aff10b5One", "nonDerivativeTable",
+  "derivativeTable", "footnotes", "remarks", "ownerSignature"
+];
+
+function misordered(root) {
+  const rank = new Map(DOCUMENT_SEQUENCE.map((name, index) => [name, index]));
+  let previous = -1;
+  for (const node of elements(root)) {
+    const value = rank.get(node.name);
+    if (value == null) continue;
+    if (value < previous) return node.name;
+    previous = value;
+  }
+  return null;
+}
+
 function textOf(node) {
   if (!node) return "";
   return node.children.filter((c) => typeof c === "string").join("").replace(/\s+/g, " ").trim();
@@ -299,6 +325,9 @@ export function parseForm4(xml, context) {
 
   if (root.name !== "ownershipDocument") return reject("not_form4", null, { suffix: `Root is <${root.name}>.` });
 
+  const outOfOrder = misordered(root);
+  if (outOfOrder) return reject("misordered_document", null, { suffix: `<${outOfOrder}> is out of sequence.` });
+
   const documentType = textOf(child(root, "documentType"));
   if (documentType !== "4" && documentType !== "4/A") {
     return reject("not_form4", null, { suffix: `documentType is "${documentType || "empty"}".` });
@@ -313,10 +342,30 @@ export function parseForm4(xml, context) {
 
   const owners = readOwners(root);
   if (!owners.length) return reject("missing_owners");
+  if (owners.length > 10) return reject("too_many_owners", null, { suffix: `${owners.length} reporting owners.` });
+
+  if (!child(root, "nonDerivativeTable")) return reject("missing_non_derivative_table");
 
   const planFlag = truthy(textOf(child(root, "aff10b5One")));
   const rows = readRows(root);
   const warnings = [];
+
+  // Structural row validation runs for every transaction row, before the code split, so a broken
+  // row is a rejection rather than a silent warning. Price stays optional for P/S (the fallback).
+  for (const row of rows) {
+    const missing = [
+      !row.security && "security title",
+      !row.date && "transaction date",
+      !row.code && "transaction code",
+      row.shares == null && "share count",
+      row.acquiredDisposed !== "A" && row.acquiredDisposed !== "D" && "acquired/disposed code",
+      row.sharesAfter == null && "post-transaction holding",
+      row.directOrIndirect !== "D" && row.directOrIndirect !== "I" && "ownership nature"
+    ].filter(Boolean);
+    if (missing.length) {
+      return reject("malformed_row", null, { suffix: `Row ${row.rowIndex} has no ${missing.join(", ")}.` });
+    }
+  }
 
   const signals = [];
   for (const row of rows) {
