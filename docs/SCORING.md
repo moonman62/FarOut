@@ -30,6 +30,10 @@ role_prior = CEO .65, CFO .55, director .50, 10% owner .60
 
 Usable at `n ≥ 5`; clamp 0.15–0.90. Before five cohorts the posterior is the prior with a shrinking influence.
 
+### Calibration before go-live
+
+The twelve-month backfill (`pnpm backfill`) records per-role hit evidence into `calibration_evidence` and exposes it with `pnpm backfill:report` and `GET /api/v1/calibration`. A hit is a backfilled P/S row whose direction-signed issuer return over 20 trading days, entered at the next close, is positive; a row without an entry or exit stays pending. The report pairs the empirical rate with the ADR-0007 prior and the shrunk posterior, and flags a role usable only at five or more rows. Calibration writes no cohort or pick, so the forward ledger still starts empty. Survivorship, amendment, schema and provider biases are in `operator_notes`.
+
 ### Decay and expected moves
 
 Half-lives: `open_market_buy` 21d, `open_market_sell` 24d, `cluster_buy` 18d, `plan_exit` 24d. Expected moves: purchases 5%, sales 4%.

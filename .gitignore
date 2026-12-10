@@ -5,6 +5,7 @@ data/*.db-wal
 data/*.db-shm
 data/api-key.txt
 data/raw/
+data/backfill/
 data/test-key*.txt
 dsh-acl-recovery/
 *.log

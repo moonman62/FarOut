@@ -246,6 +246,11 @@ export function storeFiling(db, filing) {
     for (const signal of signals) {
       signal.superseded_by = superseder;
       signal.withdrawn_at = null;
+      signal.calibration = filing.calibration ? 1 : 0;
+      signal.calibration_run = filing.calibrationRun ?? null;
+      // The lead owner's role at filing time, so calibration keeps the role the filing carried
+      // even after the actor is seen later in another role.
+      signal.actor_role = document.owners[0].role;
     }
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
     ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);

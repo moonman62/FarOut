@@ -31,6 +31,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/ledger` | rules version, counts, metrics, five 60-day thresholds, kill clock, corrections |
 | GET | `/api/v1/ledger/books` | `side=long\|short`, `state=all\|open\|closed\|unpriced\|superseded`, `limit` |
 | GET | `/api/v1/ledger/cohorts` | `horizon=5\|20`, `state`, `limit` |
+| GET | `/api/v1/calibration` | pre-go-live role evidence, last backfill, coverage and operator biases |
 
 ## Writes (JSON body; local, no keys beyond the API key)
 
@@ -86,6 +87,10 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 - `available` is false in demo mode; the endpoint still answers 200.
 
 `GET /api/v1/ledger/books` returns books newest first, each `{ id, d, side, rules_version, stale_rules, notional, slot_notional, equal_weight, positions[] }`; a position carries `entry_date`, `entry_close`, `exit_date`, `exit_close`, `horizon_days`, `state`, `label`, `unpriced_reason`, `superseded_at`, `superseded_by`, `excess_return`. `GET /api/v1/ledger/cohorts` returns `cohorts[]` with the same labels plus `observed_at`, `accession` and `aix`. `label` is `superseded` when a correction touched the row, otherwise the engine state. Unpriced rows keep `entry_close`/`exit_close` null and carry the reason; they never enter metrics.
+
+## Calibration object
+
+`GET /api/v1/calibration` returns `{ generated_at, horizon_days, usable_from, backfill, coverage, items[], operator_notes[], source, as_of, demo, methodology_version }`. `items` holds one row per role (`ceo`, `cfo`, `director`, `ten_percent_owner`, `other`) with `prior`, `n`, `hits`, `empirical`, `posterior` and `usable`; `usable` is false below five rows. `backfill` is the last non-dry backfill or `null`, and `coverage` repeats its issuer and signal counts. `operator_notes` records the survivorship, amendment, schema and provider biases. Calibration rows are marked `calibration: true` on signals and create no cohort or pick.
 
 ## Agent guidance
 

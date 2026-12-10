@@ -24,7 +24,8 @@ try {
     ["GET", "/api/v1/ingest/status"],
     ["GET", "/api/v1/ledger"],
     ["GET", "/api/v1/ledger/books"],
-    ["GET", "/api/v1/ledger/cohorts"]
+    ["GET", "/api/v1/ledger/cohorts"],
+    ["GET", "/api/v1/calibration"]
   ];
   for (const [method, path] of checks) {
     const res = await fetch(base + path, { method, headers });
