@@ -115,9 +115,14 @@ CREATE TABLE IF NOT EXISTS alerts (
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  read_at TEXT
+  read_at TEXT,
+  day TEXT,
+  count INTEGER NOT NULL DEFAULT 1,
+  source_url TEXT,
+  amends_accession TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_unread ON alerts(read_at, created_at DESC);
+-- The one-alert-per-(ticker, day) guard lives in db.js, after an older table has gained `day`.
 
 -- Live ingest health. One row per run; never rewritten after it finishes.
 CREATE TABLE IF NOT EXISTS ingest_runs (

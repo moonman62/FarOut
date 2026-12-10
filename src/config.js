@@ -168,6 +168,9 @@ export const CORROBORATION_WINDOW_DAYS = 45;
 export const MAX_INDEX_AGE_HALFLIVES = 3;
 export const RATE_LIMIT = { windowMs: 60_000, max: 120 };
 
+/** Live watchlist alerts fire at or above this derived strength (4 or 5 of 5). */
+export const ALERT_MIN_STRENGTH = 4;
+
 /**
  * Paper ledger rules, pre-registered in ADR-0006 and never fitted to the data. A later change to
  * any of these must bump `LEDGER_RULES_VERSION` and restart the count.

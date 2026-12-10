@@ -36,6 +36,15 @@ const INBOX_COLUMNS = {
   deleted_at: "TEXT"
 };
 
+// Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
+// the partial uniqueness guard never collides with the authored fixtures.
+const ALERT_COLUMNS = {
+  day: "TEXT",
+  count: "INTEGER NOT NULL DEFAULT 1",
+  source_url: "TEXT",
+  amends_accession: "TEXT"
+};
+
 // Columns added to the ledger tables after ticket 08 drafted them: the provenance of the source
 // row, the sector benchmark leg, the cost/version the row was opened under, and the correction
 // markers. Economic columns are written once at fill/close; only the markers move afterwards.
@@ -105,6 +114,13 @@ function addMissingColumns(db) {
     if (inboxHave.has(column)) continue;
     db.exec(`ALTER TABLE filings_inbox ADD COLUMN ${column} ${ddl}`);
   }
+
+  const alertHave = new Set(db.prepare("PRAGMA table_info(alerts)").all().map((row) => row.name));
+  for (const [column, ddl] of Object.entries(ALERT_COLUMNS)) {
+    if (alertHave.has(column)) continue;
+    db.exec(`ALTER TABLE alerts ADD COLUMN ${column} ${ddl}`);
+  }
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_ticker_day ON alerts(ticker, day) WHERE day IS NOT NULL");
 
   addColumns(db, "cohorts", COHORT_COLUMNS);
   addColumns(db, "paper_positions", POSITION_COLUMNS);
