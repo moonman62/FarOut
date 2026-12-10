@@ -1,0 +1,1435 @@
+diff --git a/src/alerts.js b/src/alerts.js
+new file mode 100644
+index 0000000..b202b6f
+--- /dev/null
++++ b/src/alerts.js
+@@ -0,0 +1,131 @@
++// Watchlist alert generation. Ingest calls this inside the store transaction, after supersession
++// and derived strength have landed, so the row it counts is the row the index will keep.
++//
++// The rule is append-only with a (ticker, day) uniqueness guard: a day gets one alert row, never a
++// second, and later qualifying signals only recount the body from stored rows. A tolerated deletion
++// refreshes an existing alert; it never creates one.
++
++import { ALERT_MIN_STRENGTH } from "./config.js";
++import { etDate } from "./market-calendar.js";
++import {
++  alertForDay, insertAlert, isWatched, liveQualifyingSignals, updateAlert
++} from "./repo.js";
++
++const levelFor = (strength) => (strength >= 5 ? "critical" : "high");
++
++// The desk's day is the New York day the run belongs to, not the UTC date an acceptance that
++// crosses midnight would fall on. A UTC day can cover at most two ET dates.
++const nextUtcDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
++const alertDayFor = (observedAt) => etDate(new Date(observedAt));
++
++function bodyFor({ count, day, rows, prior, amends }) {
++  if (!count) {
++    return `No qualifying live signals remain on ${day} after a corrected or deleted filing.`;
++  }
++  const lead = rows[0];
++  const noun = count === 1 ? "signal" : "signals";
++  const parts = [`${count} qualifying live ${noun} on ${day}.`, `${lead.title}: ${lead.detail}`];
++  const amendsAccession = amends ?? prior?.amends_accession ?? null;
++  if (amendsAccession) parts.push(`Amends ${amendsAccession}.`);
++  return parts.join(" ");
++}
++
++/**
++ * The stored, current, high-strength rows this ticker produced on `day`. Superseded and withdrawn
++ * rows are history: counting them would double an amendment or resurrect a deletion.
++ */
++function candidates(db, ticker, day) {
++  return liveQualifyingSignals(db, ticker, [day, nextUtcDay(day)], ALERT_MIN_STRENGTH)
++    .filter((row) => alertDayFor(row.observed_at) === day);
++}
++
++/**
++ * Record or recount the alert for one watched issuer and observed day.
++ *
++ * `runId` is the ingest run that stored the evidence, so an alert can always name how it was
++ * produced even after a later recount.
++ *
++ * @returns {number|null} the alert id, or null when no signal qualifies and none exists yet
++ */
++export function recordWatchedAlert(db, { ticker, day, at, amends = null, runId = null }) {
++  if (!ticker || !day) return null;
++  if (!isWatched(db, String(ticker).toUpperCase())) return null;
++
++  const upper = String(ticker).toUpperCase();
++  const prior = alertForDay(db, upper, day);
++  const rows = candidates(db, upper, day);
++
++  if (!rows.length && !prior) return null;
++
++  const count = rows.length;
++  const lead = rows[0] ?? null;
++  const body = bodyFor({ count, day, rows, prior, amends });
++  const title = lead ? `${upper}: ${lead.title}` : prior?.title ?? `${upper}: watchlist alert`;
++  const level = lead ? levelFor(lead.strength) : prior?.level ?? null;
++
++  if (prior) {
++    // A later qualifying signal is new information: reopen the alert. An unchanged recount does not.
++    const reopen = count > prior.count;
++    updateAlert(db, prior.id, {
++      signal_id: lead?.id ?? prior.signal_id,
++      level: level ?? prior.level,
++      title,
++      body,
++      count,
++      source_url: lead?.source_url ?? prior.source_url,
++      amends_accession: amends ?? prior.amends_accession,
++      run_id: runId ?? prior.run_id,
++      read_at: reopen ? null : prior.read_at
++    });
++    return prior.id;
++  }
++
++  return insertAlert(db, {
++    ticker: upper,
++    signal_id: lead.id,
++    level: levelFor(lead.strength),
++    title,
++    body,
++    created_at: at,
++    day,
++    count,
++    source_url: lead.source_url,
++    amends_accession: amends,
++    run_id: runId
++  });
++}
++
++/** A post-acceptance deletion withdrew an accession: recount its day, never add an alert. */
++export function refreshWatchedAlert(db, { ticker, day, at, runId = null }) {
++  if (!ticker || !day) return null;
++  const upper = String(ticker).toUpperCase();
++  const prior = alertForDay(db, upper, day);
++  if (!prior) return null;
++
++  const rows = candidates(db, upper, day);
++  const count = rows.length;
++  const lead = rows[0] ?? null;
++  if (!count) {
++    updateAlert(db, prior.id, {
++      body: bodyFor({ count, day, rows, prior }),
++      count,
++      signal_id: null,
++      run_id: runId ?? prior.run_id,
++      read_at: prior.read_at
++    });
++    return prior.id;
++  }
++  const reopen = count > prior.count;
++  updateAlert(db, prior.id, {
++    signal_id: lead.id,
++    level: levelFor(lead.strength),
++    title: `${upper}: ${lead.title}`,
++    body: bodyFor({ count, day, rows, prior }),
++    count,
++    source_url: lead.source_url,
++    run_id: runId ?? prior.run_id,
++    read_at: reopen ? null : prior.read_at
++  });
++  return prior.id;
++}
++
+diff --git a/src/ledger-read.js b/src/ledger-read.js
+new file mode 100644
+index 0000000..30585b6
+--- /dev/null
++++ b/src/ledger-read.js
+@@ -0,0 +1,274 @@
++// Read model for the paper ledger: the HTTP-facing wrapper around the engine's raw metrics and
++// rows. No writes, no invented numbers. The success read and kill clock are the pre-registered
++// ADR-0006 thresholds applied to what the ledger actually recorded.
++
++import { LEDGER, LEDGER_RULES_VERSION, LEDGER_SUCCESS } from "./config.js";
++import {
++  cohortCounts, dataMeta, getMetaValue, ledgerBookRows, ledgerCohortRows, ledgerDayAxis,
++  ledgerEventCount, ledgerEvents, ledgerStartedOn, positionCounts, unpricedReasons
++} from "./repo.js";
++import { bookNotional } from "./ledger.js";
++import { ledgerMetrics } from "./ledger-run.js";
++
++const CORRECTION_LABELS = {
++  cohort_superseded: "Cohort superseded",
++  cohort_withdrawn: "Cohort withdrawn",
++  position_superseded: "Pick superseded",
++  position_withdrawn: "Pick withdrawn"
++};
++
++const rulesVersionNow = (db) => getMetaValue(db, "ledger_rules_version") ?? LEDGER_RULES_VERSION;
++
++/** What kind of row this is: a correction outranks the engine state in the label. */
++function rowLabel(row) {
++  return row.superseded_at ? "superseded" : row.state;
++}
++
++const clamp01 = (value) => Math.max(0, Math.min(1, value));
++
++/** The ledger's rules never leave the payload implicit. */
++function envelope(db, extra) {
++  const rulesVersion = rulesVersionNow(db);
++  const meta = dataMeta(db);
++  return {
++    ...meta,
++    rules_version: rulesVersion,
++    paper: true,
++    equal_weight: true,
++    available: meta.source === "live",
++    ...extra
++  };
++}
++
++/**
++ * Apply thin labels in place to the engine's metrics. Thin never hides a number; it says the
++ * sample behind it is below the pre-registered floor.
++ */
++function withThin(metrics) {
++  for (const metric of Object.values(metrics.cohorts)) {
++    metric.thin = metric.n < LEDGER_SUCCESS.thin_sample;
++    metric.ic_thin = metric.ic_n < LEDGER_SUCCESS.thin_sample;
++  }
++  for (const metric of Object.values(metrics.books)) {
++    metric.thin = metric.n < LEDGER_SUCCESS.thin_sample;
++    metric.drawdown_thin = metric.days < LEDGER_SUCCESS.thin_drawdown_days;
++  }
++  const long = metrics.books.long;
++  const short = metrics.books.short;
++  const total = long.n + short.n;
++  metrics.books.combined = {
++    n: total,
++    mean_excess: total ? (long.mean_excess * long.n + short.mean_excess * short.n) / total : 0,
++    thin: total < LEDGER_SUCCESS.thin_sample
++  };
++  return metrics;
++}
++
++function met(comparator, value, target) {
++  if (value == null) return false;
++  return comparator === ">=" ? value >= target : value > target;
++}
++
++/** One pre-registered threshold with its progress, sample and thin label. */
++function thresholdRow(definition, { value, n }) {
++  return {
++    ...definition,
++    value,
++    n,
++    thin: n < LEDGER_SUCCESS.thin_sample,
++    met: met(definition.comparator, value, definition.target),
++    // A zero target has no meaningful ratio; the page renders those as a sign test instead.
++    progress: definition.target > 0 && value != null ? clamp01(value / definition.target) : null
++  };
++}
++
++function successRead(metrics, elapsedDays) {
++  const cohorts = metrics.cohorts[5];
++  const portfolio = metrics.books.combined;
++  const rows = LEDGER_SUCCESS.thresholds.map((definition) => {
++    if (definition.id === "cohorts") return thresholdRow(definition, { value: cohorts.n, n: cohorts.n });
++    if (definition.id === "mean_excess") return thresholdRow(definition, { value: cohorts.mean_excess, n: cohorts.n });
++    if (definition.id === "hit_rate") return thresholdRow(definition, { value: cohorts.hit_rate, n: cohorts.n });
++    if (definition.id === "ic") return thresholdRow(definition, { value: cohorts.ic, n: cohorts.ic_n });
++    return thresholdRow(definition, { value: portfolio.mean_excess, n: portfolio.n });
++  });
++
++  const ready = elapsedDays >= LEDGER_SUCCESS.window_days;
++  const metCount = rows.filter((row) => row.met).length;
++  return {
++    window_days: LEDGER_SUCCESS.window_days,
++    read_at_days: LEDGER_SUCCESS.window_days,
++    elapsed_days: Math.min(elapsedDays, LEDGER_SUCCESS.window_days),
++    remaining_days: Math.max(0, LEDGER_SUCCESS.window_days - elapsedDays),
++    ready,
++    status: ready ? (metCount === rows.length ? "pass" : "miss") : "pending",
++    met_count: metCount,
++    threshold_count: rows.length,
++    thresholds: rows
++  };
++}
++
++function killClock(elapsedDays, startedOn, status) {
++  const reached = elapsedDays >= LEDGER_SUCCESS.kill_days;
++  return {
++    limit_days: LEDGER_SUCCESS.kill_days,
++    elapsed_days: Math.min(elapsedDays, LEDGER_SUCCESS.kill_days),
++    days_remaining: Math.max(0, LEDGER_SUCCESS.kill_days - elapsedDays),
++    reached,
++    started_on: startedOn,
++    triggered: reached && status !== "pass"
++  };
++}
++
++function correctionEvents(db) {
++  return ledgerEvents(db, 20).map((row) => ({
++    at: row.at,
++    kind: row.kind,
++    label: CORRECTION_LABELS[row.kind] ?? row.kind,
++    accession: row.accession,
++    superseded_by: row.superseded_by,
++    cohort_id: row.cohort_id,
++    position_id: row.position_id,
++    note: row.note
++  }));
++}
++
++function unpriced(db, rulesVersion) {
++  const items = unpricedReasons(db, rulesVersion);
++  return {
++    total: items.reduce((sum, row) => sum + row.cohorts + row.positions, 0),
++    items
++  };
++}
++
++/** The shared headline: rules version, counts, metrics, verdict and corrections. */
++export function ledgerSummary(db) {
++  const rulesVersion = rulesVersionNow(db);
++  const days = ledgerDayAxis(db);
++  const metrics = withThin(ledgerMetrics(db));
++  const read = successRead(metrics, days.length);
++  const counts = {
++    days: days.length,
++    last_day: days.at(-1) ?? null,
++    cohorts: cohortCounts(db, rulesVersion),
++    positions: positionCounts(db, rulesVersion),
++    corrections: ledgerEventCount(db),
++    unpriced: unpriced(db, rulesVersion)
++  };
++
++  return envelope(db, {
++    empty: counts.days === 0 && counts.cohorts.open + counts.cohorts.closed + counts.cohorts.unpriced === 0
++      && counts.positions.open + counts.positions.closed + counts.positions.unpriced === 0,
++    thin_sample: LEDGER_SUCCESS.thin_sample,
++    horizon_days: LEDGER.horizons,
++    cost_rate: LEDGER.costRate,
++    min_aix: LEDGER.minAix,
++    counts,
++    metrics,
++    success_read: read,
++    kill_clock: killClock(days.length, ledgerStartedOn(db), read.status),
++    corrections: correctionEvents(db)
++  });
++}
++
++function mapPosition(row, rulesVersion) {
++  return {
++    id: row.id,
++    book_id: row.book_id,
++    d: row.book_d,
++    side: row.side,
++    ticker: row.ticker,
++    rank: row.rank,
++    aix: row.aix,
++    direction: row.direction,
++    entry_date: row.entry_date,
++    entry_close: row.entry_close,
++    exit_date: row.exit_date,
++    exit_close: row.exit_close,
++    horizon_days: row.horizon_days,
++    issuer_return: row.issuer_return,
++    benchmark_return: row.benchmark_return,
++    excess_return: row.excess_return,
++    sector_excess_return: row.sector_excess_return,
++    state: row.state,
++    label: rowLabel(row),
++    unpriced_reason: row.unpriced_reason,
++    superseded_at: row.superseded_at,
++    superseded_by: row.superseded_by,
++    rules_version: row.rules_version,
++    stale_rules: row.rules_version !== rulesVersion
++  };
++}
++
++/** Books with their positions, grouped and labelled. Long and short never share a section. */
++export function ledgerBooks(db, { side = null, state = "all", limit = 100 } = {}) {
++  const rows = ledgerBookRows(db, { side, state, limit });
++  const rulesVersion = rulesVersionNow(db);
++  const grouped = new Map();
++  for (const row of rows) {
++    if (!grouped.has(row.book_id)) {
++      grouped.set(row.book_id, {
++        id: row.book_id,
++        d: row.book_d,
++        side: row.side,
++        rules_version: row.book_rules_version,
++        stale_rules: row.book_rules_version !== rulesVersion,
++        notional: row.notional,
++        slot_notional: bookNotional(row.notional, LEDGER.bookSize),
++        equal_weight: true,
++        positions: []
++      });
++    }
++    grouped.get(row.book_id).positions.push(mapPosition(row, rulesVersion));
++  }
++  return envelope(db, {
++    side,
++    state,
++    limit,
++    counts: positionCounts(db, rulesVersion),
++    books: [...grouped.values()]
++  });
++}
++
++function mapCohort(row, rulesVersion) {
++  return {
++    id: row.id,
++    ticker: row.ticker,
++    direction: row.direction,
++    kind: row.kind,
++    observed_at: row.observed_at,
++    entry_date: row.entry_date,
++    entry_close: row.entry_close,
++    exit_date: row.exit_date,
++    exit_close: row.exit_close,
++    horizon_days: row.horizon_days,
++    aix: row.aix,
++    issuer_return: row.issuer_return,
++    benchmark_return: row.benchmark_return,
++    excess_return: row.excess_return,
++    sector_excess_return: row.sector_excess_return,
++    state: row.state,
++    label: rowLabel(row),
++    unpriced_reason: row.unpriced_reason,
++    superseded_at: row.superseded_at,
++    superseded_by: row.superseded_by,
++    accession: row.accession,
++    rules_version: row.rules_version,
++    stale_rules: row.rules_version !== rulesVersion
++  };
++}
++
++/** Cohorts across both horizons, with open, closed and unpriced state kept explicit. */
++export function ledgerCohorts(db, { state = "all", horizon = null, limit = 100 } = {}) {
++  const rows = ledgerCohortRows(db, { state, horizon, limit });
++  const rulesVersion = rulesVersionNow(db);
++  return envelope(db, {
++    state,
++    horizon,
++    limit,
++    counts: cohortCounts(db, rulesVersion),
++    cohorts: rows.map((row) => mapCohort(row, rulesVersion))
++  });
++}
++
++export { LEDGER_SUCCESS };
+diff --git a/src/ledger-run.js b/src/ledger-run.js
+new file mode 100644
+index 0000000..57ab42c
+--- /dev/null
++++ b/src/ledger-run.js
+@@ -0,0 +1,440 @@
++// The paper ledger's daily build. One call per trading day, after prices, before the day closes.
++//
++// Order matters and is fixed here: corrections first, then fills and closings on the day's close,
++// then the AIX snapshot (before any new entry is created), then new picks and cohorts scheduled
++// for the *next* close. Economic columns are written once; a later correction appends an event and
++// a marker, never a rewritten fill. Unpriced rows wait and are then marked, never guessed.
++
++import { BENCHMARK_SYMBOLS, LEDGER, LEDGER_RULES_VERSION, sectorEtfFor } from "./config.js";
++import { getMetaValue } from "./repo.js";
++import {
++  allActorsWithEvidence, appendLedgerEvent, bookHasPositions, books, closeCohort, closePosition,
++  closedCohortRows, closedPositionRows, cohortsDueExit, currentLiveSignals, dailyRanks,
++  fillCohortEntry, fillPositionEntry, getIssuer, getUnpricedDay, insertBook, insertCohort,
++  insertDailyRank, insertOutcome, insertPosition, latestDailyRank, ledgerDay, ledgerDayAxis,
++  markCohortCorrected, markCohortUnpriced, markPositionCorrected, markPositionUnpriced,
++  pendingCohortEntries, pendingPositionEntries, positionSignal, positionsDueExit,
++  pricedPositionsForSide, rawClose, recordLedgerDay, signalsWithoutCohorts,
++  uncorrectedCohorts, uncorrectedPositions
++} from "./repo.js";
++import { returnBetween } from "./prices.js";
++import { addTradingDays, nextTradingDay } from "./market-calendar.js";
++import { directionSign, rankIssuers, tierFor } from "./scoring.js";
++import {
++  excessReturn, hit, informationCoefficient, maxDrawdown, mean, median, netReturn, pickBook
++} from "./ledger.js";
++
++const dayOf = (timestamp) => String(timestamp).slice(0, 10);
++const rulesVersionNow = (db) => getMetaValue(db, "ledger_rules_version") ?? LEDGER_RULES_VERSION;
++
++/** Sector ETF for an issuer row, or null when the sector is unknown or unmapped. */
++function sectorFor(issuer) {
++  return issuer ? sectorEtfFor(issuer.sector) : null;
++}
++
++function benchmarkClose(db, symbol, day) {
++  if (!symbol) return null;
++  return rawClose(db, symbol, day);
++}
++
++/**
++ * Fill one scheduled entry at its entry day's close.
++ * @returns {"filled"|"unpriced"|"waiting"}
++ */
++function fillEntry(db, row, day, { kind }) {
++  const entryClose = rawClose(db, row.ticker, row.entry_date);
++  if (entryClose == null) {
++    const settled = row.entry_date < day || Boolean(getUnpricedDay(db, row.ticker, row.entry_date));
++    if (!settled) return "waiting";
++    const reason = `unpriced entry ${row.entry_date}`;
++    if (kind === "cohort") markCohortUnpriced(db, row.id, reason);
++    else markPositionUnpriced(db, row.id, reason);
++    return "unpriced";
++  }
++
++  const benchmarkEntry = benchmarkClose(db, row.benchmark_symbol, row.entry_date);
++  const sectorEntry = benchmarkClose(db, row.sector_symbol, row.entry_date);
++  if (kind === "cohort") fillCohortEntry(db, row.id, { entryClose, benchmarkEntry, sectorEntry });
++  else fillPositionEntry(db, row.id, { entryClose, benchmarkEntry, sectorEntry });
++  return "filled";
++}
++
++/**
++ * Close one row at its exact horizon close. The issuer leg is direction-signed and charged the
++ * round-trip cost; both benchmark legs are plain returns over the same window.
++ * @returns {"closed"|"unpriced"|"waiting"}
++ */
++function closeRow(db, row, day, { kind }) {
++  const exitClose = rawClose(db, row.ticker, row.exit_date);
++  if (exitClose == null) {
++    const settled = row.exit_date < day || Boolean(getUnpricedDay(db, row.ticker, row.exit_date));
++    if (!settled) return "waiting";
++    const reason = `unpriced exit ${row.exit_date}`;
++    if (kind === "cohort") markCohortUnpriced(db, row.id, reason);
++    else markPositionUnpriced(db, row.id, reason);
++    return "unpriced";
++  }
++
++  // Split-adjusted gross, so a corporate action inside the horizon cannot fake the result.
++  const gross = returnBetween(db, { ticker: row.ticker, from: row.entry_date, to: row.exit_date });
++  if (gross == null) {
++    if (kind === "cohort") markCohortUnpriced(db, row.id, "unusable close");
++    else markPositionUnpriced(db, row.id, "unusable close");
++    return "unpriced";
++  }
++
++  // `gross` is already a ratio from the raw closes; feed the helper a unit entry so it only has
++  // to apply the direction sign and the round-trip cost.
++  const issuerReturn = netReturn({
++    direction: row.direction,
++    entryClose: 1,
++    exitClose: 1 + gross,
++    costRate: row.cost_rate
++  });
++  const benchmarkReturn = row.benchmark_symbol
++    ? returnBetween(db, { ticker: row.benchmark_symbol, from: row.entry_date, to: row.exit_date })
++    : null;
++  const sectorReturn = row.sector_symbol
++    ? returnBetween(db, { ticker: row.sector_symbol, from: row.entry_date, to: row.exit_date })
++    : null;
++  const excess = excessReturn(issuerReturn, benchmarkReturn);
++  const sectorExcess = sectorReturn == null ? null : excessReturn(issuerReturn, sectorReturn);
++  const closes = {
++    exitClose,
++    benchmarkExit: benchmarkClose(db, row.benchmark_symbol, row.exit_date),
++    sectorExit: benchmarkClose(db, row.sector_symbol, row.exit_date),
++    issuerReturn,
++    benchmarkReturn,
++    excessReturn: excess,
++    sectorReturn,
++    sectorExcessReturn: sectorExcess
++  };
++
++  if (kind === "cohort") closeCohort(db, row.id, closes);
++  else closePosition(db, row.id, closes);
++
++  insertOutcome(db, {
++    cohort_id: kind === "cohort" ? row.id : null,
++    position_id: kind === "position" ? row.id : null,
++    horizon_days: row.horizon_days,
++    measured_at: `${row.exit_date}T23:59:59.000Z`,
++    issuer_return: issuerReturn,
++    benchmark_return: benchmarkReturn,
++    excess_return: excess,
++    hit: excess == null ? null : hit(excess),
++    benchmark_symbol: row.benchmark_symbol ?? null,
++    sector_symbol: row.sector_symbol ?? null,
++    sector_return: sectorReturn,
++    sector_excess_return: sectorExcess,
++    rules_version: rulesVersionNow(db)
++  });
++  return "closed";
++}
++
++/**
++ * Append a correction event for every cohort or pick whose source row a later 4/A or deletion
++ * changed. The fills stay exactly as recorded; the marker says the evidence moved underneath.
++ */
++function appendCorrections(db, at) {
++  let appended = 0;
++  for (const row of uncorrectedCohorts(db)) {
++    const kind = row.superseded_by ? "cohort_superseded" : "cohort_withdrawn";
++    markCohortCorrected(db, row.id, { at, supersededBy: row.superseded_by });
++    appendLedgerEvent(db, {
++      at, kind, cohort_id: row.id, accession: row.accession,
++      superseded_by: row.superseded_by,
++      note: row.superseded_by
++        ? "Source filing superseded by a later document."
++        : "Source filing withdrawn after acceptance."
++    });
++    appended++;
++  }
++  for (const row of uncorrectedPositions(db)) {
++    const kind = row.superseded_by ? "position_superseded" : "position_withdrawn";
++    markPositionCorrected(db, row.id, { at, supersededBy: row.superseded_by });
++    appendLedgerEvent(db, {
++      at, kind, position_id: row.id, accession: row.accession,
++      superseded_by: row.superseded_by,
++      note: row.superseded_by
++        ? "Source filing superseded by a later document."
++        : "Source filing withdrawn after acceptance."
++    });
++    appended++;
++  }
++  return appended;
++}
++
++/**
++ * Score the day and store the ranks. A day is materialised once: a later run (or a rebuild) reads
++ * the stored rows and never rewrites them.
++ */
++function storeSnapshot(db, { day, now, log }) {
++  if (ledgerDay(db, day)) return { created: false, ranked: 0, long: 0, short: 0, priced: 0, unpriced: 0 };
++
++  const groups = new Map();
++  for (const signal of currentLiveSignals(db)) {
++    if (!groups.has(signal.ticker)) groups.set(signal.ticker, []);
++    groups.get(signal.ticker).push(signal);
++  }
++
++  const rows = [];
++  for (const [ticker, signals] of groups) {
++    const issuer = getIssuer(db, ticker);
++    if (issuer) rows.push({ issuer, signals });
++  }
++
++  const version = getMetaValue(db, "methodology_version") ?? "aix-2";
++  const ranked = rankIssuers(rows, allActorsWithEvidence(db), now, { version });
++  let priced = 0;
++  let unpriced = 0;
++
++  ranked.forEach((entry, index) => {
++    if (entry.score.components.priced) priced++;
++    else unpriced++;
++    insertDailyRank(db, {
++      d: day,
++      ticker: entry.issuer.ticker,
++      aix: entry.score.aix,
++      tier: tierFor(entry.score.aix),
++      direction: entry.score.direction,
++      components_json: JSON.stringify(entry.score.components),
++      rank: index + 1,
++      methodology_version: version,
++      created_at: now.toISOString()
++    });
++  });
++
++  const shaped = ranked.map((entry) => ({
++    ticker: entry.issuer.ticker,
++    aix: entry.score.aix,
++    direction: entry.score.direction,
++    components: entry.score.components
++  }));
++  const long = pickBook(shaped, "long").length;
++  const short = pickBook(shaped, "short").length;
++  const benchmarkPriced = BENCHMARK_SYMBOLS.some((symbol) => rawClose(db, symbol, day) != null) ? 1 : 0;
++
++  recordLedgerDay(db, {
++    d: day,
++    created_at: now.toISOString(),
++    rules_version: rulesVersionNow(db),
++    ranked_count: ranked.length,
++    long_candidates: long,
++    short_candidates: short,
++    priced_count: priced,
++    unpriced_count: unpriced,
++    benchmark_priced: benchmarkPriced,
++    note: benchmarkPriced ? null : "SPY close missing; excess waits for a usable benchmark"
++  });
++  log(`Ledger snapshot ${day}: ${ranked.length} name(s) ranked, ${priced} priced, ${long} long / ${short} short candidate(s).`);
++  return { created: true, ranked: ranked.length, long, short, priced, unpriced };
++}
++
++/** Create the day's two books from the stored snapshot, entries scheduled for the next close. */
++function createBooks(db, { day, now }) {
++  const ranks = dailyRanks(db, day).map((row) => ({
++    ticker: row.ticker,
++    aix: row.aix,
++    direction: row.direction,
++    components: JSON.parse(row.components_json || "{}")
++  }));
++  if (!ranks.length) return { long: 0, short: 0 };
++
++  const entryDate = nextTradingDay(day);
++  const created = { long: 0, short: 0 };
++
++  for (const side of ["long", "short"]) {
++    const picks = pickBook(ranks, side);
++    if (!picks.length) continue;
++    const bookId = insertBook(db, {
++      d: day, side, rules_version: rulesVersionNow(db), notional: LEDGER.notional, created_at: now.toISOString()
++    });
++    if (!bookId || bookHasPositions(db, bookId)) continue;
++
++    picks.forEach((pick, index) => {
++      const issuer = getIssuer(db, pick.ticker);
++      const signal = positionSignal(db, pick.ticker, side === "long" ? "bullish" : "bearish");
++      for (const horizon of LEDGER.horizons) {
++        insertPosition(db, {
++          book_id: bookId,
++          ticker: pick.ticker,
++          rank: index + 1,
++          aix: pick.aix,
++          direction: pick.direction,
++          signal_id: signal?.id ?? null,
++          accession: signal?.accession ?? null,
++          entry_date: entryDate,
++          exit_date: addTradingDays(entryDate, horizon),
++          horizon_days: horizon,
++          benchmark_symbol: LEDGER.benchmark,
++          sector_symbol: sectorFor(issuer),
++          cost_rate: LEDGER.costRate,
++          rules_version: rulesVersionNow(db),
++          created_at: now.toISOString()
++        });
++      }
++      created[side]++;
++    });
++  }
++  return created;
++}
++
++/** Open the 5- and 20-day cohorts every current live signal is owed, at the next close. */
++function openCohorts(db, { day, now }) {
++  let opened = 0;
++  for (const signal of signalsWithoutCohorts(db)) {
++    const observedDay = dayOf(signal.observed_at);
++    const entryDate = nextTradingDay(observedDay);
++    const issuer = getIssuer(db, signal.ticker);
++    const rank = latestDailyRank(db, signal.ticker, observedDay > day ? day : observedDay);
++    for (const horizon of LEDGER.horizons) {
++      insertCohort(db, {
++        signal_id: signal.id,
++        row_key: signal.row_key,
++        ticker: signal.ticker,
++        direction: signal.direction,
++        kind: signal.kind,
++        observed_at: signal.observed_at,
++        entry_date: entryDate,
++        exit_date: addTradingDays(entryDate, horizon),
++        horizon_days: horizon,
++        accession: signal.accession,
++        aix: rank?.aix ?? null,
++        cost_rate: LEDGER.costRate,
++        rules_version: rulesVersionNow(db),
++        benchmark_symbol: LEDGER.benchmark,
++        sector_symbol: sectorFor(issuer),
++        created_at: now.toISOString()
++      });
++      opened++;
++    }
++  }
++  return opened;
++}
++
++function fillPending(db, day) {
++  const report = { filled: 0, unpriced: 0, waiting: 0 };
++  for (const row of pendingCohortEntries(db, day)) report[fillEntry(db, row, day, { kind: "cohort" })]++;
++  for (const row of pendingPositionEntries(db, day)) report[fillEntry(db, row, day, { kind: "position" })]++;
++  return report;
++}
++
++function closeDue(db, day) {
++  const report = { closed: 0, unpriced: 0, waiting: 0 };
++  for (const row of cohortsDueExit(db, day)) report[closeRow(db, row, day, { kind: "cohort" })]++;
++  for (const row of positionsDueExit(db, day)) report[closeRow(db, row, day, { kind: "position" })]++;
++  return report;
++}
++
++/**
++ * Build one ledger day.
++ *
++ * @param {import("node:sqlite").DatabaseSync} db
++ * @param {{day:string, now?:Date, log?:Function}} options
++ */
++export function runLedgerDay(db, { day, now = new Date(), log = () => {} } = {}) {
++  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`Ledger day must be YYYY-MM-DD, got "${day}".`);
++  const at = now.toISOString();
++
++  const corrections = appendCorrections(db, at);
++
++  // The day's close fills and closes what was already scheduled; a snapshot never precedes them.
++  const filledBefore = fillPending(db, day);
++  const closedBefore = closeDue(db, day);
++
++  const snapshot = storeSnapshot(db, { day, now, log });
++  const booksCreated = createBooks(db, { day, now });
++  const cohortsOpened = openCohorts(db, { day, now });
++
++  // A backfilled signal's entry (or whole horizon) can already be past: settle it now.
++  const filledAfter = fillPending(db, day);
++  const closedAfter = closeDue(db, day);
++
++  const total = (a, b, key) => a[key] + b[key];
++  return {
++    day,
++    snapshot: snapshot.created,
++    ranked: snapshot.ranked,
++    long_book: booksCreated.long,
++    short_book: booksCreated.short,
++    cohorts_opened: cohortsOpened,
++    corrections,
++    entries_filled: total(filledBefore, filledAfter, "filled"),
++    entries_unpriced: total(filledBefore, filledAfter, "unpriced"),
++    entries_waiting: total(filledBefore, filledAfter, "waiting"),
++    closed: total(closedBefore, closedAfter, "closed"),
++    close_unpriced: total(closedBefore, closedAfter, "unpriced"),
++    close_waiting: total(closedBefore, closedAfter, "waiting")
++  };
++}
++
++/* ---------------------------------------------------------------- metrics */
++
++function drawdownFor(db, side) {
++  const positions = pricedPositionsForSide(db, side);
++  const dayAxis = ledgerDayAxis(db);
++  if (!positions.length || !dayAxis.length) return { drawdown: 0, days: 0 };
++
++  const bookDays = books(db, { side }).map((book) => book.d);
++  const slot = LEDGER.notional / LEDGER.bookSize;
++  const equity = [];
++
++  for (const day of dayAxis) {
++    const opened = bookDays.filter((bookDay) => bookDay <= day).length;
++    let value = LEDGER.notional * opened;
++    for (const position of positions) {
++      if (position.book_d > day) continue;
++      const end = position.state === "closed" && position.exit_date <= day ? position.exit_date : day;
++      const gross = returnBetween(db, { ticker: position.ticker, from: position.entry_date, to: end });
++      if (gross == null) continue;
++      value += slot * (directionSign(position.direction) * gross - position.cost_rate);
++    }
++    equity.push(value);
++  }
++  return { drawdown: maxDrawdown(equity), days: equity.length };
++}
++
++function cohortMetrics(db, horizon) {
++  const rulesVersion = rulesVersionNow(db);
++  const rows = closedCohortRows(db, { horizon, rulesVersion });
++  const excess = rows.map((row) => row.excess_return).filter((value) => value != null);
++  const pairs = rows
++    .filter((row) => row.aix != null && row.excess_return != null)
++    .map((row) => ({ aix: row.aix, excess: row.excess_return }));
++  const hits = excess.filter(hit).length;
++  return {
++    n: excess.length,
++    mean_excess: mean(excess),
++    median_excess: median(excess),
++    hit_rate: excess.length ? hits / excess.length : 0,
++    hits,
++    ic: informationCoefficient(pairs),
++    ic_n: pairs.length,
++    mean_sector_excess: mean(rows.map((row) => row.sector_excess_return).filter((value) => value != null))
++  };
++}
++
++function sideMetrics(db, side) {
++  const rulesVersion = rulesVersionNow(db);
++  const rows = closedPositionRows(db, { side, horizon: 5, rulesVersion });
++  const excess = rows.map((row) => row.excess_return).filter((value) => value != null);
++  return {
++    n: excess.length,
++    mean_excess: mean(excess),
++    median_excess: median(excess),
++    hit_rate: excess.length ? excess.filter(hit).length / excess.length : 0,
++    ...drawdownFor(db, side)
++  };
++}
++
++/**
++ * The engine's read of the ledger so far. Ticket 09 turns this into the success read against the
++ * pre-registered thresholds; here it is raw, with sample sizes so thin numbers stay labelled thin.
++ */
++export function ledgerMetrics(db) {
++  return {
++    rules_version: rulesVersionNow(db),
++    cohorts: Object.fromEntries(LEDGER.horizons.map((horizon) => [horizon, cohortMetrics(db, horizon)])),
++    books: { long: sideMetrics(db, "long"), short: sideMetrics(db, "short") }
++  };
++}
+diff --git a/src/ledger.js b/src/ledger.js
+new file mode 100644
+index 0000000..f08a790
+--- /dev/null
++++ b/src/ledger.js
+@@ -0,0 +1,175 @@
++// Pure paper-ledger maths. No I/O, no clock: the caller passes rows, closes and days.
++//
++// The rules are pre-registered in ADR-0006 and reach this module as constants. Two books, top ten
++// eligible names at AIX ≥ 58, equal weight, 15 bps round trip, direction sign on the issuer leg,
++// excess against a benchmark. Every function is deterministic so a test can hold a worked example
++// still while the database moves underneath.
++
++import { LEDGER, SUCCESS_READ } from "./config.js";
++import { directionSign } from "./scoring.js";
++
++const isFinitePositive = (value) => Number.isFinite(Number(value)) && Number(value) > 0;
++
++/** The side a direction belongs to, or null for a neutral read. */
++export function sideFor(direction) {
++  if (direction === "bullish") return "long";
++  if (direction === "bearish") return "short";
++  return null;
++}
++
++/** A rank row is book-eligible when it points the side's way, clears the floor and was priced. */
++export function isEligible(rank, side) {
++  const wanted = side === "long" ? "bullish" : "bearish";
++  return rank?.direction === wanted
++    && Number(rank.aix) >= LEDGER.minAix
++    && Boolean(rank.components?.priced);
++}
++
++/**
++ * The day's book: the strongest eligible names, taken in AIX then freshness order. Fewer than ten
++ * is a book; the caller records what it got. Equal weight falls out of the book length.
++ */
++export function pickBook(ranked, side, size = LEDGER.bookSize) {
++  return ranked
++    .filter((rank) => isEligible(rank, side))
++    .sort((a, b) => Number(b.aix) - Number(a.aix) || Number(b.components?.freshness ?? 0) - Number(a.components?.freshness ?? 0))
++    .slice(0, size);
++}
++
++/** Notional carried by one equal-weight slot; never compounded. */
++export function bookNotional(notional, count) {
++  return count > 0 ? notional / count : 0;
++}
++
++/** Direction-neutral then direction-signed raw return, or null without both closes. */
++export function signedReturn(direction, entryClose, exitClose) {
++  if (!isFinitePositive(entryClose) || !isFinitePositive(exitClose)) return null;
++  return directionSign(direction) * (Number(exitClose) / Number(entryClose) - 1);
++}
++
++/** The held return after the flat round-trip cost. */
++export function netReturn({ direction, entryClose, exitClose, costRate = LEDGER.costRate }) {
++  const gross = signedReturn(direction, entryClose, exitClose);
++  return gross == null ? null : gross - costRate;
++}
++
++/** Direction-signed issuer net return minus the benchmark return. */
++export function excessReturn(net, benchmarkReturn) {
++  if (net == null || benchmarkReturn == null || !Number.isFinite(Number(benchmarkReturn))) return null;
++  return net - Number(benchmarkReturn);
++}
++
++/** A hit is strictly positive excess after costs. */
++export function hit(excess) {
++  return excess != null && Number(excess) > 0;
++}
++
++export function mean(values) {
++  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
++}
++
++export function median(values) {
++  if (!values.length) return 0;
++  const sorted = [...values].sort((a, b) => a - b);
++  const middle = Math.floor(sorted.length / 2);
++  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
++}
++
++/** Fractional rank with ties averaged, 1-based. */
++function ranks(values) {
++  const order = values.map((value, index) => ({ value, index })).sort((a, b) => a.value - b.value);
++  const out = new Array(values.length);
++  for (let i = 0; i < order.length;) {
++    let j = i;
++    while (j + 1 < order.length && order[j + 1].value === order[i].value) j++;
++    const rank = (i + j) / 2 + 1;
++    for (let k = i; k <= j; k++) out[order[k].index] = rank;
++    i = j + 1;
++  }
++  return out;
++}
++
++/**
++ * Information coefficient: Spearman rank correlation of AIX against forward excess, or null when
++ * the sample is under two pairs or either side has no spread. Overlapping cohorts make pairs
++ * correlated, so the caller always reports `n` beside it.
++ */
++export function informationCoefficient(pairs) {
++  const usable = (pairs ?? []).filter((pair) => Number.isFinite(Number(pair.aix)) && Number.isFinite(Number(pair.excess)));
++  if (usable.length < 2) return null;
++  const aix = ranks(usable.map((pair) => Number(pair.aix)));
++  const excess = ranks(usable.map((pair) => Number(pair.excess)));
++  const aixMean = mean(aix);
++  const excessMean = mean(excess);
++  let covariance = 0;
++  let aixVariance = 0;
++  let excessVariance = 0;
++  for (let i = 0; i < usable.length; i++) {
++    const a = aix[i] - aixMean;
++    const e = excess[i] - excessMean;
++    covariance += a * e;
++    aixVariance += a * a;
++    excessVariance += e * e;
++  }
++  if (!aixVariance || !excessVariance) return null;
++  return covariance / Math.sqrt(aixVariance * excessVariance);
++}
++
++/** Deepest peak-to-trough fall of an equity curve, as a fraction of the peak. */
++export function maxDrawdown(equity) {
++  let peak = -Infinity;
++  let deepest = 0;
++  for (const value of equity ?? []) {
++    if (!Number.isFinite(Number(value))) continue;
++    peak = Math.max(peak, Number(value));
++    if (peak > 0) deepest = Math.max(deepest, (peak - Number(value)) / peak);
++  }
++  return deepest;
++}
++
++/** Direction sign applied to a signal's return: long pays when the price rises. */
++export function cohortNetReturn(direction, entryClose, exitClose, costRate = LEDGER.costRate) {
++  return netReturn({ direction, entryClose, exitClose, costRate });
++}
++
++/**
++ * The mechanical verdict against the pre-registered ADR-0006 thresholds.
++ *
++ * `sessions` is the number of recorded ledger trading days. Nothing is adjustable here: a missed
++ * threshold is a fail, a missing IC is a fail (never a zero), and the kill clock reads 120.
++ *
++ * @param {{cohorts?: object, books?: object}} metrics The engine's raw ledger metrics.
++ * @param {{sessions: number, thresholds?: typeof SUCCESS_READ}} options
++ */
++export function successRead(metrics, { sessions, thresholds = SUCCESS_READ } = {}) {
++  const five = metrics?.cohorts?.[5] ?? {};
++  const longBook = metrics?.books?.long ?? {};
++  const value = (n) => (Number.isFinite(Number(n)) ? Number(n) : null);
++
++  const checks = [
++    { id: "cohorts", label: `Closed 5-day cohorts ≥ ${thresholds.minCohorts}`, pass: value(five.n) != null && value(five.n) >= thresholds.minCohorts, value: value(five.n) },
++    { id: "mean_excess", label: "Mean 5-day excess > 0 after costs", pass: value(five.mean_excess) != null && value(five.mean_excess) > 0, value: value(five.mean_excess) },
++    { id: "hit_rate", label: `Hit rate ≥ ${thresholds.minHit * 100}%`, pass: value(five.hit_rate) != null && value(five.hit_rate) >= thresholds.minHit, value: value(five.hit_rate) },
++    { id: "ic", label: `IC ≥ ${thresholds.minIc}`, pass: value(five.ic) != null && value(five.ic) >= thresholds.minIc, value: value(five.ic) },
++    { id: "portfolio", label: "Long book mean excess > 0", pass: value(longBook.mean_excess) != null && value(longBook.mean_excess) > 0, value: value(longBook.mean_excess) }
++  ];
++
++  const due = sessions >= thresholds.sessions;
++  const status = due ? (checks.every((check) => check.pass) ? "pass" : "fail") : "not_due";
++  return {
++    sessions,
++    status,
++    verdict: status === "pass" ? "keep" : status === "fail" ? "retire the thesis" : "too early to read",
++    kill: sessions >= thresholds.killSessions ? (status === "pass" ? "keep" : "kill") : "running",
++    due_in: Math.max(0, thresholds.sessions - sessions),
++    kill_in: Math.max(0, thresholds.killSessions - sessions),
++    checks,
++    thresholds: {
++      sessions: thresholds.sessions,
++      kill_sessions: thresholds.killSessions,
++      min_cohorts: thresholds.minCohorts,
++      min_hit_rate: thresholds.minHit,
++      min_ic: thresholds.minIc
++    }
++  };
++}
+diff --git a/src/retention.js b/src/retention.js
+new file mode 100644
+index 0000000..f698f43
+--- /dev/null
++++ b/src/retention.js
+@@ -0,0 +1,70 @@
++// Raw-XML retention. Raw filings age out after the retention window; the signal row, its
++// accession and its SEC URL are evidence of record and stay forever. A document still cited by an
++// open cohort or an open paper pick is never removed, however old it is.
++
++import { existsSync, unlinkSync } from "node:fs";
++import { RAW_DIR, RAW_RETENTION_DAYS } from "./config.js";
++
++const DAY_MS = 86_400_000;
++
++/**
++ * Delete stored raw XML older than the retention window, keeping every document an open ledger
++ * row still cites. Rows are marked `raw_pruned_at`; their `raw_path` stays for history.
++ *
++ * @param {import("node:sqlite").DatabaseSync} db
++ * @param {{now?:Date, rawDir?:string, retentionDays?:number, dryRun?:boolean}} options
++ * @returns {{pruned:number, kept:number, missing:number, retention_days:number}}
++ */
++export function pruneRawXml(db, {
++  now = new Date(),
++  rawDir = RAW_DIR,
++  retentionDays = RAW_RETENTION_DAYS,
++  dryRun = false
++} = {}) {
++  if (!rawDir) return { pruned: 0, kept: 0, missing: 0, retention_days: retentionDays };
++
++  const at = now.toISOString();
++  const cutoff = new Date(now.getTime() - retentionDays * DAY_MS).toISOString();
++  const candidates = db.prepare(`
++    SELECT s.raw_path AS path
++    FROM signals s
++    WHERE s.raw_path IS NOT NULL AND s.raw_pruned_at IS NULL
++    GROUP BY s.raw_path
++    HAVING MAX(s.observed_at) < ?
++      AND SUM((SELECT COUNT(*) FROM cohorts c WHERE c.signal_id = s.id AND c.state = 'open')) = 0
++      AND SUM((SELECT COUNT(*) FROM paper_positions p WHERE p.signal_id = s.id AND p.state = 'open')) = 0
++    ORDER BY s.raw_path`).all(cutoff).map((row) => row.path);
++
++  // A rejected or unparsed filing has raw XML too, but no signal to cite it. It ages out on its
++  // fetch time and never keeps a shared file alive through a signal path.
++  const inboxOnly = db.prepare(`
++    SELECT DISTINCT i.raw_path AS path FROM filings_inbox i
++    WHERE i.raw_path IS NOT NULL AND i.raw_pruned_at IS NULL AND i.fetched_at < ?
++      AND NOT EXISTS (SELECT 1 FROM signals s WHERE s.raw_path = i.raw_path)
++    ORDER BY i.raw_path`).all(cutoff).map((row) => row.path);
++
++  const markSignal = db.prepare("UPDATE signals SET raw_pruned_at = ? WHERE raw_path = ? AND raw_pruned_at IS NULL");
++  const markInbox = db.prepare("UPDATE filings_inbox SET raw_pruned_at = ? WHERE raw_path = ? AND raw_pruned_at IS NULL");
++  const total = db.prepare(`
++    SELECT COUNT(DISTINCT raw_path) AS n FROM signals
++    WHERE raw_path IS NOT NULL AND raw_pruned_at IS NULL`).get().n;
++  let pruned = 0;
++  let missing = 0;
++
++  for (const path of new Set([...candidates, ...inboxOnly])) {
++    if (!dryRun) {
++      try {
++        if (existsSync(path)) unlinkSync(path);
++        else missing++;
++      } catch (err) {
++        if (err.code === "ENOENT") missing++;
++        else continue; // a locked file is retried on the next pass
++      }
++      markSignal.run(at, path);
++      markInbox.run(at, path);
++    }
++    pruned++;
++  }
++
++  return { pruned, kept: Math.max(0, total - candidates.length), missing, retention_days: retentionDays };
++}
+diff --git a/src/run-daily.js b/src/run-daily.js
+new file mode 100644
+index 0000000..365479b
+--- /dev/null
++++ b/src/run-daily.js
+@@ -0,0 +1,309 @@
++// The nightly ingest job: cheap exit, bounded discovery, one store per accession, run record.
++//
++// `runDaily(db, { transport, now })` is the one seam the job suite drives. It is single-flight,
++// exits before any transport call on a weekend or exchange holiday, advances a per-issuer cursor
++// only after a filing is stored or rejected, and never wraps the whole run in one transaction —
++// storeFiling owns its own transaction and the cursor write joins it.
++
++import { mkdirSync, writeFileSync } from "node:fs";
++import { join } from "node:path";
++import {
++  INGEST_RESUME_COMMAND,
++  INGEST_STALE_RUN_MINUTES,
++  RAW_DIR,
++  SEC_THROTTLE_COOLDOWN_MINUTES
++} from "./config.js";
++import { transaction } from "./db.js";
++import { selectNewFilings } from "./discovery.js";
++import { recordDeletedFiling, storeFiling } from "./filings.js";
++import { runLedgerDay } from "./ledger-run.js";
++import { etDate, marketClosedReason } from "./market-calendar.js";
++import { priceLedgerDay } from "./prices.js";
++import { pruneRawXml } from "./retention.js";
++import {
++  advanceIngestCursor,
++  clearMetaValue,
++  dataMeta,
++  finishIngestRun,
++  getMetaValue,
++  inboxState,
++  ingestCursor,
++  ingestUniverse,
++  latestIngestRun,
++  setMetaValue,
++  startIngestRun
++} from "./repo.js";
++
++const tolerated = (status) => status === 403 || status === 404;
++// EDGAR's fair-access answers: 403 (no or rejected identity) and 429 (too fast). Both mean
++// "stop and come back later", unlike a 403 on one accession, which is a tolerated deletion.
++const throttledStatus = (status) => status === 403 || status === 429;
++
++function reportBase(runId, dryRun) {
++  return {
++    run_id: runId,
++    status: "ok",
++    dry_run: Boolean(dryRun),
++    skipped_reason: null,
++    issuers_polled: 0,
++    filings_fetched: 0,
++    fetch_planned: 0,
++    signals_stored: 0,
++    rejects: 0,
++    deletions: 0,
++    pruned_raw: 0,
++    throttled: false,
++    throttle_until: null,
++    resume_command: null,
++    would_fetch: [],
++    errors: []
++  };
++}
++
++/**
++ * Run one discovery pass.
++ *
++ * @param {import("node:sqlite").DatabaseSync} db
++ * @param {{transport: {submissions:Function, fetchAccession:Function}, now?: Date, dryRun?: boolean,
++ *          trigger?: string, rawDir?: string|null, log?: Function, staleMinutes?: number,
++ *          resume?: boolean}} options
++ */
++export async function runDaily(db, {
++  transport,
++  prices = null,
++  now = new Date(),
++  dryRun = false,
++  trigger = "manual",
++  rawDir = RAW_DIR,
++  log = () => {},
++  staleMinutes = INGEST_STALE_RUN_MINUTES,
++  resume = false
++} = {}) {
++  if (!transport) throw new Error("runDaily needs a transport.");
++
++  const at = now.toISOString();
++  const running = latestIngestRun(db);
++  if (running?.status === "running" && now.getTime() - Date.parse(running.started_at) <= staleMinutes * 60_000) {
++    log(`Ingest already running since ${running.started_at}; nothing to do.`);
++    return { ...reportBase(running.id, dryRun), status: "skipped", skipped_reason: "An ingest run is already running." };
++  }
++
++  // A persistent throttle puts the schedule on a cooldown. A scheduled night inside it exits
++  // before any network call; `pnpm ingest:resume` clears it and resumes now.
++  const cooldown = getMetaValue(db, "ingest_throttle_until");
++  if (resume) {
++    clearMetaValue(db, "ingest_throttle_until");
++  } else if (cooldown && Date.parse(cooldown) > now.getTime()) {
++    const report = {
++      ...reportBase(null, dryRun),
++      status: "skipped",
++      throttled: true,
++      throttle_until: cooldown,
++      resume_command: INGEST_RESUME_COMMAND
++    };
++    report.skipped_reason =
++      `Throttled by EDGAR until ${cooldown}. Wait for the cooldown, or resume now: ${INGEST_RESUME_COMMAND}`;
++    log(report.skipped_reason);
++    return report;
++  }
++
++  const runId = startIngestRun(db, { at, trigger, dryRun });
++  const report = reportBase(runId, dryRun);
++
++  const finish = (status, extra = {}) => {
++    const finishedAt = new Date().toISOString();
++    finishIngestRun(db, runId, {
++      at: finishedAt,
++      status,
++      issuersPolled: extra.issuersPolled ?? 0,
++      fetched: extra.fetched ?? 0,
++      stored: extra.stored ?? 0,
++      rejects: extra.rejects ?? 0,
++      error: extra.error ?? null
++    });
++    // Every payload's `as_of` dates the prices and scores the run left behind; a dry run wrote
++    // nothing, so it never moves it.
++    if (!dryRun) setMetaValue(db, "as_of", finishedAt);
++    report.status = status;
++    return report;
++  };
++
++  const skip = (reason) => {
++    log(reason);
++    report.skipped_reason = reason;
++    return finish("skipped", { error: reason });
++  };
++
++  /** Stop the discovery pass and arm the cooldown that the next scheduled run obeys. */
++  const markThrottled = () => {
++    if (report.throttled) return;
++    const until = new Date(now.getTime() + SEC_THROTTLE_COOLDOWN_MINUTES * 60_000).toISOString();
++    report.throttled = true;
++    report.throttle_until = until;
++    report.resume_command = INGEST_RESUME_COMMAND;
++    setMetaValue(db, "ingest_throttle_until", until);
++  };
++
++  const universe = ingestUniverse(db);
++  if (!universe.length) {
++    return skip("The universe is empty; run pnpm universe before the first ingest.");
++  }
++
++  const closed = marketClosedReason(now);
++  if (closed) return skip(`Market closed. ${closed.message} Nothing was fetched.`);
++
++  const documentUrl = (cik, accession, name) =>
++    `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${String(accession).replace(/-/g, "")}/${name ?? ""}`;
++
++  discovery: for (const issuer of universe) {
++    report.issuers_polled++;
++    let submissions;
++    try {
++      submissions = await transport.submissions(issuer.cik);
++    } catch (err) {
++      report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
++      if (throttledStatus(err.status)) {
++        markThrottled();
++        break discovery;
++      }
++      continue;
++    }
++
++    const { selected } = selectNewFilings(submissions, { cursor: ingestCursor(db, issuer.cik), now });
++
++    for (const candidate of selected) {
++      const known = inboxState(db, candidate.accession);
++      // A parsed accession is fetched again only when discovery offers it (a rewound cursor or the
++      // backfill), so a post-acceptance deletion is detectable; the row key makes that idempotent.
++      const refetchable = known === null || known === "fetched" || known === "parsed";
++      if (!refetchable) {
++        if (!dryRun) transaction(db, () => advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at }));
++        continue;
++      }
++
++      if (dryRun) {
++        report.would_fetch.push({
++          cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
++          form: candidate.form, accepted_at: candidate.acceptedAt
++        });
++        continue;
++      }
++
++      let document;
++      try {
++        document = await transport.fetchAccession(issuer.cik, candidate.accession);
++      } catch (err) {
++        // A 403 on one accession is a tolerated deletion; a 429 is EDGAR's throttle.
++        if (err.status === 429) {
++          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
++          markThrottled();
++          break discovery;
++        }
++        if (!tolerated(err.status)) {
++          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
++          break;
++        }
++        // Post-acceptance deletions happen; the accession keeps its evidence and leaves the index.
++        transaction(db, () => {
++          recordDeletedFiling(db, {
++            accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
++            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status,
++            ingestRunId: runId
++          });
++          advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
++        });
++        report.deletions++;
++        continue;
++      }
++
++      let rawPath = null;
++      if (rawDir) {
++        mkdirSync(rawDir, { recursive: true });
++        rawPath = join(rawDir, `${candidate.accession.replace(/[^0-9A-Za-z-]/g, "")}.xml`);
++        writeFileSync(rawPath, document.xml ?? "");
++      }
++
++      let outcome;
++      try {
++        outcome = transaction(db, () => {
++          const stored = storeFiling(db, {
++            accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
++            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at,
++            rawXml: document.xml, rawPath,
++            sourceUrl: document.url ?? documentUrl(issuer.cik, candidate.accession, document.name),
++            rawDocumentName: document.name, ingestRunId: runId
++          });
++          advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
++          return stored;
++        });
++      } catch (err) {
++        report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
++        break;
++      }
++
++      report.filings_fetched++;
++      if (outcome.state === "rejected") report.rejects++;
++      else report.signals_stored += outcome.row_keys.length;
++    }
++  }
++
++  report.fetch_planned = report.would_fetch.length;
++
++  // The ledger runs after discovery so a filing accepted tonight is in tonight's snapshot, and
++  // after the price stage so the day's closes exist. Its entry fills always use the *next* close,
++  // so a fresh pick can never be filled on the day it was made. A ledger failure is a partial run,
++  // never a lost ingest.
++  if (!dryRun && dataMeta(db).demo === false) {
++    const day = etDate(now);
++    try {
++      if (prices) {
++        report.prices = await priceLedgerDay(db, { transport: prices, day, now });
++      }
++      report.ledger = transaction(db, () => runLedgerDay(db, { day, now, log }));
++      if (report.ledger.corrections) log(`Ledger corrections appended: ${report.ledger.corrections}.`);
++    } catch (err) {
++      report.errors.push({ cik: "ledger", ticker: null, message: `Ledger day failed: ${err.message}` });
++    }
++  }
++
++  // Raw XML ages out after the retention window, but only once no open pick or cohort cites it.
++  // A retention failure is reported and never counted as an issuer failure.
++  if (!dryRun && dataMeta(db).demo === false) {
++    try {
++      report.pruned_raw = pruneRawXml(db, { now, rawDir }).pruned;
++      if (report.pruned_raw) log(`Pruned ${report.pruned_raw} raw XML document(s) past retention.`);
++    } catch (err) {
++      report.errors.push({ cik: "retention", ticker: null, message: `Raw XML prune failed: ${err.message}` });
++    }
++  }
++
++  // A ledger failure is reported but never counted as an issuer failure: the ingest itself may
++  // still have been complete. A throttle is always a failed run, even when earlier issuers
++  // succeeded, because discovery did not finish; the cursors that did advance stay advanced.
++  const issuerErrors = report.errors
++    .filter((error) => error.cik !== "ledger" && error.cik !== "retention").length;
++  const failed = issuerErrors > 0 && issuerErrors === report.issuers_polled;
++  const detail = report.errors
++    .map((e) => `${e.ticker ?? "issuer"} (${e.cik}): ${e.message}`)
++    .join("; ");
++  const errorText = report.throttled
++    ? `Throttled by EDGAR. ${detail ? `${detail}. ` : ""}Resume after the cooldown with: ${INGEST_RESUME_COMMAND}`
++    : detail || null;
++  const status = report.throttled ? "failed" : report.errors.length ? (failed ? "failed" : "partial") : "ok";
++  log(
++    dryRun
++      ? `Dry run: ${report.fetch_planned} filing(s) would be fetched and stored across ${report.issuers_polled} issuer(s).`
++      : `Ingest ${status}: ${report.issuers_polled} issuer(s) polled, ${report.filings_fetched} fetched, ` +
++        `${report.signals_stored} signal(s) stored, ${report.rejects} rejected, ${report.deletions} tolerated deletion(s).`
++  );
++  if (report.throttled) {
++    log(`EDGAR throttled the pass. Wait ${SEC_THROTTLE_COOLDOWN_MINUTES} minutes, then resume: ${INGEST_RESUME_COMMAND}`);
++  }
++  return finish(status, {
++    issuersPolled: report.issuers_polled,
++    fetched: dryRun ? 0 : report.filings_fetched,
++    stored: report.signals_stored,
++    rejects: report.rejects,
++    error: errorText?.slice(0, 2000) ?? null
++  });
++}

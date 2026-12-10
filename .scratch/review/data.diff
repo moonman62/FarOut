@@ -1,0 +1,2673 @@
+diff --git a/src/filings.js b/src/filings.js
+new file mode 100644
+index 0000000..beef9ab
+--- /dev/null
++++ b/src/filings.js
+@@ -0,0 +1,379 @@
++// Filing inbox and store. Every fetched accession is recorded exactly once with its parse state;
++// a parse failure is a typed rejection, never a crash. Signals are written through repo.ingestSignal
++// so a rerun is idempotent. Ticket 04 calls storeFiling from discovery; ticket 05 extends it with
++// amendment supersession and 403/404 deletion tolerance.
++
++import { ownerActorId, parseForm4 } from "./form4.js";
++import {
++  accessionAlertDays, accessionOwnerCiks, accessionRowContent, amendmentCandidates, inboxRow, ingestSignal,
++  markAccessionDeleted, rawClose, recentSameDirectionSignals, supersedeAccession, updateSignalDerived
++} from "./repo.js";
++import { recordWatchedAlert, refreshWatchedAlert } from "./alerts.js";
++import { transaction } from "./db.js";
++import { AIX2, ALERT_MIN_STRENGTH } from "./config.js";
++import { etDate } from "./market-calendar.js";
++import { deriveStrength, inferCrowding, isPriced } from "./scoring.js";
++
++const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
++
++const DOCUMENT_BASE = "https://www.sec.gov/Archives/edgar/data";
++
++function directoryUrl(cik, accession) {
++  return `${DOCUMENT_BASE}/${Number(cik)}/${String(accession).replace(/-/g, "")}/`;
++}
++
++/**
++ * Keep the issuer row alive without clobbering a priced row a universe refresh or ticket 06 wrote.
++ * A zero-price stub is not truth: it follows the newest filing's CIK, so ticker reuse does not
++ * leave the desk pointing at the old issuer. Ticket 06 fills the prices and market cap in.
++ */
++function ensureIssuer(db, { ticker, name, cik }) {
++  db.prepare(`
++    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
++      price, price_5d_ago, description)
++    VALUES(?, ?, 'Unknown', 'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
++    ON CONFLICT(ticker) DO UPDATE SET
++      cik = excluded.cik,
++      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
++    WHERE issuers.market_cap = 0`)
++    .run(ticker, name || ticker, cik);
++}
++
++/** One actor per reporting-owner CIK; role and issuer stay on the signal and the role table. */
++function ensureActor(db, owner, issuerCik, issuerName, at) {
++  const id = ownerActorId(owner);
++  db.prepare(`
++    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
++    VALUES(?, ?, 'insider', ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live Form 4.')
++    ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
++    .run(id, owner.name, owner.role, issuerName ?? null);
++
++  if (owner.cik) {
++    db.prepare(`
++      INSERT INTO actor_roles(actor_cik, issuer_cik, role, first_seen_at, last_seen_at)
++      VALUES(?, ?, ?, ?, ?)
++      ON CONFLICT(actor_cik, issuer_cik, role) DO UPDATE SET last_seen_at = excluded.last_seen_at`)
++      .run(owner.cik, padCik(issuerCik), owner.role, at, at);
++  }
++  return id;
++}
++
++/** Every owner is retained; the parser links only the first (lead) owner to its signal. */
++function ensureActors(db, owners, issuerCik, issuerName, at) {
++  for (const owner of owners) ensureActor(db, owner, issuerCik, issuerName, at);
++}
++
++function upsertInbox(db, filing, state, extra = {}) {
++  const fetchedAt = filing.fetchedAt;
++  db.prepare(`
++    INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
++      reject_reason, note, raw_path, document_url, period_of_report, original_submission_date,
++      deleted_at, amendment_of)
++    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
++    ON CONFLICT(accession) DO UPDATE SET
++      cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
++      form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
++      state = CASE
++        WHEN excluded.state = 'parsed' AND filings_inbox.superseded_by IS NOT NULL
++        THEN 'superseded' ELSE excluded.state END,
++      reject_reason = excluded.reject_reason, note = excluded.note,
++      raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
++      raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE filings_inbox.raw_pruned_at END,
++      document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
++      period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
++      original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
++      deleted_at = excluded.deleted_at,
++      amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
++    .run(
++      filing.accession.trim(), padCik(filing.cik), filing.ticker ?? null, filing.formType ?? "4",
++      filing.filedAt ?? null, fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
++      filing.rawPath ?? null, filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession),
++      extra.periodOfReport ?? null, extra.originalSubmissionDate ?? null, extra.deletedAt ?? null,
++      extra.amendmentOf ?? null
++    );
++}
++
++const sameOwnerSet = (a, b) => a.size > 0 && a.size === b.size && [...a].every((cik) => b.has(cik));
++
++const rowSignature = (row) => `${row.table}|${row.kind}|${row.informed_at}|${row.shares}`;
++
++/**
++ * Supersede the filings a 4/A restates. Candidates must agree on issuer, period, owner set and
++ * original submission date, and share at least one row; every candidate (including earlier
++ * amendments in the chain) is retained and points at the newest document. Rows the amendment no
++ * longer carries are withdrawn simply by not being repeated.
++ *
++ * @returns {{original:string|null, restated:number, withdrawn:number, superseder:string|null}|null}
++ */
++function applyAmendment(db, { accession, document, signals, filedAt, at }) {
++  const owners = new Set(document.owners.map((owner) => owner.cik).filter(Boolean));
++  const candidates = amendmentCandidates(db, {
++    cik: padCik(document.issuerCik),
++    periodOfReport: document.periodOfReport,
++    originalSubmissionDate: document.dateOfOriginalSubmission,
++    excludeAccession: accession
++  }).filter((candidate) => sameOwnerSet(accessionOwnerCiks(db, candidate.accession), owners));
++  if (!candidates.length) return null;
++
++  const amended = new Set(signals.map(rowSignature));
++  const rows = new Map(candidates.map((candidate) => [candidate.accession, accessionRowContent(db, candidate.accession)]));
++  if (!candidates.some((candidate) => rows.get(candidate.accession).some((row) => amended.has(rowSignature(row))))) return null;
++
++  let original = null;
++  let restated = 0;
++  let withdrawn = 0;
++  for (const candidate of candidates) {
++    const candidateRows = rows.get(candidate.accession);
++    const matched = candidateRows.filter((row) => amended.has(rowSignature(row))).length;
++    restated += matched;
++    withdrawn += candidateRows.length - matched;
++    original ??= candidate.accession;
++    supersedeAccession(db, {
++      accession: candidate.accession,
++      supersededBy: accession,
++      note: `Superseded by ${accession}: ${matched} row(s) restated, ${candidateRows.length - matched} withdrawn.`,
++      at
++    });
++  }
++
++  // A refetch of an older 4/A after a newer one already landed must not put its rows back.
++  const newer = candidates
++    .filter((candidate) => candidate.form_type === "4/A" && Date.parse(candidate.filed_at) > Date.parse(filedAt ?? ""))
++    .at(-1);
++  return { original, restated, withdrawn, superseder: newer?.accession ?? null };
++}
++
++/**
++ * Finish the derived strength, crowding and cluster once the store can see the issuer's recent
++ * filings. A purchase that becomes the third same-direction filing inside five trading days is a
++ * `cluster_buy` floored at 4; the earlier rows of the cluster are refreshed too, so the result does
++ * not depend on arrival order. Crowding uses the 30-day same-direction filing count.
++ */
++function applyClusterAndCrowding(db, ticker, group, leadRole) {
++  const byDirection = new Map();
++  const refreshedPeers = [];
++  for (const signal of group) {
++    if (!byDirection.has(signal.direction)) byDirection.set(signal.direction, []);
++    byDirection.get(signal.direction).push(signal);
++  }
++
++  for (const [direction, rows] of byDirection) {
++    const latest = rows.map((s) => s.observed_at).filter(Boolean).sort().at(-1);
++    if (!latest) continue;
++    const sinceDay = new Date(Date.parse(latest) - AIX2.repeatWindowDays * 86_400_000).toISOString().slice(0, 10);
++    const peers = recentSameDirectionSignals(db, { ticker, direction, sinceDay });
++    const pool = [...peers, ...rows];
++    const repeats = new Set(pool.filter(isPriced).map((row) => row.accession ?? row.row_key)).size;
++
++    for (const row of pool) {
++      const fresh = rows.includes(row);
++      const derived = deriveStrength(row, { role: fresh ? leadRole : row.actor_role, peers: pool });
++      const crowding = inferCrowding({ driftRatio: 0, repeatFilings: repeats });
++      const title = clusterTitle(row.title, derived.kind);
++      if (fresh) {
++        row.strength = derived.strength;
++        row.kind = derived.kind;
++        row.crowding = crowding;
++        row.title = title;
++      } else {
++        updateSignalDerived(db, row.row_key, { strength: derived.strength, kind: derived.kind, crowding, title });
++        // A peer raised to qualifying strength by this filing needs its own day's alert too.
++        if (derived.strength >= ALERT_MIN_STRENGTH) refreshedPeers.push(row);
++      }
++    }
++  }
++  return refreshedPeers;
++}
++
++function clusterTitle(title, kind) {
++  if (kind !== "cluster_buy" || !title) return title;
++  return title.replace(/open-market purchase/, "cluster purchase");
++}
++
++/**
++ * Record one fetched filing and, when it parses, its signals.
++ *
++ * @param {import("node:sqlite").DatabaseSync} db
++ * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
++ *          fetchedAt:string, rawXml:string|null, rawPath?:string, sourceUrl?:string,
++ *          rawDocumentName?:string, ingestRunId?:number|null}} filing
++ * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
++ *           amendment_of:string|null}}
++ */
++export function storeFiling(db, filing) {
++  return transaction(db, () => {
++    const accession = String(filing.accession ?? "").trim();
++    if (!accession) throw new Error("storeFiling needs an accession.");
++    if (!filing.fetchedAt) throw new Error("storeFiling needs a fetchedAt timestamp.");
++
++    const parsed = parseForm4(filing.rawXml, {
++      accession,
++      acceptanceAt: filing.filedAt,
++      issuerCik: filing.cik,
++      ticker: filing.ticker,
++      rawPath: filing.rawPath,
++      sourceUrl: filing.sourceUrl,
++      rawDocumentName: filing.rawDocumentName
++    });
++
++    const base = { ...filing, accession };
++    const existing = inboxRow(db, accession);
++    // A 4/A replaces the rows it restates; the original and any earlier amendment stay as history.
++    const supersession = parsed.ok && parsed.filing.documentType === "4/A"
++      ? applyAmendment(db, {
++        accession, document: parsed.filing, signals: parsed.signals, filedAt: filing.filedAt, at: filing.fetchedAt
++      })
++      : null;
++    const superseder = supersession?.superseder ?? existing?.superseded_by ?? null;
++    const amendmentNote = supersession
++      ? `Amends ${supersession.original}: ${supersession.restated} row(s) restated, ${supersession.withdrawn} withdrawn.`
++      : null;
++
++    upsertInbox(db, base, parsed.ok ? "parsed" : "rejected", {
++      rejectReason: parsed.ok ? null : parsed.rejection.message,
++      note: parsed.ok
++        ? [parsed.warnings.map((w) => w.message).join(" "), amendmentNote].filter(Boolean).join(" ") || null
++        : null,
++      amendmentOf: supersession?.original ?? null,
++      periodOfReport: parsed.ok ? parsed.filing.periodOfReport : null,
++      originalSubmissionDate: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
++    });
++
++    if (!parsed.ok) {
++      return { state: "rejected", rejection: parsed.rejection, warnings: [], row_keys: [], amendment_of: null };
++    }
++
++    const { filing: document, signals } = parsed;
++    for (const signal of signals) {
++      signal.superseded_by = superseder;
++      signal.withdrawn_at = null;
++      signal.ingest_run_id = filing.ingestRunId ?? null;
++      signal.calibration = filing.calibration ? 1 : 0;
++      signal.calibration_run = filing.calibrationRun ?? null;
++      // The lead owner's role at filing time, so calibration keeps the role the filing carried
++      // even after the actor is seen later in another role.
++      signal.actor_role = document.owners[0].role;
++    }
++    ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
++    ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
++
++    const leadRole = document.owners[0].role;
++    for (const signal of signals) {
++      // parseForm4's serialized owner ids match ensureActor's ids; only the lead is linked.
++      signal.actor_id = ownerActorId(document.owners[0]);
++      // A P/S row may omit its reported price. Use the transaction day's cached raw close and
++      // leave the fallback flag set rather than inventing a value when the bar is absent.
++      if (signal.price_usd == null && signal.shares != null) {
++        const close = rawClose(db, signal.ticker, signal.informed_at);
++        if (close != null) {
++          signal.price_usd = close;
++          signal.price_at_disclosure = close;
++          signal.value_usd = signal.shares * close;
++        }
++      }
++      // The parser could not see other filings; finish the derivation with the resolved value.
++      signal.strength = deriveStrength(signal, { role: leadRole }).strength;
++    }
++
++    const refreshedPeers = applyClusterAndCrowding(db, document.ticker, signals, leadRole);
++    for (const signal of signals) ingestSignal(db, signal);
++
++    // Alert after supersession and after the rows exist: the count reads the stored index, so an
++    // amendment replaces its original instead of adding to it, and a rerun updates one row.
++    const amends = supersession?.original ?? null;
++    for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
++      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends, runId: filing.ingestRunId ?? null });
++    }
++    // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
++    for (const peer of refreshedPeers) {
++      if (peer.observed_at) {
++        recordWatchedAlert(db, {
++          ticker: document.ticker,
++          day: etDate(new Date(peer.observed_at)),
++          at: filing.fetchedAt,
++          runId: filing.ingestRunId ?? null
++        });
++      }
++    }
++
++    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(document.ticker, accession);
++    return {
++      state: "parsed",
++      rejection: null,
++      warnings: parsed.warnings,
++      row_keys: signals.map((s) => s.row_key),
++      amendment_of: supersession?.original ?? null
++    };
++  });
++}
++
++/**
++ * A previously accepted accession now answers 403/404. Keep the inbox evidence, date the deletion
++ * and withdraw the accession's rows from the index; a run never fails on this.
++ */
++export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null }) {
++  return transaction(db, () => {
++    const trimmed = String(accession ?? "").trim();
++    if (!trimmed) throw new Error("recordDeletedFiling needs an accession.");
++    if (!fetchedAt) throw new Error("recordDeletedFiling needs a fetchedAt timestamp.");
++    const note = `HTTP ${status} on re-fetch (tolerated post-acceptance deletion).`;
++    upsertInbox(db, { accession: trimmed, cik, ticker, formType, filedAt, fetchedAt }, "deleted", {
++      note,
++      deletedAt: fetchedAt
++    });
++    const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt });
++    // No new alert for a deletion; an alert already standing for that day is recounted so the
++    // withdrawn rows leave its body too.
++    for (const pair of accessionAlertDays(db, trimmed)) {
++      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt, runId: ingestRunId });
++    }
++    return { state: "deleted", withdrawn };
++  });
++}
++
++function mapInbox(row) {
++  return {
++    id: row.id,
++    accession: row.accession,
++    cik: row.cik,
++    ticker: row.ticker,
++    form_type: row.form_type,
++    filed_at: row.filed_at,
++    fetched_at: row.fetched_at,
++    state: row.state,
++    reject_reason: row.reject_reason,
++    note: row.note,
++    raw_path: row.raw_path,
++    raw_pruned_at: row.raw_pruned_at ?? null,
++    amendment_of: row.amendment_of,
++    original_submission_date: row.original_submission_date ?? null,
++    superseded_by: row.superseded_by,
++    deleted_at: row.deleted_at ?? null,
++    provenance_url: row.document_url ?? directoryUrl(row.cik, row.accession)
++  };
++}
++
++export function listFilings(db, { state, ticker, limit = 50, offset = 0 } = {}) {
++  const where = [];
++  const params = [];
++  if (state) { where.push("state = ?"); params.push(state); }
++  if (ticker) { where.push("ticker = ?"); params.push(String(ticker).toUpperCase()); }
++  return db.prepare(`
++    SELECT * FROM filings_inbox ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
++    ORDER BY fetched_at DESC, id DESC LIMIT ? OFFSET ?`)
++    .all(...params, limit, offset)
++    .map(mapInbox);
++}
++
++export function filingCounts(db) {
++  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
++  for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
++    if (row.state in counts) counts[row.state] = row.n;
++  }
++  return counts;
++}
++
++export function getFiling(db, accession) {
++  const row = db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession);
++  return row ? mapInbox(row) : null;
++}
+diff --git a/src/form4.js b/src/form4.js
+new file mode 100644
+index 0000000..1f6b2df
+--- /dev/null
++++ b/src/form4.js
+@@ -0,0 +1,422 @@
++// Pure Form 4 XML -> signal rows or a typed rejection. No I/O, no database, no network.
++//
++// Rules come from ADR-0005 and docs/research/live-form4-feasibility.md: only the non-derivative
++// table, only codes P and S, one row per (accession, table, row_index), every reporting owner kept
++// with the first as lead actor, 10b5-1 sales mapped to plan_exit, lateness flagged but never dropped.
++// Parsing is deliberately permissive about schema drift: aff10b5One and transactionTimeliness are
++// absent before the 2023 schema and are tolerated.
++
++import { deriveStrength, inferCrowding } from "./scoring.js";
++
++/** The XSD transaction-code picklist, verbatim. Codes outside it are unknown, not merely unsupported. */
++export const TRANSACTION_CODES = new Set("ACDEFGHIJLMOP S UWXZ".replace(/ /g, "").split(""));
++
++/** Open-market codes. Everything else waits. */
++export const SUPPORTED_CODES = new Set(["P", "S"]);
++
++/** Table name recorded on every signal row. */
++export const TABLE = "non_derivative";
++
++const REASONS = {
++  missing_accession: "The context carries no accession.",
++  absent_xml: "The filing has no raw XML document.",
++  malformed_xml: "The raw XML could not be parsed.",
++  not_form4: "The document is not a Form 4 or 4/A.",
++  missing_issuer: "The filing names no issuer CIK.",
++  missing_symbol: "The filing names no trading symbol and the context supplies none.",
++  missing_owners: "The filing names no reporting owner.",
++  malformed_row: "A non-derivative transaction row is incomplete.",
++  unknown_code: "A non-derivative row carries an unknown transaction code.",
++  no_supported_rows: "No non-derivative P or S transaction rows."
++};
++
++function slug(value) {
++  return String(value ?? "unknown").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "unknown";
++}
++
++/** One actor id per reporting owner; CIK wins so identity follows the person across issuers. */
++export function ownerActorId(owner) {
++  return `owner:${owner.cik || slug(owner.name)}`;
++}
++
++function reject(code, message, detail = {}) {
++  const base = message ?? REASONS[code] ?? code;
++  return { ok: false, rejection: { code, message: `${base} ${detail.suffix ?? ""}`.trim(), ...detail } };
++}
++
++/* ------------------------------------------------------------------ XML */
++
++class XmlError extends Error {}
++
++/** Strip the SGML wrapper when a full submission .txt was fetched instead of the raw XML. */
++export function extractXmlDocument(text) {
++  const start = text.indexOf("<XML>");
++  const end = text.lastIndexOf("</XML>");
++  if (start >= 0 && end > start) return text.slice(start + 5, end);
++  return text;
++}
++
++const NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
++
++function decodeEntities(value) {
++  return value.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (whole, body) => {
++    if (body[0] === "#") {
++      const code = body[1] === "x" || body[1] === "X" ? Number.parseInt(body.slice(2), 16) : Number.parseInt(body.slice(1), 10);
++      return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
++    }
++    return NAMED_ENTITIES[body] ?? whole;
++  });
++}
++
++const NAME_START = /[A-Za-z_:]/;
++const NAME_PART = /[A-Za-z0-9_:.\-]/;
++
++/**
++ * Parse XML into an element tree: { name, attrs, children } where children are elements or strings.
++ * Small and strict enough to reject the malformed shapes we care about (unclosed, mismatched,
++ * trailing junk, attribute-less sloppiness), with no dependency.
++ */
++export function parseXml(text) {
++  const document = { name: "#document", attrs: {}, children: [] };
++  const stack = [document];
++  let i = 0;
++
++  const fail = (what) => {
++    throw new XmlError(`${what} at offset ${i}`);
++  };
++  const top = () => stack[stack.length - 1];
++
++  while (i < text.length) {
++    const ch = text[i];
++    if (ch !== "<") {
++      const end = text.indexOf("<", i);
++      const slice = text.slice(i, end < 0 ? text.length : end);
++      const value = decodeEntities(slice);
++      if (value) top().children.push(value);
++      i = end < 0 ? text.length : end;
++      continue;
++    }
++
++    if (text.startsWith("<!--", i)) {
++      const end = text.indexOf("-->", i + 4);
++      if (end < 0) fail("unclosed comment");
++      i = end + 3;
++      continue;
++    }
++    if (text.startsWith("<![CDATA[", i)) {
++      const end = text.indexOf("]]>", i + 9);
++      if (end < 0) fail("unclosed CDATA");
++      top().children.push(text.slice(i + 9, end));
++      i = end + 3;
++      continue;
++    }
++    if (text.startsWith("<?", i)) {
++      const end = text.indexOf("?>", i + 2);
++      if (end < 0) fail("unclosed processing instruction");
++      i = end + 2;
++      continue;
++    }
++    if (text.startsWith("<!", i)) {
++      const end = text.indexOf(">", i + 2);
++      if (end < 0) fail("unclosed declaration");
++      i = end + 1;
++      continue;
++    }
++
++    // Find the tag end, honouring quoted attribute values that may contain ">".
++    let end = i + 1;
++    let quote = null;
++    for (; end < text.length; end++) {
++      const c = text[end];
++      if (quote) { if (c === quote) quote = null; continue; }
++      if (c === '"' || c === "'") { quote = c; continue; }
++      if (c === ">") break;
++    }
++    if (end >= text.length) fail("unclosed tag");
++
++    const raw = text.slice(i + 1, end).trim();
++    if (!raw) fail("empty tag");
++    i = end + 1;
++
++    if (raw[0] === "/") {
++      const name = raw.slice(1).trim();
++      if (!name) fail("empty closing tag");
++      if (stack.length === 1) fail(`stray closing tag </${name}>`);
++      if (top().name !== name) fail(`mismatched closing tag </${name}>, expected </${top().name}>`);
++      stack.pop();
++      continue;
++    }
++
++    let cursor = 0;
++    if (!NAME_START.test(raw[cursor] ?? "")) fail("invalid element name");
++    while (cursor < raw.length && NAME_PART.test(raw[cursor])) cursor++;
++    const name = raw.slice(0, cursor);
++    const attrs = {};
++    let selfClosing = false;
++
++    while (cursor < raw.length) {
++      while (/\s/.test(raw[cursor] ?? "")) cursor++;
++      if (cursor >= raw.length) break;
++      if (raw[cursor] === "/") { selfClosing = true; cursor++; break; }
++      if (!NAME_START.test(raw[cursor])) fail(`invalid attribute in <${name}>`);
++      let nameEnd = cursor;
++      while (nameEnd < raw.length && NAME_PART.test(raw[nameEnd])) nameEnd++;
++      const attrName = raw.slice(cursor, nameEnd);
++      cursor = nameEnd;
++      while (/\s/.test(raw[cursor] ?? "")) cursor++;
++      if (raw[cursor] !== "=") fail(`attribute ${attrName} has no value`);
++      cursor++;
++      while (/\s/.test(raw[cursor] ?? "")) cursor++;
++      const quoteChar = raw[cursor];
++      if (quoteChar !== '"' && quoteChar !== "'") fail(`attribute ${attrName} is unquoted`);
++      cursor++;
++      const valueEnd = raw.indexOf(quoteChar, cursor);
++      if (valueEnd < 0) fail(`attribute ${attrName} is unterminated`);
++      attrs[attrName] = decodeEntities(raw.slice(cursor, valueEnd));
++      cursor = valueEnd + 1;
++    }
++
++    const node = { name, attrs, children: [] };
++    top().children.push(node);
++    if (!selfClosing) stack.push(node);
++  }
++
++  if (stack.length > 1) throw new XmlError(`unclosed element <${top().name}>`);
++  const roots = document.children.filter((child) => typeof child !== "string" || child.trim());
++  if (roots.length !== 1 || typeof roots[0] === "string") throw new XmlError("expected exactly one root element");
++  return roots[0];
++}
++
++const elements = (node) => (node?.children ?? []).filter((child) => typeof child === "object");
++const child = (node, name) => elements(node).find((c) => c.name === name) ?? null;
++const children = (node, name) => elements(node).filter((c) => c.name === name);
++
++function textOf(node) {
++  if (!node) return "";
++  return node.children.filter((c) => typeof c === "string").join("").replace(/\s+/g, " ").trim();
++}
++
++function pathValue(node, ...steps) {
++  let cursor = node;
++  for (const step of steps) cursor = child(cursor, step);
++  return textOf(cursor);
++}
++
++function truthy(value) {
++  const v = String(value ?? "").trim().toLowerCase();
++  return v === "1" || v === "true" || v === "yes";
++}
++
++/* --------------------------------------------------------------- filing */
++
++function readOwners(root) {
++  return children(root, "reportingOwner").map((node) => {
++    const rel = child(node, "reportingOwnerRelationship") ?? { children: [] };
++    const title = pathValue(rel, "officerTitle");
++    const other = pathValue(rel, "otherText");
++    let role = "owner";
++    if (truthy(pathValue(rel, "isOfficer"))) role = title || "officer";
++    else if (truthy(pathValue(rel, "isDirector"))) role = "director";
++    else if (truthy(pathValue(rel, "isTenPercentOwner"))) role = "ten_percent_owner";
++    else if (truthy(pathValue(rel, "isOther"))) role = other || "other";
++    return {
++      cik: (pathValue(node, "reportingOwnerId", "rptOwnerCik") || "").padStart(10, "0").slice(-10) || null,
++      name: pathValue(node, "reportingOwnerId", "rptOwnerName") || "Unnamed owner",
++      role,
++      title
++    };
++  });
++}
++
++function readRows(root) {
++  const table = child(root, "nonDerivativeTable");
++  const rows = children(table, "nonDerivativeTransaction");
++  return rows.map((row, rowIndex) => ({
++    rowIndex,
++    code: pathValue(row, "transactionCoding", "transactionCode").toUpperCase(),
++    date: pathValue(row, "transactionDate", "value"),
++    shares: numeric(pathValue(row, "transactionAmounts", "transactionShares", "value")),
++    price: numeric(pathValue(row, "transactionAmounts", "transactionPricePerShare", "value")),
++    acquiredDisposed: pathValue(row, "transactionAmounts", "transactionAcquiredDisposedCode", "value").toUpperCase(),
++    sharesAfter: numeric(pathValue(row, "postTransactionAmounts", "sharesOwnedFollowingTransaction", "value")),
++    directOrIndirect: pathValue(row, "ownershipNature", "directOrIndirectOwnership", "value"),
++    nature: pathValue(row, "ownershipNature", "natureOfOwnership", "value"),
++    timeliness: pathValue(row, "transactionTimeliness", "value").toUpperCase() || null,
++    security: pathValue(row, "securityTitle", "value")
++  }));
++}
++
++function numeric(raw) {
++  if (raw === "" || raw == null) return null;
++  const n = Number(String(raw).replace(/,/g, ""));
++  return Number.isFinite(n) ? n : null;
++}
++
++/** Weekdays from one date (exclusive) to another (inclusive); holidays are not modelled. */
++function businessDaysBetween(fromDate, toInstant) {
++  const from = Date.parse(`${fromDate}T00:00:00Z`);
++  const to = Date.parse(`${String(toInstant).slice(0, 10)}T00:00:00Z`);
++  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return 0;
++  let days = 0;
++  for (let at = from + 86_400_000; at <= to; at += 86_400_000) {
++    const weekday = new Date(at).getUTCDay();
++    if (weekday !== 0 && weekday !== 6) days++;
++  }
++  return days;
++}
++
++function described(owner) {
++  return owner.role === "owner" ? owner.name : `${owner.name} (${owner.role})`;
++}
++
++function filingUrl(context, issuerCik, accession) {
++  if (context.sourceUrl) return context.sourceUrl;
++  const cik = String(Number(issuerCik));
++  return `https://www.sec.gov/Archives/edgar/data/${cik}/${String(accession).replace(/-/g, "")}/${context.rawDocumentName ?? "form4.xml"}`;
++}
++
++/**
++ * Parse one filing.
++ *
++ * @param {string|null} xml Raw Form 4 XML (or null when the document is absent).
++ * @param {{accession:string, acceptanceAt:string, issuerCik?:string, ticker?:string,
++ *          rawPath?:string, sourceUrl?:string, rawDocumentName?:string}} context
++ * @returns {{ok:true, filing:object, signals:object[], warnings:object[]}
++ *          |{ok:false, rejection:{code:string, message:string}}}
++ */
++export function parseForm4(xml, context) {
++  const accession = String(context?.accession ?? "").trim();
++  if (!accession) return reject("missing_accession");
++
++  if (xml == null || !String(xml).trim()) return reject("absent_xml");
++
++  let root;
++  try {
++    root = parseXml(extractXmlDocument(String(xml)));
++  } catch (err) {
++    return reject("malformed_xml", null, { suffix: `${err.message}.` });
++  }
++
++  if (root.name !== "ownershipDocument") return reject("not_form4", null, { suffix: `Root is <${root.name}>.` });
++
++  const documentType = textOf(child(root, "documentType"));
++  if (documentType !== "4" && documentType !== "4/A") {
++    return reject("not_form4", null, { suffix: `documentType is "${documentType || "empty"}".` });
++  }
++
++  const issuerCik = pathValue(root, "issuer", "issuerCik") || context.issuerCik || null;
++  if (!issuerCik) return reject("missing_issuer");
++
++  const symbol = (pathValue(root, "issuer", "issuerTradingSymbol") || "").toUpperCase();
++  const ticker = (symbol === "N/A" ? "" : symbol) || (context.ticker || "").toUpperCase();
++  if (!ticker) return reject("missing_symbol");
++
++  const owners = readOwners(root);
++  if (!owners.length) return reject("missing_owners");
++
++  const planFlag = truthy(textOf(child(root, "aff10b5One")));
++  const rows = readRows(root);
++  const warnings = [];
++
++  const signals = [];
++  for (const row of rows) {
++    if (!TRANSACTION_CODES.has(row.code)) {
++      warnings.push({ code: "unknown_code", row_index: row.rowIndex, message: `Unknown transaction code "${row.code || "empty"}" on non-derivative row ${row.rowIndex}.` });
++      continue;
++    }
++    if (!SUPPORTED_CODES.has(row.code)) continue;
++
++    if (!row.date) return reject("malformed_row", null, { suffix: `Row ${row.rowIndex} has no transaction date.` });
++    if (row.shares == null) return reject("malformed_row", null, { suffix: `Row ${row.rowIndex} has no share count.` });
++
++    const isSale = row.code === "S";
++    // Form 4 is due before the end of the second business day after the trade. An absent or empty
++    // timeliness element still counts as late when the gap says so (feasibility §6.6), and the
++    // flag is recorded so the signal can say it; lateness never drops a row.
++    const late = row.timeliness === "L"
++      || (row.timeliness == null && context.acceptanceAt && businessDaysBetween(row.date, context.acceptanceAt) > 2);
++    const timeliness = late ? "L" : null;
++    const kind = isSale ? (planFlag ? "plan_exit" : "open_market_sell") : "open_market_buy";
++    const [lead, ...others] = owners;
++    const rowKey = `${accession}|${TABLE}|${row.rowIndex}`;
++    // A reported price is nullable; the target price stays 0 so the store can fall back to the
++    // day's cached close and flag it. Strength is derived here (value tier + role + sale + plan),
++    // never authored; the store adds the cluster it alone can see across filings.
++    const price = row.price ?? 0;
++    const valueUsd = row.price != null ? row.shares * row.price : null;
++    const derived = deriveStrength(
++      { kind, direction: isSale ? "bearish" : "bullish", value_usd: valueUsd, shares: row.shares, price_usd: row.price, price_at_disclosure: price, plan_flag: planFlag ? 1 : 0, observed_at: context.acceptanceAt },
++      { role: lead.role }
++    );
++    const detailParts = [
++      `${described(lead)} ${isSale ? "sold" : "bought"} ${row.shares} ${ticker} shares${row.price != null ? ` at $${row.price}` : " at an unreported price"} on ${row.date}.`,
++      `Holding after: ${row.sharesAfter ?? "unreported"} shares, ${row.directOrIndirect === "I" ? "indirect" : "direct"}.`
++    ];
++    if (row.nature) detailParts.push(`Nature: ${row.nature}.`);
++    if (others.length) detailParts.push(`Joint with ${others.map(described).join(", ")}.`);
++    if (planFlag && isSale) detailParts.push("Made under a Rule 10b5-1 trading plan.");
++    if (late) detailParts.push("Filed late.");
++
++    signals.push({
++      external_id: rowKey,
++      row_key: rowKey,
++      ticker,
++      actor_id: ownerActorId(lead),
++      lens: "insiders",
++      kind,
++      direction: isSale ? "bearish" : "bullish",
++      title: `${lead.name} ${kind === "plan_exit" ? "10b5-1 plan sale" : isSale ? "open-market sale" : "open-market purchase"}`,
++      detail: detailParts.join(" "),
++      strength: derived.strength,
++      informed_at: row.date,
++      observed_at: context.acceptanceAt,
++      source_kind: "sec_form4",
++      source_ref: `Form ${documentType} ${accession} ${TABLE}[${row.rowIndex}]`,
++      source_url: filingUrl(context, issuerCik, accession),
++      excerpt: `${row.security || "Security"}: ${row.shares} shares ${row.acquiredDisposed === "A" ? "acquired" : "disposed"}${row.price != null ? ` at $${row.price}` : ""}; owners: ${owners.map(described).join(", ")}.`,
++      provenance_quality: 1,
++      crowding: inferCrowding({ driftRatio: 0, repeatFilings: 1 }),
++      price_at_disclosure: price,
++      // The transaction value ticket 07 scores. A null price keeps the target price honest; the
++      // store falls back to that day's cached close and sets price_fallback.
++      shares: row.shares,
++      price_usd: row.price,
++      value_usd: valueUsd,
++      price_fallback: row.price == null ? 1 : 0,
++      cluster_key: null,
++      status: "open",
++      source: "live",
++      as_of: context.acceptanceAt ?? null,
++      superseded_by: null,
++      withdrawn_at: null,
++      co_owner_json: JSON.stringify(others.map((o) => ({ cik: o.cik, name: o.name, role: o.role }))),
++      accession,
++      table: TABLE,
++      row_index: row.rowIndex,
++      document_type: documentType,
++      plan_flag: planFlag ? 1 : 0,
++      timeliness,
++      raw_path: context.rawPath ?? null
++    });
++  }
++
++  if (!signals.length) {
++    if (warnings.length) return reject("unknown_code", null, { suffix: warnings.map((w) => w.message).join(" ") });
++    return reject("no_supported_rows", null, { suffix: `${rows.length} non-derivative row(s), none P or S.` });
++  }
++
++  const filing = {
++    accession,
++    documentType,
++    periodOfReport: textOf(child(root, "periodOfReport")) || null,
++    dateOfOriginalSubmission: textOf(child(root, "dateOfOriginalSubmission")) || null,
++    issuerCik: issuerCik.padStart(10, "0").slice(-10),
++    issuerName: pathValue(root, "issuer", "issuerName") || "",
++    ticker,
++    planFlag,
++    owners,
++    rows: rows.length
++  };
++
++  return { ok: true, filing, signals, warnings };
++}
+diff --git a/src/repo.js b/src/repo.js
+index 215181c..5e0d689 100644
+--- a/src/repo.js
++++ b/src/repo.js
+@@ -1,6 +1,7 @@
+ // All SQL lives here. Routes never compose SQL.
+ 
+-import { clamp } from "./scoring.js";
++import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
++import { clamp, entryPrice, isPriced } from "./scoring.js";
+ 
+ const mapIssuer = (r) => ({
+   ticker: r.ticker, name: r.name, sector: r.sector, industry: r.industry, cik: r.cik,
+@@ -21,20 +22,42 @@ const mapSignal = (r) => ({
+   source_ref: r.source_ref, source_url: r.source_url, excerpt: r.excerpt,
+   provenance_quality: r.provenance_quality, crowding: r.crowding,
+   price_at_disclosure: r.price_at_disclosure, cluster_key: r.cluster_key, status: r.status,
++  source: r.source ?? "demo", as_of: r.as_of ?? null,
++  demo: (r.source ?? "demo") === "demo",
++  superseded_by: r.superseded_by ?? null, withdrawn_at: r.withdrawn_at ?? null, row_key: r.row_key ?? null,
++  co_owner_json: r.co_owner_json ?? "[]", co_owners: JSON.parse(r.co_owner_json || "[]"),
++  accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
++  document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
++  timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
++  shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
++  price_fallback: Boolean(r.price_fallback),
++  ingest_run_id: r.ingest_run_id ?? null,
++  raw_pruned_at: r.raw_pruned_at ?? null,
++  calibration: Boolean(r.calibration),
++  calibration_run: r.calibration_run ?? null,
++  entry_price: entryPrice(r),
++  raw_entry_price: entryPrice(r),
++  priced: isPriced({ ...r, source: r.source ?? "demo" }),
+   lag_days: r.informed_at && r.observed_at
+     ? Math.max(0, Math.round((Date.parse(r.observed_at) - Date.parse(r.informed_at)) / 86_400_000))
+     : 0,
+   actor: r.actor_name ? {
+-    id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role,
++    id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role_now ?? r.actor_role,
+     org: r.actor_org, alpha: r.actor_alpha
+   } : null
+ });
+ 
+ const SIGNAL_SELECT = `
+-  SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role,
++  SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role_now,
+          a.org AS actor_org, a.alpha AS actor_alpha
+   FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
+ 
++/**
++ * The index a score or ledger build may read: a row a later document replaced, or that a
++ * post-acceptance deletion withdrew, stays in history but never counts twice.
++ */
++export const CURRENT_SIGNAL = "s.superseded_by IS NULL AND s.withdrawn_at IS NULL";
++
+ export function getMetaValue(db, key) {
+   return db.prepare("SELECT value FROM meta WHERE key = ?").get(key)?.value ?? null;
+ }
+@@ -43,6 +66,21 @@ export function setMetaValue(db, key, value) {
+   db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+ }
+ 
++export function clearMetaValue(db, key) {
++  db.prepare("DELETE FROM meta WHERE key = ?").run(key);
++}
++
++/** Every response's provenance comes from the selected database, never a constant. */
++export function dataMeta(db) {
++  const demo = (getMetaValue(db, "demo") ?? "true") === "true";
++  return {
++    demo,
++    source: getMetaValue(db, "source") ?? (demo ? "demo" : "live"),
++    as_of: getMetaValue(db, "as_of") || null,
++    methodology_version: getMetaValue(db, "methodology_version") ?? (demo ? METHODOLOGY_VERSION : LIVE_METHODOLOGY_VERSION)
++  };
++}
++
+ export function countIssuers(db) {
+   return db.prepare("SELECT COUNT(*) AS n FROM issuers").get().n;
+ }
+@@ -57,28 +95,71 @@ export function listIssuers(db, { q, sector, limit = 50, offset = 0 } = {}) {
+   if (q) { where.push("(ticker LIKE ? OR name LIKE ?)"); params.push(`%${q}%`, `%${q}%`); }
+   if (sector) { where.push("sector = ?"); params.push(sector); }
+   const sql = `SELECT * FROM issuers ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ticker LIMIT ? OFFSET ?`;
+-  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map(mapIssuer);
++  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map((row) => withPriceNow(db, mapIssuer(row)));
+ }
+ 
+ export function getIssuer(db, ticker) {
+   const row = db.prepare("SELECT * FROM issuers WHERE ticker = ?").get(String(ticker).toUpperCase());
+-  return row ? mapIssuer(row) : null;
++  return row ? withPriceNow(db, mapIssuer(row)) : null;
+ }
+ 
+ export function allIssuers(db) {
+-  return db.prepare("SELECT * FROM issuers ORDER BY ticker").all().map(mapIssuer);
++  return db.prepare("SELECT * FROM issuers ORDER BY ticker").all().map((row) => withPriceNow(db, mapIssuer(row)));
++}
++
++/** Latest cached close, or null when the name has never printed one. */
++export function latestClose(db, ticker, onOrBefore = null) {
++  const symbol = String(ticker).toUpperCase();
++  const row = onOrBefore
++    ? db.prepare("SELECT close FROM price_bars WHERE ticker = ? AND d <= ? ORDER BY d DESC LIMIT 1").get(symbol, onOrBefore)
++    : db.prepare("SELECT close FROM price_bars WHERE ticker = ? ORDER BY d DESC LIMIT 1").get(symbol);
++  return row?.close ?? null;
++}
++
++/**
++ * A live issuer row keeps its price at 0; the current close comes from the cache. Demo rows keep
++ * their authored price. `price_now` is what scoring reads, so drift works on both desks.
++ */
++function withPriceNow(db, issuer) {
++  if (!issuer) return issuer;
++  return { ...issuer, price_now: issuer.price > 0 ? issuer.price : latestClose(db, issuer.ticker) ?? 0 };
++}
++
++/**
++ * Split-adjust the disclosure prices of a live row so drift compares today's close with a
++ * like-for-like price. The stored share count and value are already split-invariant, so only the
++ * prices move; `raw_entry_price` keeps the reported figure for value derivation.
++ */
++function withAdjustedPrices(db, signal) {
++  if (!signal || signal.source !== "live" || !signal.informed_at) return signal;
++  const today = new Date().toISOString().slice(0, 10);
++  if (signal.informed_at.slice(0, 10) >= today) return signal;
++  const factor = splitFactor(db, signal.ticker, signal.informed_at.slice(0, 10), today);
++  if (factor === 1) return signal;
++  // A 2:1 split multiplies the split factor by 2; the pre-split price in today's units is / 2.
++  const adjust = (value) => (value == null ? value : value / factor);
++  return {
++    ...signal,
++    price_at_disclosure: adjust(signal.price_at_disclosure),
++    price_usd: adjust(signal.price_usd),
++    entry_price: adjust(signal.entry_price),
++    split_factor: factor
++  };
+ }
+ 
+ export function priceHistory(db, ticker, days = 60) {
+   return db.prepare("SELECT d, close FROM price_points WHERE ticker = ? ORDER BY d DESC LIMIT ?").all(String(ticker).toUpperCase(), days).reverse();
+ }
+ 
+-export function signalsForIssuer(db, ticker) {
+-  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase()).map(mapSignal);
++export function signalsForIssuer(db, ticker, { currentOnly = true } = {}) {
++  const where = currentOnly ? `AND ${CURRENT_SIGNAL}` : "";
++  return db.prepare(`${SIGNAL_SELECT} WHERE s.ticker = ? ${where} ORDER BY s.observed_at DESC, s.id DESC`).all(String(ticker).toUpperCase())
++    .map((r) => withAdjustedPrices(db, mapSignal(r)));
+ }
+ 
+ export function allSignals(db) {
+-  return db.prepare(`${SIGNAL_SELECT} ORDER BY s.observed_at DESC, s.id DESC`).all().map(mapSignal);
++  return db.prepare(`${SIGNAL_SELECT} WHERE ${CURRENT_SIGNAL} ORDER BY s.observed_at DESC, s.id DESC`).all()
++    .map((r) => withAdjustedPrices(db, mapSignal(r)));
+ }
+ 
+ export function issuerSignalGroups(db) {
+@@ -89,7 +170,7 @@ export function issuerSignalGroups(db) {
+ }
+ 
+ export function filterSignals(db, { lens, kind, direction, ticker, since, min_strength, limit = 50, offset = 0 }) {
+-  const where = [];
++  const where = [CURRENT_SIGNAL];
+   const params = [];
+   if (lens) { where.push("s.lens = ?"); params.push(lens); }
+   if (kind) { where.push("s.kind = ?"); params.push(kind); }
+@@ -98,12 +179,13 @@ export function filterSignals(db, { lens, kind, direction, ticker, since, min_st
+   if (since) { where.push("s.observed_at >= ?"); params.push(since); }
+   if (min_strength) { where.push("s.strength >= ?"); params.push(Number(min_strength)); }
+   const sql = `${SIGNAL_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY s.observed_at DESC, s.id DESC LIMIT ? OFFSET ?`;
+-  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map(mapSignal);
++  return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset)
++    .map((r) => withAdjustedPrices(db, mapSignal(r)));
+ }
+ 
+ export function getSignal(db, id) {
+   const row = db.prepare(`${SIGNAL_SELECT} WHERE s.id = ?`).get(id);
+-  return row ? mapSignal(row) : null;
++  return row ? withAdjustedPrices(db, mapSignal(row)) : null;
+ }
+ 
+ export function listActors(db, { kind, sort = "alpha", limit = 50, offset = 0 } = {}) {
+@@ -124,6 +206,80 @@ export function getActor(db, id) {
+   return { ...mapActor(row), signals };
+ }
+ 
++/**
++ * Per-actor 20-day closed cohort evidence: one row per cohort with its `hit`. Cohorts carry the
++ * signal link and the direction-signed excess return; `outcomes.hit` wins when the ledger wrote one.
++ */
++export function actorEvidence(db) {
++  const rows = db.prepare(`
++    SELECT s.actor_id AS actor_id, c.id AS cohort_id,
++           MAX(COALESCE(o.hit, CASE WHEN c.excess_return > 0 THEN 1 ELSE 0 END)) AS hit
++    FROM cohorts c
++    JOIN signals s ON s.id = c.signal_id
++    LEFT JOIN outcomes o ON o.cohort_id = c.id AND o.horizon_days = 20
++    WHERE c.horizon_days = 20 AND c.state = 'closed' AND s.actor_id IS NOT NULL
++      AND (o.hit IS NOT NULL OR c.excess_return IS NOT NULL)
++    GROUP BY c.id`).all();
++  const map = new Map();
++  for (const row of rows) {
++    const entry = map.get(row.actor_id) ?? { n: 0, hits: 0 };
++    entry.n += 1;
++    if (row.hit) entry.hits += 1;
++    map.set(row.actor_id, entry);
++  }
++  return map;
++}
++
++/** Actors with their cohort evidence attached, ready for posterior alpha. */
++export function actorsWithEvidence(db, options = {}) {
++  const evidence = actorEvidence(db);
++  return listActors(db, options).map((actor) => {
++    const row = evidence.get(actor.id);
++    return { ...actor, cohort_n: row?.n ?? 0, cohort_hits: row?.hits ?? 0 };
++  });
++}
++
++/**
++ * Live signals of one direction on one ticker since a day, with the actor role joined. The store
++ * uses this to derive cluster and repeat evidence it cannot see from a single filing.
++ */
++export function recentSameDirectionSignals(db, { ticker, direction, sinceDay, excludeRowKey = null }) {
++  return db.prepare(`
++    SELECT s.id, s.row_key, s.accession, s.kind, s.direction, s.observed_at, s.value_usd, s.shares,
++           s.price_usd, s.price_at_disclosure, s.price_fallback, s.plan_flag, s.provenance_quality,
++           s.source, s.title, s.strength, COALESCE(s.actor_role, a.role) AS actor_role
++    FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
++    WHERE s.ticker = ? AND s.direction = ? AND s.source = 'live' AND s.observed_at >= ?
++      AND ${CURRENT_SIGNAL}
++      AND (? IS NULL OR s.row_key <> ?)
++    ORDER BY s.observed_at DESC`)
++    .all(String(ticker).toUpperCase(), direction, sinceDay, excludeRowKey, excludeRowKey);
++}
++
++/** Refresh the derived columns of a row a later filing changed the evidence for. */
++export function updateSignalDerived(db, rowKey, { strength, kind, crowding, title = null }) {
++  db.prepare("UPDATE signals SET strength = ?, kind = ?, crowding = ?, title = COALESCE(?, title) WHERE row_key = ?")
++    .run(strength, kind, crowding, title, rowKey);
++}
++
++/** Unpriced days recorded for an issuer; a brief states them rather than hiding the outage. */
++export function countUnpricedDays(db, ticker) {
++  return db.prepare("SELECT COUNT(*) AS n FROM price_unpriced_days WHERE ticker = ?")
++    .get(String(ticker).toUpperCase()).n;
++}
++
++/** Distinct actors on the issuer's current live rows whose 20-day cohort evidence is under `floor`. */
++export function actorsBelowCohortFloor(db, ticker, floor) {
++  return db.prepare(`
++    SELECT COUNT(*) AS n FROM (
++      SELECT s.actor_id FROM signals s
++      WHERE s.ticker = ? AND s.source = 'live' AND s.actor_id IS NOT NULL AND ${CURRENT_SIGNAL}
++      GROUP BY s.actor_id
++      HAVING (SELECT COUNT(*) FROM cohorts c JOIN signals x ON x.id = c.signal_id
++              WHERE x.actor_id = s.actor_id AND c.horizon_days = 20 AND c.state = 'closed') < ?
++    )`).get(String(ticker).toUpperCase(), floor).n;
++}
++
+ export function listNotes(db, ticker) {
+   return db.prepare("SELECT * FROM notes WHERE ticker = ? ORDER BY created_at DESC").all(String(ticker).toUpperCase());
+ }
+@@ -155,14 +311,151 @@ export function removeWatch(db, ticker) {
+   return db.prepare("DELETE FROM watchlist WHERE ticker = ?").run(String(ticker).toUpperCase()).changes > 0;
+ }
+ 
++// --- Ingest universe. Tickers are data; CIK is the key. ---
++
++export function upsertUniverse(db, { cik, ticker, name, exchange, source }, at) {
++  db.prepare(`
++    INSERT INTO universe(cik, ticker, name, exchange, source, added_at, refreshed_at, delisted_at)
++    VALUES(?,?,?,?,?,?,?,NULL)
++    ON CONFLICT(cik) DO UPDATE SET
++      ticker = excluded.ticker,
++      name = excluded.name,
++      exchange = excluded.exchange,
++      refreshed_at = excluded.refreshed_at,
++      delisted_at = NULL,
++      source = CASE WHEN universe.source = 'committed' THEN 'committed' ELSE excluded.source END`)
++    .run(cik, ticker, name, exchange, source, at, at);
++}
++
++export function activeUniverse(db) {
++  return db.prepare("SELECT cik, ticker, name FROM universe WHERE delisted_at IS NULL ORDER BY ticker").all();
++}
++
++/** The only rows a price or discovery pass should touch. */
++export function universeForPricing(db) {
++  return activeUniverse(db);
++}
++
++export function universeByTicker(db, ticker) {
++  return db.prepare("SELECT * FROM universe WHERE ticker = ? AND delisted_at IS NULL").get(String(ticker).toUpperCase()) ?? null;
++}
++
++export function universeCounts(db) {
++  const row = db.prepare(`SELECT COUNT(*) AS total,
++    COALESCE(SUM(delisted_at IS NULL), 0) AS active,
++    COALESCE(SUM(delisted_at IS NOT NULL), 0) AS delisted FROM universe`).get();
++  return { total: row.total, active: row.active, delisted: row.delisted };
++}
++
++export function delistUniverseNotIn(db, ciks, at) {
++  const keep = new Set(ciks);
++  const gone = db.prepare("SELECT cik, ticker FROM universe WHERE delisted_at IS NULL ORDER BY ticker")
++    .all().filter((row) => !keep.has(row.cik));
++  if (!gone.length) return gone;
++  const marks = gone.map(() => "?").join(",");
++  db.prepare(`UPDATE universe SET delisted_at = ? WHERE delisted_at IS NULL AND cik IN (${marks})`)
++    .run(at, ...gone.map((row) => row.cik));
++  return gone;
++}
++
++export function watchlistTickers(db) {
++  return db.prepare("SELECT ticker FROM watchlist ORDER BY ticker").all().map((row) => row.ticker);
++}
++
+ export function addAlert(db, { ticker, signal_id, level, title, body, created_at }) {
+   return db.prepare("INSERT INTO alerts(ticker, signal_id, level, title, body, created_at) VALUES(?,?,?,?,?,?)")
+     .run(ticker, signal_id, level, title, body, created_at).lastInsertRowid;
+ }
+ 
++/**
++ * Insert the one alert a (ticker, day) may have, or update that row in place. The partial unique
++ * index is the guard, so a rerun that reaches this again can only ever touch the same row.
++ */
++export function insertAlert(db, alert) {
++  return db.prepare(`
++    INSERT INTO alerts(ticker, signal_id, level, title, body, created_at, day, count, source_url, amends_accession, run_id)
++    VALUES(?,?,?,?,?,?,?,?,?,?,?)
++    ON CONFLICT(ticker, day) WHERE day IS NOT NULL DO UPDATE SET
++      signal_id = excluded.signal_id, level = excluded.level, title = excluded.title,
++      body = excluded.body, count = excluded.count, source_url = excluded.source_url,
++      amends_accession = COALESCE(excluded.amends_accession, alerts.amends_accession),
++      run_id = COALESCE(excluded.run_id, alerts.run_id)`)
++    .run(
++      alert.ticker, alert.signal_id ?? null, alert.level, alert.title, alert.body,
++      alert.created_at, alert.day, alert.count, alert.source_url ?? null, alert.amends_accession ?? null,
++      alert.run_id ?? null
++    ).lastInsertRowid;
++}
++
++const ALERT_UPDATABLE = new Set([
++  "signal_id", "level", "title", "body", "count", "source_url", "amends_accession", "read_at", "run_id"
++]);
++
++export function updateAlert(db, id, fields) {
++  const columns = Object.keys(fields).filter((column) => ALERT_UPDATABLE.has(column));
++  if (!columns.length) return 0;
++  const assignments = columns.map((column) => `${column} = ?`).join(", ");
++  return db.prepare(`UPDATE alerts SET ${assignments} WHERE id = ?`)
++    .run(...columns.map((column) => fields[column]), id).changes;
++}
++
++export function alertForDay(db, ticker, day) {
++  return db.prepare("SELECT * FROM alerts WHERE ticker = ? AND day = ?").get(String(ticker).toUpperCase(), day) ?? null;
++}
++
++/**
++ * Current, high-strength live rows across the UTC dates an ET day can overlap. Calibration backfill
++ * rows are excluded: they are prior evidence, not a forward alert day.
++ */
++export function liveQualifyingSignals(db, ticker, days, minStrength) {
++  const marks = days.map(() => "?").join(",");
++  return db.prepare(`
++    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at
++    FROM signals s
++    WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
++      AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
++      AND s.calibration = 0
++    ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
++    .all(String(ticker).toUpperCase(), ...days, minStrength);
++}
++
++/** The ticker/observed-instant pairs an accession contributed rows to, for a deletion recount. */
++export function accessionAlertDays(db, accession) {
++  return db.prepare(`
++    SELECT DISTINCT ticker, observed_at FROM signals
++    WHERE accession = ? AND source = 'live'`).all(accession);
++}
++
++const mapAlert = (row) => {
++  const dossier = `#/issuer/${encodeURIComponent(row.ticker)}`;
++  return {
++    id: row.id,
++    ticker: row.ticker,
++    signal_id: row.signal_id,
++    level: row.level,
++    title: row.title,
++    body: row.body,
++    created_at: row.created_at,
++    read_at: row.read_at,
++    day: row.day ?? (row.created_at ? String(row.created_at).slice(0, 10) : null),
++    count: row.count ?? 1,
++    source_url: row.source_url ?? null,
++    amends_accession: row.amends_accession ?? null,
++    run_id: row.run_id ?? null,
++    dossier_url: dossier
++  };
++};
++
+ export function listAlerts(db, { unread_only = false, limit = 50 } = {}) {
+   const where = unread_only ? "WHERE read_at IS NULL" : "";
+-  return db.prepare(`SELECT * FROM alerts ${where} ORDER BY created_at DESC LIMIT ?`).all(clamp(limit, 1, 100));
++  return db.prepare(`SELECT * FROM alerts ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
++    .all(clamp(limit, 1, 100))
++    .map(mapAlert);
++}
++
++/** The number behind the bell dot, independent of the page size the list returned. */
++export function unreadAlertCount(db) {
++  return db.prepare("SELECT COUNT(*) AS n FROM alerts WHERE read_at IS NULL").get().n;
+ }
+ 
+ export function markAlertsRead(db, { ids, all = false, at }) {
+@@ -185,15 +478,908 @@ export function ingestSignal(db, signal) {
+   db.prepare(`
+     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
+       informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
+-      crowding, price_at_disclosure, cluster_key, status)
+-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
++      crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
++      co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
++      shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
++      ingest_run_id, raw_pruned_at)
++    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+     ON CONFLICT(external_id) DO UPDATE SET
+       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
+-      crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure`)
++      crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
++      shares = excluded.shares, price_usd = excluded.price_usd,
++      value_usd = excluded.value_usd, price_fallback = excluded.price_fallback,
++      superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at,
++      raw_path = COALESCE(excluded.raw_path, signals.raw_path),
++      raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
++      ingest_run_id = COALESCE(excluded.ingest_run_id, signals.ingest_run_id),
++      calibration = MAX(signals.calibration, excluded.calibration),
++      calibration_run = COALESCE(excluded.calibration_run, signals.calibration_run),
++      actor_role = COALESCE(excluded.actor_role, signals.actor_role)`)
+     .run(
+       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
+       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
+       signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url, signal.excerpt,
+-      signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null
++      signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null,
++      signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null,
++      signal.withdrawn_at ?? null, signal.row_key ?? null,
++      signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
++      signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
++      signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
++      signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
++      signal.calibration ? 1 : 0, signal.calibration_run ?? null, signal.actor_role ?? null,
++      signal.ingest_run_id ?? null, signal.raw_pruned_at ?? null
+     );
+ }
++
++/* ----------------------------------------------------------------- ingest */
++
++/**
++ * The issuer set a discovery pass may poll: the active universe plus watched names, including a
++ * watched name that has since delisted. CIK is the key, so a ticker appears once.
++ */
++export function ingestUniverse(db) {
++  return db.prepare(`
++    SELECT u.cik, u.ticker, u.name FROM universe u
++    WHERE u.delisted_at IS NULL OR u.ticker IN (SELECT ticker FROM watchlist)
++    ORDER BY u.ticker`).all();
++}
++
++export function ingestCursor(db, cik) {
++  return db.prepare("SELECT * FROM ingest_cursors WHERE cik = ?").get(String(cik)) ?? null;
++}
++
++/** Advance the cursor forward only; a late older acceptance never winds it back. */
++export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
++  db.prepare(`
++    INSERT INTO ingest_cursors(cik, last_accession, last_acceptance_at, updated_at)
++    VALUES(?,?,?,?)
++    ON CONFLICT(cik) DO UPDATE SET
++      last_accession = CASE
++        WHEN ingest_cursors.last_acceptance_at IS NULL OR excluded.last_acceptance_at >= ingest_cursors.last_acceptance_at
++        THEN excluded.last_accession ELSE ingest_cursors.last_accession END,
++      last_acceptance_at = MAX(COALESCE(ingest_cursors.last_acceptance_at, excluded.last_acceptance_at), excluded.last_acceptance_at),
++      updated_at = excluded.updated_at`)
++    .run(String(cik), accession, acceptedAt, at);
++}
++
++export function inboxState(db, accession) {
++  return db.prepare("SELECT state FROM filings_inbox WHERE accession = ?").get(accession)?.state ?? null;
++}
++
++export function inboxRow(db, accession) {
++  return db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession) ?? null;
++}
++
++/**
++ * Re-open one rejected filing for a retry and rewind its issuer's cursor to the catch-up floor.
++ * The next run rediscovery must offer the accession again, which the seven-day window bounds.
++ * Returns the row that was reopened, or null when it was not a rejection.
++ */
++export function retryRejectedFiling(db, accession, { at, note }) {
++  const row = inboxRow(db, accession);
++  if (!row || row.state !== "rejected") return null;
++  db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE accession = ?")
++    .run(note, accession);
++  db.prepare("DELETE FROM ingest_cursors WHERE cik = ?").run(row.cik);
++  return { ...row, retried_at: at };
++}
++
++/* --------------------------------------------------------------- amendments */
++
++/**
++ * The filings a 4/A may supersede: same issuer, period, owner set and original submission date.
++ * A chain of earlier 4/As is included so a second amendment never leaves the first one counting.
++ */
++export function amendmentCandidates(db, { cik, periodOfReport, originalSubmissionDate, excludeAccession }) {
++  if (!periodOfReport || !originalSubmissionDate) return [];
++  const date = String(originalSubmissionDate).slice(0, 10);
++  return db.prepare(`
++    SELECT f.accession, f.form_type, f.filed_at FROM filings_inbox f
++    WHERE f.cik = ? AND f.accession <> ? AND f.period_of_report = ?
++      AND f.state IN ('parsed','superseded','deleted')
++      AND ((f.form_type = '4' AND substr(f.filed_at, 1, 10) = ?)
++        OR (f.form_type = '4/A' AND f.original_submission_date = ?))
++    ORDER BY f.filed_at, f.accession`).all(String(cik), excludeAccession, periodOfReport, date, date);
++}
++
++/** The reporting-owner CIK set recorded on an accession's rows; the lead actor ids are padded. */
++export function accessionOwnerCiks(db, accession) {
++  const owners = new Set();
++  for (const row of db.prepare("SELECT actor_id, co_owner_json FROM signals WHERE accession = ?").all(accession)) {
++    if (row.actor_id?.startsWith("owner:")) owners.add(row.actor_id.slice("owner:".length));
++    for (const co of JSON.parse(row.co_owner_json || "[]")) if (co?.cik) owners.add(co.cik);
++  }
++  return owners;
++}
++
++/** Row content used to tell a restated row from a withdrawn one; accession and index may shift. */
++export function accessionRowContent(db, accession) {
++  return db.prepare(`SELECT "table", kind, informed_at, shares FROM signals WHERE accession = ? ORDER BY row_index`).all(accession);
++}
++
++export function supersedeAccession(db, { accession, supersededBy, note, at }) {
++  const changed = db.prepare(`
++    UPDATE signals SET superseded_by = ?, withdrawn_at = NULL
++    WHERE accession = ? AND COALESCE(superseded_by, '') <> ?`)
++    .run(supersededBy, accession, supersededBy).changes;
++  db.prepare(`
++    UPDATE filings_inbox SET state = 'superseded', superseded_by = ?, reject_reason = NULL,
++      note = COALESCE(?, note), deleted_at = NULL
++    WHERE accession = ?`).run(supersededBy, note ?? null, accession);
++  return changed;
++}
++
++/** A tolerated post-acceptance deletion: the accession stays visible, its rows leave the index. */
++export function markAccessionDeleted(db, { accession, note, at }) {
++  const withdrawn = db.prepare(`
++    UPDATE signals SET withdrawn_at = ?
++    WHERE accession = ? AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(at, accession).changes;
++  db.prepare(`
++    UPDATE filings_inbox SET state = 'deleted', reject_reason = NULL, note = ?,
++      deleted_at = ?
++    WHERE accession = ?`).run(note, at, accession);
++  return withdrawn;
++}
++
++const mapRun = (row) => ({
++  id: row.id,
++  started_at: row.started_at,
++  finished_at: row.finished_at,
++  status: row.status,
++  trigger: row.trigger,
++  dry_run: Boolean(row.dry_run),
++  issuers_polled: row.issuers_polled,
++  filings_fetched: row.filings_fetched,
++  signals_stored: row.signals_stored,
++  rejects: row.rejects,
++  error: row.error
++});
++
++export function startIngestRun(db, { at, trigger, dryRun = false }) {
++  return db.prepare("INSERT INTO ingest_runs(started_at, status, trigger, dry_run) VALUES(?, 'running', ?, ?)")
++    .run(at, trigger, dryRun ? 1 : 0).lastInsertRowid;
++}
++
++export function finishIngestRun(db, id, { at, status, issuersPolled = 0, fetched = 0, stored = 0, rejects = 0, error = null }) {
++  db.prepare(`
++    UPDATE ingest_runs SET finished_at = ?, status = ?, issuers_polled = ?, filings_fetched = ?,
++      signals_stored = ?, rejects = ?, error = ? WHERE id = ?`)
++    .run(at, status, issuersPolled, fetched, stored, rejects, error, id);
++}
++
++export function latestIngestRun(db, statuses = null) {
++  const row = statuses?.length
++    ? db.prepare(`SELECT * FROM ingest_runs WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY started_at DESC, id DESC LIMIT 1`).get(...statuses)
++    : db.prepare("SELECT * FROM ingest_runs ORDER BY started_at DESC, id DESC LIMIT 1").get();
++  return row ? mapRun(row) : null;
++}
++
++/**
++ * The newest ingest run that stored a current live row for this ticker. A brief cites this so an
++ * agent can date the evidence to a run and see whether that run finished cleanly.
++ */
++export function latestRunForTicker(db, ticker) {
++  const row = db.prepare(`
++    SELECT r.id, r.status, r.started_at, r.finished_at, r.error
++    FROM signals s JOIN ingest_runs r ON r.id = s.ingest_run_id
++    WHERE s.ticker = ? AND s.source = 'live'
++    ORDER BY r.started_at DESC, r.id DESC LIMIT 1`).get(String(ticker).toUpperCase());
++  return row ?? null;
++}
++
++export function recentIngestErrors(db, limit = 5) {  return db.prepare(`
++    SELECT id, started_at, finished_at, status, error FROM ingest_runs
++    WHERE error IS NOT NULL AND status IN ('partial','failed') AND COALESCE(dry_run, 0) = 0
++    ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 50));
++}
++
++export function ingestRunCounts(db) {
++  const counts = { running: 0, ok: 0, partial: 0, failed: 0, skipped: 0 };
++  for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM ingest_runs GROUP BY status").all()) {
++    if (row.status in counts) counts[row.status] = row.n;
++  }
++  return counts;
++}
++
++export function countLiveSignals(db) {
++  return db.prepare("SELECT COUNT(*) AS n FROM signals WHERE source = 'live'").get().n;
++}
++
++/* ------------------------------------------------------------- backfill */
++
++/**
++ * The issuer set a calibration backfill walks: every resolved universe row, active or delisted.
++ * Including delisted names is the point; the nightly pass alone sees only the active file.
++ */
++export function backfillUniverse(db) {
++  return db.prepare("SELECT cik, ticker, name, delisted_at FROM universe ORDER BY ticker").all();
++}
++
++export function backfillProgress(db, cik) {
++  return db.prepare("SELECT * FROM backfill_progress WHERE cik = ?").get(String(cik)) ?? null;
++}
++
++export function startBackfillIssuer(db, cik, at) {
++  db.prepare(`
++    INSERT INTO backfill_progress(cik, started_at, updated_at) VALUES(?,?,?)
++    ON CONFLICT(cik) DO UPDATE SET started_at = COALESCE(backfill_progress.started_at, excluded.started_at),
++      updated_at = excluded.updated_at, finished_at = NULL`)
++    .run(String(cik), at, at);
++}
++
++/** Record a completed page and its counters; this is the resume point. */
++export function advanceBackfillPage(db, cik, { at, seen = 0, fetched = 0, stored = 0, rejects = 0, deletions = 0 }) {
++  db.prepare(`
++    UPDATE backfill_progress SET pages_done = pages_done + 1,
++      filings_seen = filings_seen + ?, filings_fetched = filings_fetched + ?,
++      signals_stored = signals_stored + ?, rejects = rejects + ?, deletions = deletions + ?,
++      updated_at = ? WHERE cik = ?`)
++    .run(seen, fetched, stored, rejects, deletions, at, String(cik));
++}
++
++export function finishBackfillIssuer(db, cik, at) {
++  db.prepare("UPDATE backfill_progress SET finished_at = ?, updated_at = ? WHERE cik = ?")
++    .run(at, at, String(cik));
++}
++
++export function resetBackfillProgress(db) {
++  return db.prepare("DELETE FROM backfill_progress").run().changes;
++}
++
++export function backfillCoverage(db) {
++  const issuers = db.prepare(`SELECT COUNT(*) AS total,
++    COALESCE(SUM(finished_at IS NOT NULL), 0) AS finished FROM backfill_progress`).get();
++  const signals = db.prepare(`
++    SELECT COUNT(*) AS calibration,
++      COALESCE(SUM(price_usd IS NOT NULL AND price_usd > 0), 0) AS priced
++    FROM signals WHERE calibration = 1`).get();
++  return {
++    issuers: issuers.total,
++    issuers_finished: issuers.finished,
++    calibration_signals: signals.calibration,
++    priced_signals: signals.priced
++  };
++}
++
++/** Price state of an accession's still-current rows, for the backfill's priced/unpriced counters. */
++export function accessionPriceCounts(db, accession) {
++  const row = db.prepare(`
++    SELECT COALESCE(SUM(s.price_usd IS NOT NULL AND s.price_usd > 0), 0) AS priced,
++           COALESCE(SUM(s.price_usd IS NULL OR s.price_usd <= 0), 0) AS unpriced
++    FROM signals s WHERE s.accession = ? AND ${CURRENT_SIGNAL}`).get(String(accession));
++  return { priced: row.priced, unpriced: row.unpriced };
++}
++
++/* --------------------------------------------------------- backfill runs */
++
++const mapBackfillRun = (row) => ({
++  id: row.id,
++  started_at: row.started_at,
++  finished_at: row.finished_at,
++  status: row.status,
++  dry_run: Boolean(row.dry_run),
++  trigger: row.trigger,
++  window_from: row.window_from,
++  window_to: row.window_to,
++  issuers_total: row.issuers_total,
++  issuers_done: row.issuers_done,
++  filings_seen: row.filings_seen,
++  filings_fetched: row.filings_fetched,
++  signals_stored: row.signals_stored,
++  rejects: row.rejects,
++  deletions: row.deletions,
++  priced: row.priced,
++  unpriced: row.unpriced,
++  evaluated: row.evaluated,
++  pending: row.pending,
++  error: row.error
++});
++
++export function startBackfillRun(db, { at, window, dryRun = false, trigger = "manual" }) {
++  return db.prepare(`
++    INSERT INTO backfill_runs(started_at, status, dry_run, trigger, window_from, window_to)
++    VALUES(?, 'running', ?, ?, ?, ?)`)
++    .run(at, dryRun ? 1 : 0, trigger, window.from, window.to).lastInsertRowid;
++}
++
++export function finishBackfillRun(db, id, counts) {
++  db.prepare(`
++    UPDATE backfill_runs SET finished_at = ?, status = ?, issuers_total = ?, issuers_done = ?,
++      filings_seen = ?, filings_fetched = ?, signals_stored = ?, rejects = ?, deletions = ?,
++      priced = ?, unpriced = ?, evaluated = ?, pending = ?, error = ? WHERE id = ?`)
++    .run(
++      counts.at, counts.status, counts.issuersTotal ?? 0, counts.issuersDone ?? 0,
++      counts.seen ?? 0, counts.fetched ?? 0, counts.stored ?? 0, counts.rejects ?? 0,
++      counts.deletions ?? 0, counts.priced ?? 0, counts.unpriced ?? 0,
++      counts.evaluated ?? 0, counts.pending ?? 0, counts.error ?? null, id
++    );
++}
++
++export function latestBackfillRun(db, statuses = null) {
++  const row = statuses?.length
++    ? db.prepare(`SELECT * FROM backfill_runs WHERE status IN (${statuses.map(() => "?").join(",")}) ORDER BY started_at DESC, id DESC LIMIT 1`).get(...statuses)
++    : db.prepare("SELECT * FROM backfill_runs ORDER BY started_at DESC, id DESC LIMIT 1").get();
++  return row ? mapBackfillRun(row) : null;
++}
++
++export function backfillRunCounts(db) {
++  const counts = { running: 0, ok: 0, partial: 0, failed: 0, skipped: 0 };
++  for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM backfill_runs GROUP BY status").all()) {
++    if (row.status in counts) counts[row.status] = row.n;
++  }
++  return counts;
++}
++
++/* ---------------------------------------------------------- calibration */
++
++/** Backfilled, still-current signals of one issuer from one run, with the actor role joined. */
++export function calibrationSignalsForTicker(db, ticker, runId) {
++  return db.prepare(`
++    SELECT s.row_key, s.ticker, s.direction, s.informed_at, s.actor_id, s.actor_role,
++           a.role AS actor_role_now
++    FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
++    WHERE s.ticker = ? AND s.calibration = 1 AND s.calibration_run = ?
++      AND ${CURRENT_SIGNAL}
++    ORDER BY s.informed_at`).all(String(ticker).toUpperCase(), Number(runId));
++}
++
++/** All still-current calibration rows since a floor, with the actor role joined. */
++export function calibrationSignals(db, { since } = {}) {
++  const where = ["s.calibration = 1", CURRENT_SIGNAL];
++  const params = [];
++  if (since) { where.push("s.informed_at >= ?"); params.push(String(since).slice(0, 10)); }
++  return db.prepare(`
++    SELECT s.row_key, s.ticker, s.direction, s.informed_at, s.actor_id, s.actor_role,
++           a.role AS actor_role_now
++    FROM signals s LEFT JOIN actors a ON a.id = s.actor_id
++    WHERE ${where.join(" AND ")}
++    ORDER BY s.ticker, s.informed_at`).all(...params);
++}
++
++/** The close of the `days`-th stored bar strictly after `from`, or null when the horizon is open. */
++export function closeAfterTradingDays(db, ticker, from, days) {
++  const rows = db.prepare("SELECT d, close FROM price_bars WHERE ticker = ? AND d > ? ORDER BY d LIMIT ?")
++    .all(String(ticker).toUpperCase(), from, Number(days));
++  return rows.length >= days ? rows[days - 1] : null;
++}
++
++export function clearCalibrationEvidence(db) {
++  db.prepare("DELETE FROM calibration_evidence").run();
++}
++
++export function upsertCalibrationEvidence(db, { role, horizonDays, n, hits, at, runId = null }) {
++  db.prepare(`
++    INSERT INTO calibration_evidence(role, horizon_days, n, hits, updated_at, run_id)
++    VALUES(?,?,?,?,?,?)
++    ON CONFLICT(role, horizon_days) DO UPDATE SET
++      n = excluded.n, hits = excluded.hits, updated_at = excluded.updated_at, run_id = excluded.run_id`)
++    .run(role, Number(horizonDays), Number(n), Number(hits), at, runId);
++}
++
++export function calibrationEvidence(db) {
++  return db.prepare("SELECT * FROM calibration_evidence ORDER BY role").all();
++}
++
++/** Counts behind a calibration read: total calibration rows and how many are attributed to a run. */
++export function calibrationCoverage(db) {
++  const row = db.prepare(`
++    SELECT COUNT(*) AS calibration, COALESCE(SUM(calibration_run IS NOT NULL), 0) AS attributed
++    FROM signals WHERE calibration = 1`).get();
++  return { calibration_signals: row.calibration, attributed_signals: row.attributed };
++}
++// --- Daily price cache. Raw bars only; adjusted and raw never share a figure. ---
++
++export function upsertPriceBar(db, bar) {
++  const events = typeof bar.events === "string" ? bar.events : JSON.stringify(bar.events ?? []);
++  db.prepare(`
++    INSERT INTO price_bars(ticker, d, open, high, low, close, adjclose, volume, events_json, source, retrieved_at)
++    VALUES(?,?,?,?,?,?,?,?,?,?,?)
++    ON CONFLICT(ticker, d) DO UPDATE SET
++      open = excluded.open, high = excluded.high, low = excluded.low, close = excluded.close,
++      adjclose = excluded.adjclose, volume = excluded.volume, events_json = excluded.events_json,
++      source = excluded.source, retrieved_at = excluded.retrieved_at`)
++    .run(
++      String(bar.ticker).toUpperCase(), bar.d, bar.open ?? null, bar.high ?? null, bar.low ?? null,
++      bar.close, bar.adjclose ?? null, bar.volume ?? null, events, bar.source ?? "yahoo",
++      bar.retrieved_at
++    );
++}
++
++export function getPriceBar(db, ticker, d) {
++  return db.prepare("SELECT * FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
++}
++
++export function rawClose(db, ticker, d) {
++  return db.prepare("SELECT close FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d)?.close ?? null;
++}
++
++export function recordUnpricedDay(db, { ticker, d, reason, recorded_at }) {
++  db.prepare(`
++    INSERT INTO price_unpriced_days(ticker, d, reason, recorded_at) VALUES(?,?,?,?)
++    ON CONFLICT(ticker, d) DO UPDATE SET reason = excluded.reason, recorded_at = excluded.recorded_at`)
++    .run(String(ticker).toUpperCase(), d, reason, recorded_at);
++}
++
++export function getUnpricedDay(db, ticker, d) {
++  return db.prepare("SELECT * FROM price_unpriced_days WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
++}
++
++export function clearUnpricedDay(db, ticker, d) {
++  db.prepare("DELETE FROM price_unpriced_days WHERE ticker = ? AND d = ?").run(String(ticker).toUpperCase(), d);
++}
++
++/** A stored window that fully contains `from..to`; a backfill resume reuses it. */
++export function priceRangeCovering(db, ticker, from, to) {
++  return db.prepare(`
++    SELECT * FROM price_history_ranges
++    WHERE ticker = ? AND from_d <= ? AND to_d >= ? LIMIT 1`)
++    .get(String(ticker).toUpperCase(), from, to) ?? null;
++}
++
++export function recordPriceRange(db, { ticker, from, to, retrieved_at }) {
++  db.prepare(`
++    INSERT INTO price_history_ranges(ticker, from_d, to_d, retrieved_at) VALUES(?,?,?,?)
++    ON CONFLICT(ticker, from_d, to_d) DO UPDATE SET
++      to_d = MAX(price_history_ranges.to_d, excluded.to_d),
++      retrieved_at = excluded.retrieved_at`)
++    .run(String(ticker).toUpperCase(), from, to, retrieved_at);
++}
++
++export function priceHistoryRangeCount(db) {
++  return db.prepare("SELECT COUNT(*) AS n FROM price_history_ranges").get().n;
++}
++
++export function priceHealth(db) {
++  const bars = db.prepare("SELECT COUNT(*) AS n, MAX(retrieved_at) AS last, MAX(d) AS latest FROM price_bars").get();
++  return {
++    bars: bars.n,
++    latest_bar_date: bars.latest ?? null,
++    last_retrieved_at: bars.last ?? null,
++    unpriced_days: db.prepare("SELECT COUNT(*) AS n FROM price_unpriced_days").get().n
++  };
++}
++
++/** Split events strictly after `from` and up to and including `to`. */
++export function splitEventsBetween(db, ticker, from, to) {
++  if (!from || !to || to <= from) return [];
++  const rows = db.prepare("SELECT d, events_json FROM price_bars WHERE ticker = ? AND d > ? AND d <= ? ORDER BY d")
++    .all(String(ticker).toUpperCase(), from, to);
++  const splits = [];
++  for (const row of rows) {
++    let events = [];
++    try { events = JSON.parse(row.events_json || "[]"); } catch { events = []; }
++    for (const event of events) {
++      if (event?.type !== "split") continue;
++      const numerator = Number(event.numerator);
++      const denominator = Number(event.denominator);
++      if (Number.isFinite(numerator) && Number.isFinite(denominator) && numerator > 0 && denominator > 0) {
++        splits.push({ d: row.d, numerator, denominator });
++      }
++    }
++  }
++  return splits;
++}
++
++export function splitFactor(db, ticker, from, to) {
++  return splitEventsBetween(db, ticker, from, to)
++    .reduce((factor, event) => factor * (event.numerator / event.denominator), 1);
++}
++
++/* ----------------------------------------------------------------- ledger */
++
++/**
++ * Current, non-superseded, non-withdrawn live signals. Calibration backfill rows stay out: they
++ * inform priors and half-lives, but the forward ledger must start empty at go-live.
++ */
++export function currentLiveSignals(db, { direction = null } = {}) {
++  const params = [];
++  let where = `s.source = 'live' AND s.calibration = 0 AND ${CURRENT_SIGNAL}`;
++  if (direction) { where += " AND s.direction = ?"; params.push(direction); }
++  return db.prepare(`${SIGNAL_SELECT} WHERE ${where} ORDER BY s.observed_at, s.id`).all(...params)
++    .map((row) => withAdjustedPrices(db, mapSignal(row)));
++}
++
++/**
++ * Current live signals that have never opened a cohort; the ledger opens both horizons. A
++ * calibration backfill row is prior evidence and stays out of the forward ledger.
++ */
++export function signalsWithoutCohorts(db) {
++  return db.prepare(`${SIGNAL_SELECT} WHERE s.source = 'live' AND s.calibration = 0 AND ${CURRENT_SIGNAL}
++    AND NOT EXISTS (SELECT 1 FROM cohorts c WHERE c.signal_id = s.id)
++    ORDER BY s.observed_at, s.id`).all()
++    .map((row) => withAdjustedPrices(db, mapSignal(row)));
++}
++
++/** The day's stored AIX snapshot row for an issuer, if the day was materialised. */
++export function dailyRank(db, d, ticker) {
++  return db.prepare("SELECT * FROM daily_ranks WHERE d = ? AND ticker = ?").get(d, String(ticker).toUpperCase()) ?? null;
++}
++
++export function dailyRanks(db, d) {
++  return db.prepare("SELECT * FROM daily_ranks WHERE d = ? ORDER BY rank").all(d);
++}
++
++export function latestDailyRank(db, ticker, onOrBefore = null) {
++  const row = onOrBefore
++    ? db.prepare("SELECT * FROM daily_ranks WHERE ticker = ? AND d <= ? ORDER BY d DESC LIMIT 1").get(String(ticker).toUpperCase(), onOrBefore)
++    : db.prepare("SELECT * FROM daily_ranks WHERE ticker = ? ORDER BY d DESC LIMIT 1").get(String(ticker).toUpperCase());
++  return row ?? null;
++}
++
++export function ledgerDay(db, d) {
++  return db.prepare("SELECT * FROM ledger_days WHERE d = ?").get(d) ?? null;
++}
++
++export function recordLedgerDay(db, day) {
++  db.prepare(`INSERT INTO ledger_days(d, created_at, rules_version, ranked_count, long_candidates,
++    short_candidates, priced_count, unpriced_count, benchmark_priced, note)
++    VALUES(?,?,?,?,?,?,?,?,?,?)
++    ON CONFLICT(d) DO NOTHING`)
++    .run(day.d, day.created_at, day.rules_version, day.ranked_count, day.long_candidates,
++      day.short_candidates, day.priced_count, day.unpriced_count, day.benchmark_priced, day.note ?? null);
++}
++
++export function insertDailyRank(db, rank) {
++  db.prepare(`INSERT INTO daily_ranks(d, ticker, aix, tier, direction, components_json, rank,
++    methodology_version, created_at) VALUES(?,?,?,?,?,?,?,?,?)
++    ON CONFLICT(d, ticker) DO NOTHING`)
++    .run(rank.d, rank.ticker, rank.aix, rank.tier, rank.direction, rank.components_json,
++      rank.rank, rank.methodology_version, rank.created_at);
++}
++
++export function ledgerDays(db, limit = 200) {
++  return db.prepare("SELECT * FROM ledger_days ORDER BY d DESC LIMIT ?").all(clamp(limit, 1, 1000));
++}
++
++export function insertBook(db, { d, side, rules_version, notional, created_at }) {
++  const info = db.prepare(`INSERT INTO paper_books(d, side, rules_version, notional, created_at)
++    VALUES(?,?,?,?,?) ON CONFLICT(d, side) DO NOTHING`)
++    .run(d, side, rules_version, notional, created_at);
++  if (info.changes) return Number(info.lastInsertRowid);
++  return db.prepare("SELECT id FROM paper_books WHERE d = ? AND side = ?").get(d, side)?.id ?? null;
++}
++
++export function insertPosition(db, position) {
++  return Number(db.prepare(`
++    INSERT INTO paper_positions(book_id, ticker, rank, aix, direction, signal_id, entry_date,
++      entry_close, horizon_days, exit_date, state, created_at, accession, benchmark_symbol,
++      sector_symbol, cost_rate, rules_version)
++    VALUES(?,?,?,?,?,?,?,NULL,?,?,'open',?,?,?,?,?,?)`)
++    .run(position.book_id, String(position.ticker).toUpperCase(), position.rank, position.aix,
++      position.direction, position.signal_id ?? null, position.entry_date, position.horizon_days,
++      position.exit_date, position.created_at, position.accession ?? null,
++      position.benchmark_symbol ?? null, position.sector_symbol ?? null, position.cost_rate,
++      position.rules_version).lastInsertRowid);
++}
++
++export function positionSignal(db, ticker, direction) {
++  return db.prepare(`SELECT s.id, s.accession FROM signals s WHERE s.ticker = ? AND s.direction = ?
++    AND s.source = 'live' AND ${CURRENT_SIGNAL} ORDER BY s.observed_at DESC, s.id DESC LIMIT 1`)
++    .get(String(ticker).toUpperCase(), direction) ?? null;
++}
++
++/** Entry fills still waiting: the scheduled close is today or already past. */
++export function pendingPositionEntries(db, day) {
++  return db.prepare(`SELECT p.*, b.side, b.d AS book_d FROM paper_positions p JOIN paper_books b ON b.id = p.book_id
++    WHERE p.state = 'open' AND p.entry_close IS NULL AND p.entry_date IS NOT NULL AND p.entry_date <= ?
++    ORDER BY p.entry_date, p.id`).all(day);
++}
++
++export function fillPositionEntry(db, id, { entryClose, benchmarkEntry, sectorEntry }) {
++  db.prepare(`UPDATE paper_positions SET entry_close = ?, benchmark_entry = ?, sector_entry_close = ?
++    WHERE id = ? AND entry_close IS NULL`)
++    .run(entryClose, benchmarkEntry ?? null, sectorEntry ?? null, id);
++}
++
++export function markPositionUnpriced(db, id, reason) {
++  db.prepare("UPDATE paper_positions SET state = 'unpriced', unpriced_reason = ? WHERE id = ? AND state = 'open'")
++    .run(reason, id);
++}
++
++/** Rows whose exact horizon close has arrived. */
++export function positionsDueExit(db, day) {
++  return db.prepare(`SELECT * FROM paper_positions WHERE state = 'open' AND entry_close IS NOT NULL
++    AND exit_date IS NOT NULL AND exit_date <= ? ORDER BY exit_date, id`).all(day);
++}
++
++export function closePosition(db, id, { exitClose, benchmarkExit, sectorExit, issuerReturn, benchmarkReturn, excessReturn, sectorReturn, sectorExcessReturn }) {
++  db.prepare(`UPDATE paper_positions SET state = 'closed', exit_close = ?, benchmark_exit = ?,
++    sector_exit_close = ?, issuer_return = ?, benchmark_return = ?, excess_return = ?,
++    sector_return = ?, sector_excess_return = ?
++    WHERE id = ? AND state = 'open'`)
++    .run(exitClose, benchmarkExit ?? null, sectorExit ?? null, issuerReturn, benchmarkReturn ?? null,
++      excessReturn ?? null, sectorReturn ?? null, sectorExcessReturn ?? null, id);
++}
++
++export function pendingCohortEntries(db, day) {
++  return db.prepare(`SELECT * FROM cohorts WHERE state = 'open' AND entry_close IS NULL
++    AND entry_date IS NOT NULL AND entry_date <= ? ORDER BY entry_date, id`).all(day);
++}
++
++export function insertCohort(db, cohort) {
++  return Number(db.prepare(`
++    INSERT INTO cohorts(signal_id, row_key, ticker, direction, kind, observed_at, entry_date,
++      entry_close, horizon_days, exit_date, state, created_at, accession, aix, cost_rate,
++      rules_version, benchmark_symbol, sector_symbol)
++    VALUES(?,?,?,?,?,?,?,NULL,?,?,'open',?,?,?,?,?,?,?)`)
++    .run(cohort.signal_id, cohort.row_key, String(cohort.ticker).toUpperCase(), cohort.direction,
++      cohort.kind, cohort.observed_at, cohort.entry_date, cohort.horizon_days, cohort.exit_date,
++      cohort.created_at, cohort.accession ?? null, cohort.aix ?? null, cohort.cost_rate,
++      cohort.rules_version, cohort.benchmark_symbol, cohort.sector_symbol ?? null).lastInsertRowid);
++}
++
++export function fillCohortEntry(db, id, { entryClose, benchmarkEntry, sectorEntry }) {
++  db.prepare(`UPDATE cohorts SET entry_close = ?, benchmark_entry = ?, sector_entry_close = ?
++    WHERE id = ? AND entry_close IS NULL`)
++    .run(entryClose, benchmarkEntry ?? null, sectorEntry ?? null, id);
++}
++
++export function markCohortUnpriced(db, id, reason) {
++  db.prepare("UPDATE cohorts SET state = 'unpriced', unpriced_reason = ? WHERE id = ? AND state = 'open'")
++    .run(reason, id);
++}
++
++export function cohortsDueExit(db, day) {
++  return db.prepare(`SELECT * FROM cohorts WHERE state = 'open' AND entry_close IS NOT NULL
++    AND exit_date IS NOT NULL AND exit_date <= ? ORDER BY exit_date, id`).all(day);
++}
++
++export function closeCohort(db, id, { exitClose, benchmarkExit, sectorExit, issuerReturn, benchmarkReturn, excessReturn, sectorReturn, sectorExcessReturn }) {
++  db.prepare(`UPDATE cohorts SET state = 'closed', exit_close = ?, benchmark_exit = ?,
++    sector_exit_close = ?, issuer_return = ?, benchmark_return = ?, excess_return = ?,
++    sector_return = ?, sector_excess_return = ?
++    WHERE id = ? AND state = 'open'`)
++    .run(exitClose, benchmarkExit ?? null, sectorExit ?? null, issuerReturn, benchmarkReturn ?? null,
++      excessReturn ?? null, sectorReturn ?? null, sectorExcessReturn ?? null, id);
++}
++
++/** One outcome per cohort/position and horizon; a duplicate close is ignored. */
++export function insertOutcome(db, outcome) {
++  db.prepare(`
++    INSERT INTO outcomes(cohort_id, position_id, horizon_days, measured_at, issuer_return,
++      benchmark_return, excess_return, hit, benchmark_symbol, sector_symbol, sector_return,
++      sector_excess_return, rules_version)
++    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
++    ON CONFLICT DO NOTHING`)
++    .run(outcome.cohort_id ?? null, outcome.position_id ?? null, outcome.horizon_days,
++      outcome.measured_at, outcome.issuer_return ?? null, outcome.benchmark_return ?? null,
++      outcome.excess_return ?? null, outcome.hit == null ? null : outcome.hit ? 1 : 0,
++      outcome.benchmark_symbol ?? null, outcome.sector_symbol ?? null,
++      outcome.sector_return ?? null, outcome.sector_excess_return ?? null, outcome.rules_version);
++}
++
++/**
++ * Cohorts and picks whose source filing was superseded or withdrawn after they opened. The marked
++ * columns stay null until the correction is appended, so a rerun never logs the same event twice.
++ */
++export function uncorrectedCohorts(db) {
++  return db.prepare(`SELECT c.id, c.accession, c.row_key, s.superseded_by, s.withdrawn_at
++    FROM cohorts c JOIN signals s ON s.id = c.signal_id
++    WHERE c.superseded_at IS NULL AND (s.superseded_by IS NOT NULL OR s.withdrawn_at IS NOT NULL)
++    ORDER BY c.id`).all();
++}
++
++export function uncorrectedPositions(db) {
++  return db.prepare(`SELECT p.id, p.accession, s.superseded_by, s.withdrawn_at
++    FROM paper_positions p JOIN signals s ON s.id = p.signal_id
++    WHERE p.superseded_at IS NULL AND (s.superseded_by IS NOT NULL OR s.withdrawn_at IS NOT NULL)
++    ORDER BY p.id`).all();
++}
++
++export function markCohortCorrected(db, id, { at, supersededBy }) {
++  db.prepare("UPDATE cohorts SET superseded_at = COALESCE(superseded_at, ?), superseded_by = COALESCE(superseded_by, ?) WHERE id = ?")
++    .run(at, supersededBy ?? null, id);
++}
++
++export function markPositionCorrected(db, id, { at, supersededBy }) {
++  db.prepare("UPDATE paper_positions SET superseded_at = COALESCE(superseded_at, ?), superseded_by = COALESCE(superseded_by, ?) WHERE id = ?")
++    .run(at, supersededBy ?? null, id);
++}
++
++export function appendLedgerEvent(db, event) {
++  db.prepare(`INSERT INTO ledger_events(at, kind, cohort_id, position_id, accession, superseded_by, note)
++    VALUES(?,?,?,?,?,?,?)`)
++    .run(event.at, event.kind, event.cohort_id ?? null, event.position_id ?? null,
++      event.accession ?? null, event.superseded_by ?? null, event.note ?? null);
++}
++
++export function ledgerEvents(db, limit = 200) {
++  return db.prepare("SELECT * FROM ledger_events ORDER BY at DESC, id DESC LIMIT ?").all(clamp(limit, 1, 1000));
++}
++
++/* ---------------------------------------------------------- ledger reads */
++
++/** Materialised ledger days; the clock the 60-day read and 120-day kill run on. */
++export function ledgerDayCount(db) {
++  return db.prepare("SELECT COUNT(*) AS n FROM ledger_days").get().n;
++}
++
++/** Cohorts paged for an agent read, newest observation first, with any outcome attached. */
++export function listCohorts(db, { state = null, horizon = null, limit = 50, offset = 0 } = {}) {
++  const where = [];
++  const params = [];
++  if (state) { where.push("c.state = ?"); params.push(state); }
++  if (horizon) { where.push("c.horizon_days = ?"); params.push(Number(horizon)); }
++  return db.prepare(`
++    SELECT c.*, o.hit AS outcome_hit, o.excess_return AS outcome_excess
++    FROM cohorts c LEFT JOIN outcomes o ON o.cohort_id = c.id AND o.horizon_days = c.horizon_days
++    ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
++    ORDER BY c.observed_at DESC, c.id DESC LIMIT ? OFFSET ?`)
++    .all(...params, clamp(limit, 1, 200), offset);
++}
++
++export function closedCohorts(db, { horizon = 5, rulesVersion = null } = {}) {
++  const params = [horizon];
++  let sql = `SELECT c.id, c.ticker, c.direction, c.aix, c.issuer_return, c.benchmark_return,
++    c.excess_return, c.sector_return, c.sector_excess_return, c.unpriced_reason, c.rules_version
++    FROM cohorts c WHERE c.state = 'closed' AND c.horizon_days = ?`;
++  if (rulesVersion) { sql += " AND c.rules_version = ?"; params.push(rulesVersion); }
++  return db.prepare(sql).all(...params);
++}
++
++export function cohortCounts(db, rulesVersion = null) {
++  const params = [];
++  let where = "";
++  if (rulesVersion) { where = " WHERE rules_version = ?"; params.push(rulesVersion); }
++  const counts = { open: 0, closed: 0, unpriced: 0 };
++  for (const row of db.prepare(`SELECT state, COUNT(*) AS n FROM cohorts${where} GROUP BY state`).all(...params)) {
++    if (row.state in counts) counts[row.state] = row.n;
++  }
++  counts.superseded = db.prepare(`SELECT COUNT(*) AS n FROM cohorts WHERE superseded_at IS NOT NULL${rulesVersion ? " AND rules_version = ?" : ""}`).get(...params).n;
++  return counts;
++}
++
++export function books(db, { side = null } = {}) {
++  const where = side ? "WHERE side = ?" : "";
++  return db.prepare(`SELECT * FROM paper_books ${where} ORDER BY d DESC, side`).all(...(side ? [side] : []));
++}
++
++export function positionsForBook(db, bookId) {
++  return db.prepare("SELECT * FROM paper_positions WHERE book_id = ? ORDER BY horizon_days, rank").all(bookId);
++}
++
++export function pricedPositionsForSide(db, side) {
++  return db.prepare(`SELECT p.*, b.d AS book_d FROM paper_positions p JOIN paper_books b ON b.id = p.book_id
++    WHERE b.side = ? AND p.state <> 'unpriced' AND p.entry_close IS NOT NULL
++    ORDER BY b.d, p.rank`).all(side);
++}
++
++export function positionCounts(db, rulesVersion = null) {
++  const params = [];
++  let where = "";
++  if (rulesVersion) { where = " WHERE rules_version = ?"; params.push(rulesVersion); }
++  const counts = { open: 0, closed: 0, unpriced: 0 };
++  for (const row of db.prepare(`SELECT state, COUNT(*) AS n FROM paper_positions${where} GROUP BY state`).all(...params)) {
++    if (row.state in counts) counts[row.state] = row.n;
++  }
++  counts.superseded = db.prepare(`SELECT COUNT(*) AS n FROM paper_positions WHERE superseded_at IS NOT NULL${rulesVersion ? " AND rules_version = ?" : ""}`).get(...params).n;
++  return counts;
++}
++
++/** Positions whose scheduled entry or exit date has arrived but whose price is absent. */
++export function pendingEntriesDue(db, day) {
++  const counts = db.prepare(`SELECT
++    (SELECT COUNT(*) FROM cohorts WHERE state = 'open' AND entry_close IS NULL AND entry_date <= ?) AS cohorts,
++    (SELECT COUNT(*) FROM paper_positions WHERE state = 'open' AND entry_close IS NULL AND entry_date <= ?) AS positions`).get(day, day);
++  return counts;
++}
++
++/** Every actor with its cohort evidence, unpaged, for one snapshot's shrinkage. */
++export function allActorsWithEvidence(db) {
++  const evidence = actorEvidence(db);
++  return db.prepare("SELECT * FROM actors").all().map((row) => {
++    const entry = evidence.get(row.id);
++    return { ...mapActor(row), cohort_n: entry?.n ?? 0, cohort_hits: entry?.hits ?? 0 };
++  });
++}
++
++/** Tickers the ledger must price on top of the universe: open rows and both benchmark legs. */
++export function ledgerOpenSymbols(db) {
++  const rows = db.prepare(`
++    SELECT ticker AS symbol FROM cohorts WHERE state = 'open'
++    UNION SELECT ticker FROM paper_positions WHERE state = 'open'
++    UNION SELECT benchmark_symbol FROM cohorts WHERE benchmark_symbol IS NOT NULL
++    UNION SELECT sector_symbol FROM cohorts WHERE sector_symbol IS NOT NULL
++    UNION SELECT benchmark_symbol FROM paper_positions WHERE benchmark_symbol IS NOT NULL
++    UNION SELECT sector_symbol FROM paper_positions WHERE sector_symbol IS NOT NULL`).all();
++  return rows.map((row) => row.symbol).filter(Boolean);
++}
++
++export function bookHasPositions(db, bookId) {
++  return Boolean(db.prepare("SELECT 1 FROM paper_positions WHERE book_id = ? LIMIT 1").get(bookId));
++}
++
++/** Recent closes for one ticker, for marking a paper book's equity curve. */
++export function closeSeries(db, ticker, from, to) {
++  return db.prepare("SELECT d, close FROM price_bars WHERE ticker = ? AND d >= ? AND d <= ? ORDER BY d")
++    .all(String(ticker).toUpperCase(), from, to);
++}
++
++export function ledgerDayAxis(db) {
++  return db.prepare("SELECT d FROM ledger_days ORDER BY d").all().map((row) => row.d);
++}
++
++/** Closed cohorts of one horizon under the current rules version, with the AIX they opened at. */
++export function closedCohortRows(db, { horizon, rulesVersion }) {
++  return db.prepare(`SELECT aix, issuer_return, benchmark_return, excess_return, sector_return,
++    sector_excess_return FROM cohorts
++    WHERE state = 'closed' AND horizon_days = ? AND rules_version = ?
++    ORDER BY observed_at`).all(horizon, rulesVersion);
++}
++
++/** Closed book positions of one side and horizon under the current rules version. */
++export function closedPositionRows(db, { side, horizon, rulesVersion }) {
++  return db.prepare(`SELECT p.excess_return, p.issuer_return FROM paper_positions p
++    JOIN paper_books b ON b.id = p.book_id
++    WHERE b.side = ? AND p.state = 'closed' AND p.horizon_days = ? AND p.rules_version = ?`)
++    .all(side, horizon, rulesVersion);
++}
++
++export function ledgerEventCount(db) {
++  return db.prepare("SELECT COUNT(*) AS n FROM ledger_events").get().n;
++}
++
++export function ledgerStartedOn(db) {
++  return db.prepare("SELECT MIN(d) AS d FROM ledger_days").get()?.d ?? null;
++}
++
++/**
++ * Unpriced rows grouped by the reason the engine recorded. A reason is evidence, never a guess at
++ * a fill, so both cohorts and picks are counted and then merged by reason.
++ */
++export function unpricedReasons(db, rulesVersion = null) {
++  const where = rulesVersion ? " AND rules_version = ?" : "";
++  const params = rulesVersion ? [rulesVersion] : [];
++  const merged = new Map();
++  const add = (row) => {
++    const entry = merged.get(row.reason) ?? { reason: row.reason, cohorts: 0, positions: 0 };
++    entry[row.table] = row.n;
++    merged.set(row.reason, entry);
++  };
++  for (const row of db.prepare(`SELECT unpriced_reason AS reason, COUNT(*) AS n FROM cohorts
++    WHERE unpriced_reason IS NOT NULL${where} GROUP BY unpriced_reason`).all(...params)) {
++    add({ ...row, table: "cohorts" });
++  }
++  for (const row of db.prepare(`SELECT unpriced_reason AS reason, COUNT(*) AS n FROM paper_positions
++    WHERE unpriced_reason IS NOT NULL${where} GROUP BY unpriced_reason`).all(...params)) {
++    add({ ...row, table: "positions" });
++  }
++  return [...merged.values()].sort((a, b) => a.reason.localeCompare(b.reason));
++}
++
++/** State clause shared by the ledger list reads; `superseded` is a flag, not an engine state. */
++function ledgerStateClause(alias, state) {
++  if (state === "superseded") return `${alias}.superseded_at IS NOT NULL`;
++  if (state && state !== "all") return `${alias}.state = '${state}'`;
++  return null;
++}
++
++/**
++ * Book rows with their positions, newest book first. Open and closed rows both return; the caller
++ * labels what it gets. `state` may be `all`, `open`, `closed`, `unpriced` or `superseded`.
++ */
++export function ledgerBookRows(db, { side = null, state = "all", limit = 100 } = {}) {
++  const filters = [];
++  const params = [];
++  if (side) { filters.push("b.side = ?"); params.push(side); }
++  const stateClause = ledgerStateClause("p", state);
++  if (stateClause) filters.push(stateClause);
++  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
++  return db.prepare(`SELECT p.*, b.d AS book_d, b.side, b.rules_version AS book_rules_version,
++    b.notional
++    FROM paper_positions p JOIN paper_books b ON b.id = p.book_id
++    ${where} ORDER BY b.d DESC, b.side, p.horizon_days, p.rank LIMIT ?`).all(...params, clamp(limit, 1, 200));
++}
++
++/** Cohort rows across open, closed and unpriced states, newest observation first. */
++export function ledgerCohortRows(db, { state = "all", horizon = null, limit = 100 } = {}) {
++  const filters = [];
++  const params = [];
++  if (horizon) { filters.push("c.horizon_days = ?"); params.push(horizon); }
++  const stateClause = ledgerStateClause("c", state);
++  if (stateClause) filters.push(stateClause);
++  const where = filters.length ? `WHERE ${filters.join(" AND ")}` : "";
++  return db.prepare(`SELECT c.* FROM cohorts c
++    ${where} ORDER BY c.observed_at DESC, c.horizon_days, c.id LIMIT ?`).all(...params, clamp(limit, 1, 200));
++}
++
+diff --git a/src/scoring.js b/src/scoring.js
+index d4d6f11..ed158ac 100644
+--- a/src/scoring.js
++++ b/src/scoring.js
+@@ -1,7 +1,13 @@
+ // Pure scoring. No I/O, no clock reads: callers pass `now`.
++//
++// Two methodologies live here. `aix-1` is the authored demo model: strength and crowding arrive
++// on the row and alpha is seeded. `aix-2` is the live model (ADR-0007): strength and crowding are
++// derived from the filing, alpha is shrunk toward a role prior, and a signal without a usable
++// entry price stays in history but contributes nothing to AIX. Versions never mix in one score.
+ 
+ import {
+-  KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES, TIERS, METHODOLOGY_VERSION
++  AIX2, AIX2_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES, TIERS,
++  METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION
+ } from "./config.js";
+ 
+ const DAY_MS = 86_400_000;
+@@ -17,6 +23,25 @@ export function daysBetween(from, to) {
+ }
+ 
+ const asDate = (value) => (value instanceof Date ? value : new Date(value));
++const utcDay = (value) => {
++  const d = asDate(value);
++  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
++};
++
++/** Weekdays strictly after `a` up to `b`, in either order. Holidays are not modelled. */
++export function tradingDaysBetween(a, b) {
++  let from = utcDay(a);
++  let to = utcDay(b);
++  if (from > to) [from, to] = [to, from];
++  let days = 0;
++  for (let at = from + DAY_MS; at <= to; at += DAY_MS) {
++    const weekday = new Date(at).getUTCDay();
++    if (weekday !== 0 && weekday !== 6) days++;
++  }
++  return days;
++}
++
++export const isAix2 = (version) => version === LIVE_METHODOLOGY_VERSION;
+ 
+ export function tierFor(aix) {
+   return TIERS.find((t) => aix >= t.min)?.id ?? "ambient";
+@@ -26,47 +51,314 @@ export function directionSign(direction) {
+   return direction === "bearish" ? -1 : 1;
+ }
+ 
+-/** Score one signal. Returns { weight, quality, recency, lagDays, lagValue, realized, edgeRemaining, eligible }. */
+-export function scoreSignal(signal, actor, now, priceNow) {
++/* ------------------------------------------------------- derived inputs */
++
++/** One of `ceo`, `cfo`, `director`, `ten_percent_owner` or `other`; titles fold into their role. */
++export function roleKey(role) {
++  const value = String(role ?? "").toLowerCase();
++  if (/chief executive|\bceo\b/.test(value)) return "ceo";
++  if (/chief financial|\bcfo\b/.test(value)) return "cfo";
++  if (/ten[_ ]?percent|\b10\s*%/.test(value)) return "ten_percent_owner";
++  if (/director/.test(value)) return "director";
++  return "other";
++}
++
++export function priorForRole(role) {
++  return AIX2.rolePriors[roleKey(role)] ?? AIX2.rolePriorDefault;
++}
++
++/** The price an entry is scored against: the reported transaction price, else the cached close. */
++export function entryPrice(signal) {
++  for (const raw of [signal.price_usd, signal.price_at_disclosure]) {
++    const n = Number(raw);
++    if (Number.isFinite(n) && n > 0) return n;
++  }
++  return null;
++}
++
++/**
++ * A price is usable when the row resolved one: a reported transaction price, or a cached close the
++ * store recorded with `price_fallback`. A live row without `price_usd` never resolved, even when
++ * an older authored price sits on the row.
++ */
++export function isPriced(signal) {
++  if (signal.source === "live") {
++    const reported = Number(signal.price_usd);
++    if (Number.isFinite(reported) && reported > 0) return true;
++    return Boolean(signal.price_fallback) && entryPrice(signal) != null;
++  }
++  return entryPrice(signal) != null;
++}
++
++const filingKey = (signal) => signal.accession ?? signal.row_key ?? signal.external_id ?? `signal:${signal.id}`;
++
++/** Distinct same-direction filings around this one inside the cluster or repeat window. */
++function sameDirectionFilings(signal, peers, window) {
++  const target = signal.direction;
++  const keys = new Set([filingKey(signal)]);
++  const limit = window === "cluster" ? AIX2.clusterWindowTradingDays : AIX2.repeatWindowDays;
++  for (const peer of peers ?? []) {
++    if (peer === signal || peer.direction !== target) continue;
++    if (peer.row_key && peer.row_key === signal.row_key) continue;
++    if (peer.id != null && signal.id != null && peer.id === signal.id) continue;
++    // An unpriced filing is history, not consensus: it must not move another signal's counts.
++    if (!isPriced(peer)) continue;
++    const days = window === "cluster"
++      ? tradingDaysBetween(signal.observed_at, peer.observed_at)
++      : Math.abs(daysBetween(asDate(peer.observed_at), asDate(signal.observed_at)));
++    if (days <= limit) keys.add(filingKey(peer));
++  }
++  return keys.size;
++}
++
++function valueBase(value) {
++  if (!Number.isFinite(value)) return AIX2.unknownValueBase;
++  return 1 + AIX2.valueTiers.filter((edge) => value >= edge).length;
++}
++
++const ROLE_LABELS = { ceo: "CEO", cfo: "CFO", ten_percent_owner: "10% owner", director: "director", other: "insider" };
++
++const money = (value) =>
++  value >= 1_000_000 ? `$${round(value / 1_000_000, 1)}M`
++  : value >= 1_000 ? `$${round(value / 1_000, 0)}k`
++  : `$${Math.round(value)}`;
++
++/**
++ * AIX-2 strength: value tier, role bonus, sale and plan penalties, cluster bonus, clamped 1–5.
++ * A derived purchase cluster takes kind `cluster_buy` and never scores below 4. Unknown values are
++ * unknown, not zero: they hold the midpoint, and a value is computed from shares × entry price when
++ * the transaction price is unreported but a close exists.
++ */
++export function deriveStrength(signal, { role = null, peers = [] } = {}) {
++  const given = Number(signal.value_usd);
++  const shares = Number(signal.shares);
++  // The reported (unadjusted) price values the trade; the adjusted one drives drift.
++  const price = Number.isFinite(Number(signal.raw_entry_price)) && Number(signal.raw_entry_price) > 0
++    ? Number(signal.raw_entry_price)
++    : entryPrice(signal);
++  let valueUsd = Number.isFinite(given) && given > 0 ? given : null;
++  let valueSource = valueUsd == null ? "unknown" : signal.price_fallback ? "fallback_close" : "reported";
++  if (valueUsd == null && Number.isFinite(shares) && shares > 0 && price != null) {
++    valueUsd = shares * price;
++    valueSource = signal.price_fallback ? "fallback_close" : "computed";
++  }
++
++  const base = valueBase(valueUsd);
++  const sale = signal.direction === "bearish";
++  const key = roleKey(role);
++  const roleBonus = !sale && AIX2.roleBonusRoles.includes(key) ? 1 : 0;
++  const salePenalty = sale ? 1 : 0;
++  const planPenalty = sale && signal.plan_flag ? 1 : 0;
++
++  const sameDirection5d = sameDirectionFilings(signal, peers, "cluster");
++  const cluster = sameDirection5d >= AIX2.clusterFilings;
++  const clusterBonus = cluster ? 1 : 0;
++  const raw = base + roleBonus - salePenalty - planPenalty + clusterBonus;
++  // The floor and the `cluster_buy` kind belong to purchases; a sale cluster only takes the bonus.
++  const kind = cluster && !sale ? "cluster_buy" : signal.kind;
++  const strength = clamp(kind === "cluster_buy" ? Math.max(AIX2.clusterStrengthFloor, raw) : raw, 1, 5);
++
++  return {
++    strength,
++    kind,
++    base,
++    value_usd: valueUsd,
++    value_source: valueSource,
++    role_bonus: roleBonus,
++    sale_penalty: salePenalty,
++    plan_penalty: planPenalty,
++    cluster_bonus: clusterBonus,
++    same_direction_5d: sameDirection5d,
++    cluster,
++    role: key
++  };
++}
++
++/** Crowding from realized drift and repeat filings; clamped 0.05–0.95, base 0.10. */
++export function inferCrowding({ driftRatio = 0, repeatFilings = 1 } = {}) {
++  const ratio = Number.isFinite(driftRatio) ? driftRatio : 0;
++  const repeats = Math.max(1, Number(repeatFilings) || 1);
++  return round(clamp(
++    AIX2.crowdingBase + AIX2.crowdingDrift * Math.min(1, ratio) + AIX2.crowdingRepeat * (repeats - 1),
++    AIX2.crowdingMin,
++    AIX2.crowdingMax
++  ));
++}
++
++/**
++ * Shrunk posterior alpha: `(n × empirical + 20 × role_prior) / (n + 20)`, clamped 0.15–0.90.
++ * The prior alone is returned before any cohort evidence exists; it is flagged unusable under five.
++ */
++export function posteriorAlpha({ role = null, cohorts = 0, hits = 0 } = {}) {
++  const prior = priorForRole(role);
++  const n = Math.max(0, Math.floor(Number(cohorts) || 0));
++  const won = Math.min(n, Math.max(0, Number(hits) || 0));
++  const empirical = n ? won / n : prior;
++  const alpha = n
++    ? clamp((n * empirical + AIX2.alphaShrinkage * prior) / (n + AIX2.alphaShrinkage), AIX2.alphaMin, AIX2.alphaMax)
++    : prior;
++  return {
++    alpha: round(alpha, 6),
++    prior: round(prior, 6),
++    cohorts: n,
++    hits: won,
++    empirical: round(empirical, 6),
++    usable: n >= AIX2.alphaUsableCohorts
++  };
++}
++
++/** Half-life and expected move for a kind under the selected version. */
++export function kindParams(kind, version = METHODOLOGY_VERSION) {
++  const base = KINDS[kind] ?? KINDS.open_market_buy;
++  const override = isAix2(version) ? AIX2_KINDS[kind] : null;
++  return override ? { ...base, ...override } : base;
++}
++
++function strengthReasons(derived, { priced, crowding, driftRatio, repeats }) {
++  const reasons = [];
++  if (derived.value_usd == null) {
++    reasons.push(`value unknown — strength held at the midpoint ${AIX2.unknownValueBase}`);
++  } else {
++    reasons.push(`${money(derived.value_usd)} ${derived.sale_penalty ? "sale" : "purchase"} — value tier ${derived.base}`);
++    if (derived.value_source === "fallback_close") reasons.push("value from the cached close, transaction price unreported");
++  }
++  if (derived.role_bonus) reasons.push(`${ROLE_LABELS[derived.role]} purchase adds a tier`);
++  if (derived.sale_penalty) reasons.push("a sale removes a tier");
++  if (derived.plan_penalty) reasons.push("a flagged 10b5-1 sale removes another");
++  if (derived.cluster) {
++    reasons.push(`${derived.same_direction_5d} same-direction filings within ${AIX2.clusterWindowTradingDays} trading days — kind ${derived.kind}, strength floored at ${AIX2.clusterStrengthFloor}`);
++  }
++  if (driftRatio > 0) reasons.push(`price already moved ${(driftRatio * 100).toFixed(0)}% of the expected move`);
++  if (repeats > 1) reasons.push(`${repeats} same-direction filings in ${AIX2.repeatWindowDays} days`);
++  reasons.push(`crowding ${crowding}`);
++  if (!priced) reasons.push("unpriced: no entry price — kept in history and excluded from AIX");
++  return reasons;
++}
++
++/**
++ * Score one signal.
++ *
++ * @param {object} signal mapped signal row
++ * @param {object|null} actor its actor (role is used for the aix-2 prior)
++ * @param {Date|string} now
++ * @param {number} priceNow current issuer price
++ * @param {{version?:string, peers?:object[]}} options `peers` is the issuer's signal list; the
++ *        caller passes it so cluster, repeat and derived inputs need no I/O.
++ * @returns score evidence including `components`, `reasons`, `inIndex` and the version
++ */
++export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOGY_VERSION, peers = [signal] } = {}) {
+   const t = asDate(now);
+   const observed = asDate(signal.observed_at);
+   const informed = asDate(signal.informed_at);
+-  const halfLife = KINDS[signal.kind].halfLife;
++  const live = isAix2(version);
++  const params = kindParams(signal.kind, version);
++  const halfLife = params.halfLife;
++  const expected = params.expected;
+ 
+   const ageDays = Math.max(0, daysBetween(observed, t));
+   const lagDays = Math.max(0, daysBetween(informed, observed));
+-  const reliability = actor ? WEIGHTS.reliabilityFloor + WEIGHTS.reliabilitySpan * actor.alpha : WEIGHTS.structuralReliability;
+ 
+-  const quality = (signal.strength / 5) * signal.provenance_quality * reliability;
++  const derived = live ? deriveStrength(signal, { role: actor?.role ?? null, peers }) : null;
++  const strength = live ? derived.strength : signal.strength;
++
++  const posterior = live ? posteriorAlpha({ role: actor?.role ?? null, cohorts: actor?.cohort_n, hits: actor?.cohort_hits }) : null;
++  const alpha = live ? posterior.alpha : actor ? actor.alpha : null;
++  const reliability = actor && alpha != null
++    ? WEIGHTS.reliabilityFloor + WEIGHTS.reliabilitySpan * alpha
++    : WEIGHTS.structuralReliability;
++
++  const quality = (strength / 5) * signal.provenance_quality * reliability;
+   const recency = 0.5 ** (ageDays / halfLife);
+   const lagValue = clamp(Math.log1p(lagDays) / Math.log1p(WEIGHTS.lagSaturationDays), 0, 1);
+ 
+-  const expected = KINDS[signal.kind].expected;
+-  const realized = directionSign(signal.direction) * (priceNow / signal.price_at_disclosure - 1);
+-  const edgeRemaining = clamp(1 - realized / expected, 0, 1);
++  // Ticket 06 owns prices. Aix-1 keeps its authored price; aix-2 requires a price the store
++  // resolved, and an unpriced signal earns no weight even before the issuer filter runs.
++  const priced = live ? isPriced(signal) : priceNow > 0 && signal.price_at_disclosure > 0;
++  const entry = entryPrice(signal);
++  // Without a current close there is no observed drift; neutral beats a fake −100%.
++  const hasNow = Number(priceNow) > 0;
++  const realized = priced && entry && hasNow ? directionSign(signal.direction) * (Number(priceNow) / entry - 1) : 0;
++  const driftRatio = priced && hasNow && expected > 0 ? realized / expected : 0;
++  const edgeRemaining = priced ? clamp(1 - realized / expected, 0, 1) : 0.5;
++  const repeats = live ? sameDirectionFilings(signal, peers, "repeat") : 1;
++  const crowding = live ? inferCrowding({ driftRatio, repeatFilings: repeats }) : signal.crowding;
++  const inIndex = live ? priced : true;
++
++  const base = quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue);
++
++  const components = {
++    strength: round(strength, 2),
++    priced: inIndex,
++    crowding: round(crowding),
++    realized: round(realized),
++    drift_ratio: round(driftRatio),
++    repeat_filings_30d: repeats,
++    edge: round(edgeRemaining)
++  };
++  if (live) {
++    Object.assign(components, {
++      strength_base: derived.base,
++      value_usd: derived.value_usd == null ? null : round(derived.value_usd, 2),
++      value_source: derived.value_source,
++      role_bonus: derived.role_bonus,
++      sale_penalty: derived.sale_penalty,
++      plan_penalty: derived.plan_penalty,
++      cluster_bonus: derived.cluster_bonus,
++      cluster: derived.cluster,
++      same_direction_5d: derived.same_direction_5d,
++      kind: derived.kind,
++      half_life_days: halfLife,
++      expected_move: expected,
++      alpha: posterior.alpha,
++      alpha_prior: posterior.prior,
++      alpha_cohorts: posterior.cohorts,
++      alpha_empirical: posterior.empirical,
++      alpha_usable: posterior.usable,
++      split_adjustment: signal.split_factor ?? 1
++    });
++    components.reasons = strengthReasons(derived, { priced, crowding, driftRatio, repeats });
++    if (posterior.usable) {
++      components.reasons.push(`actor alpha ${posterior.alpha} from ${posterior.cohorts} cohorts against a ${posterior.prior} prior`);
++    } else {
++      components.reasons.push(`actor alpha ${posterior.alpha} held near the ${posterior.prior} prior — thin at ${posterior.cohorts} cohort(s), usable from ${AIX2.alphaUsableCohorts}`);
++    }
++  }
+ 
+   return {
+-    weight: quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue),
++    weight: inIndex ? base : 0,
+     quality,
+     recency,
+     lagDays,
+     lagValue,
+     realized,
+     edgeRemaining,
++    crowding,
++    priced,
++    inIndex,
+     eligible: ageDays <= halfLife * MAX_INDEX_AGE_HALFLIVES,
+-    ageDays
++    ageDays,
++    components,
++    reasons: components.reasons ?? [],
++    methodology_version: version
+   };
+ }
+ 
+-export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
++export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version = METHODOLOGY_VERSION } = {}) {
+   const t = asDate(now);
++  const live = isAix2(version);
+   const scored = signals
+-    .map((s) => ({ signal: s, actor: s.actor_id ? actorById.get(s.actor_id) : null, ...scoreSignal(s, s.actor_id ? actorById.get(s.actor_id) : null, t, priceNow) }))
+-    .filter((s) => s.eligible)
+-    .sort((a, b) => b.weight - a.weight);
++    .map((s) => {
++      const actor = s.actor_id ? actorById.get(s.actor_id) : null;
++      return { signal: s, actor, ...scoreSignal(s, actor, t, priceNow, { version, peers: signals }) };
++    })
++    .filter((s) => s.eligible);
++
++  // AIX-2 gating: unpriced signals reach history's counts and reasons but never the index.
++  const indexed = live ? scored.filter((s) => s.inIndex) : scored;
++  const unpriced = live ? scored.length - indexed.length : 0;
+ 
+-  const bull = scored.filter((s) => s.signal.direction === "bullish");
+-  const bear = scored.filter((s) => s.signal.direction === "bearish");
++  const bull = indexed.filter((s) => s.signal.direction === "bullish");
++  const bear = indexed.filter((s) => s.signal.direction === "bearish");
+   const bullSum = bull.reduce((n, s) => n + s.weight, 0);
+   const bearSum = bear.reduce((n, s) => n + s.weight, 0);
+   const dominant = bullSum >= bearSum ? bull : bear;
+@@ -74,7 +366,7 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
+ 
+   const top = dominant.slice(0, 3);
+   const conviction = top.reduce((n, s) => n + s.weight, 0);
+-  const newest = scored[0];
++  const newest = indexed[0];
+ 
+   const windowStart = newest ? asDate(newest.signal.observed_at).getTime() - CORROBORATION_WINDOW_DAYS * DAY_MS : 0;
+   const actors = new Set(
+@@ -88,12 +380,18 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
+   const freshness = Number.isFinite(dominantAge) ? 0.5 ** (Math.max(0, dominantAge) / WEIGHTS.freshnessHalfLife) : 0;
+ 
+   const weightedMean = (key) => {
+-    const pool = dominant.length ? dominant : scored;
++    const pool = dominant.length ? dominant : indexed;
+     const total = pool.reduce((n, s) => n + s.weight, 0);
+     if (!total) return key === "edgeRemaining" ? 0.5 : 0;
+     return pool.reduce((n, s) => n + s.weight * s[key], 0) / total;
+   };
+-  const crowdingValue = weightedMeanFromSignals(dominant.length ? dominant : scored, "signal", "crowding");
++  const weightedComponent = (key) => {
++    const pool = dominant.length ? dominant : indexed;
++    const total = pool.reduce((n, s) => n + s.weight, 0);
++    if (!total) return 0;
++    return pool.reduce((n, s) => n + s.weight * (s.components[key] ?? 0), 0) / total;
++  };
++  const crowdingValue = weightedMean("crowding");
+   const edge = dominant.length ? weightedMean("edgeRemaining") : 0.5;
+   const lensCompleteness = new Set(scored.map((s) => s.signal.lens)).size / 3;
+   const meanProvenance = scored.length ? scored.reduce((n, s) => n + s.signal.provenance_quality, 0) / scored.length : 0;
+@@ -111,10 +409,39 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
+   }
+ 
+   const consensusGap = Math.round(100 * Math.tanh((bullSum - bearSum) / 2));
+-  const pricedSince = issuer && startPrice(dominant)
++  const pricedSince = issuer && dominant.length && Number(priceNow) > 0 && startPrice(dominant)
+     ? round(directionSign(direction) * (priceNow / startPrice(dominant) - 1), 4)
+     : 0;
+ 
++  const components = {
++    conviction: round(conviction),
++    crowding: round(crowdingValue),
++    edge: round(edge),
++    corroboration_bonus: round(corroborationBonus),
++    corroborating_actors: actors.size,
++    freshness: round(freshness),
++    lag_days: round(weightedMean("lagDays"), 1),
++    lens_completeness: round(lensCompleteness),
++    mean_provenance: round(meanProvenance),
++    confidence: round(confidence),
++    version
++  };
++  if (live) {
++    Object.assign(components, {
++      derived_strength: round(weightedComponent("strength"), 2),
++      drift_ratio: round(weightedComponent("drift_ratio")),
++      repeat_filings_30d: round(weightedComponent("repeat_filings_30d"), 1),
++      mean_alpha: round(weightedComponent("alpha")),
++      alpha_usable: indexed.some((s) => s.components.alpha_usable),
++      clusters: indexed.filter((s) => s.components.cluster).length,
++      priced_count: indexed.length,
++      unpriced_count: unpriced,
++      // Ledger eligibility gates on this: a name with no priced signal is not bookable, whatever
++      // its `priced_since` drift says.
++      priced: indexed.length > 0
++    });
++  }
++
+   return {
+     ticker: issuer.ticker,
+     name: issuer.name,
+@@ -125,39 +452,45 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById) {
+     confidence: round(confidence),
+     consensus_gap: consensusGap,
+     signal_count: signals.length,
+-    eligible_count: scored.length,
++    eligible_count: indexed.length,
++    unpriced_count: unpriced,
+     lenses: [...new Set(scored.map((s) => s.signal.lens))],
+     priced_since: pricedSince,
+-    components: {
+-      conviction: round(conviction),
+-      crowding: round(crowdingValue),
+-      edge: round(edge),
+-      corroboration_bonus: round(corroborationBonus),
+-      corroborating_actors: actors.size,
+-      freshness: round(freshness),
+-      lag_days: round(weightedMean("lagDays"), 1),
+-      lens_completeness: round(lensCompleteness),
+-      mean_provenance: round(meanProvenance),
+-      confidence: round(confidence)
+-    },
+-    reasons: buildReasons({ dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored }),
+-    methodology_version: METHODOLOGY_VERSION
++    components,
++    reasons: buildReasons({
++      dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored, live, unpriced, components
++    }),
++    methodology_version: version
+   };
+ }
+ 
+-function weightedMeanFromSignals(rows, rowKey, field) {
+-  const total = rows.reduce((n, s) => n + s.weight, 0);
+-  if (!total) return 0;
+-  return rows.reduce((n, s) => n + s.weight * (s[rowKey]?.[field] ?? 0), 0) / total;
+-}
+-
+ function startPrice(dominant) {
+   const oldest = dominant.at(-1);
+   return oldest ? Math.min(...dominant.map((s) => s.signal.price_at_disclosure)) : 0;
+ }
+ 
+-function buildReasons({ dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored }) {
++function buildReasons({
++  dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored, live = false, unpriced = 0, components = {}
++}) {
+   const reasons = [];
++  if (live) {
++    reasons.push(`${scored.length - unpriced} of ${scored.length} signals priced; ${unpriced} unpriced signal(s) excluded from AIX`);
++    if (!scored.length) reasons.push("no eligible signal in three half-lives");
++    else if (!scored.length - unpriced) reasons.push("no priced signal — AIX stays 0 until a close exists");
++    if (scored.length - unpriced) {
++      reasons.push(`weighted derived strength ${components.derived_strength} over ${components.priced_count} priced signal(s)`);
++      reasons.push(
++        `crowding ${components.crowding} from a ${components.drift_ratio}× expected drift and ` +
++        `${components.repeat_filings_30d} same-direction filing(s) in ${AIX2.repeatWindowDays} days`
++      );
++      reasons.push(
++        components.alpha_usable
++          ? `actor alpha ${components.mean_alpha} from measured 20-day cohorts`
++          : `actor alpha ${components.mean_alpha} held near the role prior — thin until ${AIX2.alphaUsableCohorts} cohorts`
++      );
++      if (components.clusters) reasons.push(`${components.clusters} open-market purchase cluster(s) at strength floor ${AIX2.clusterStrengthFloor}`);
++    }
++  }
+   if (actors.size >= 2) {
+     const orgs = new Set(dominant.filter((s) => s.actor?.org).map((s) => s.actor.org));
+     reasons.push(`${actors.size} independent actors${orgs.size ? ` (${[...orgs].slice(0, 2).join(", ")})` : ""} point the same way within ${CORROBORATION_WINDOW_DAYS} days`);
+@@ -176,9 +509,12 @@ function buildReasons({ dominant, actors, crowding, pricedSince, lensCompletenes
+   return reasons;
+ }
+ 
+-export function rankIssuers(rows, actors, now = new Date()) {
++export function rankIssuers(rows, actors, now = new Date(), options = {}) {
+   const actorById = new Map(actors.map((a) => [a.id, a]));
+   return rows
+-    .map(({ issuer, signals }) => ({ issuer, score: scoreIssuer(issuer, signals, now, issuer.price, actorById) }))
++    .map(({ issuer, signals }) => ({
++      issuer,
++      score: scoreIssuer(issuer, signals, now, issuer.price_now ?? issuer.price, actorById, options)
++    }))
+     .sort((a, b) => b.score.aix - a.score.aix || b.score.components.freshness - a.score.components.freshness);
+ }

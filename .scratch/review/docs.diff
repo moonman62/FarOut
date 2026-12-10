@@ -1,0 +1,245 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index a476c99..95540ec 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -3,18 +3,49 @@
+ ## Run
+ 
+ ```
+-pnpm seed
+-pnpm start        # http://127.0.0.1:8787
++pnpm seed         # demo fixtures into data/farout.db
++pnpm start        # http://127.0.0.1:8787 (demo default)
+ pnpm test
++pnpm smoke
++pnpm contact --email=you@example.com  # the one SEC contact; ingest refuses while unset
++pnpm universe     # live: resolve universe + watchlist to CIKs, mark vanished names delisted
++pnpm universe:dry # the same without writing
++pnpm ingest       # live: polite EDGAR discovery pass for the active universe + watchlist, then prices, snapshot and ledger
++pnpm ingest:dry   # the same window, lists what would be fetched, writes nothing (no prices, no ledger)
++pnpm ingest:resume # clear a 403/429 cooldown and resume from the cursors
++pnpm backfill     # live, manual: 12 months of Form 4 history as calibration only
++pnpm backfill:dry # the same walk, counts what would be fetched, stores nothing
++pnpm backfill:report # print role-prior evidence and its biases, no network
++pnpm prices       # live: cache one Yahoo chart file per active ticker; delisted names are skipped
++pnpm ledger       # read-only success verdict against the ADR-0006 thresholds
++pnpm filings:retry <accession>  # re-open one rejected filing after a fix
++pnpm schedule     # register the nightly 23:30 ET Windows task; :show / :unregister manage it
++pnpm nightly      # run the nightly wrapper once now, windowless
+ ```
+ 
+-Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
++Operator procedures live in `docs/RUNBOOK.md` (throttle recovery, rejections, unpriced days,
++`partial` nights, the verdict, stopping the task). `pnpm schedule:show` prints the task definition
++without registering it.
++
++The backfill is for calibration before go-live and creates no ledger pick or cohort. It keeps its
++own progress (`backfill_progress`), so the nightly cursor stays on its seven-day window; an
++interrupted run resumes at the unfinished page and `--restart` clears progress. Delisted universe
++names are walked, pre-2023 filings without a 10b5-1 flag parse, and 403/404 on a re-offer is a
++tolerated deletion. Read `docs/live/backfill.md` before running it; the survivorship and amendment
++biases are written to `data/backfill/notes.md` and `GET /api/v1/calibration`.
++
++Run `pnpm universe` against a live database before the first `FAROUT_MODE=live` ingest. It reads the committed `data/universe.txt`, resolves through the official SEC exchange file and reports unmatched names; dry run first when editing the file. Discoveries, prices and later stages read active universe rows only. A scheduled ingest exits before any SEC call on a weekend or exchange holiday; `--date=YYYY-MM-DD` pretends it is that New York day.
++
++`FAROUT_MODE=live` selects `data/live.db`, the live banner and an empty desk until `pnpm ingest` runs. Live and demo never share rows. `FAROUT_DB` overrides the path when set. Node ≥ 22.5 is required (`node:sqlite`). No `pnpm install` needed; there are no dependencies.
+ 
+ ## Layout
+ 
+ - `src/router.js` is hand-rolled; add routes in `src/routes/*.js` and register in `src/routes/index.js`.
+ - All SQL belongs in `src/repo.js`. Pure math belongs in `src/scoring.js` and must stay I/O-free.
+-- `src/config.js` holds every tunable constant and both allowed kind catalogues. Changing a weight means bumping `METHODOLOGY_VERSION`.
++- `src/config.js` holds every tunable constant and both allowed kind catalogues. Changing a weight means bumping `METHODOLOGY_VERSION`. `FAROUT_MODE` and the per-mode DB paths live here too.
++- `src/prices.js` is the paced, cached Yahoo daily transport and split maths; price SQL lives in `src/repo.js`.
++- `src/backfill.js` is pure submissions-page selection; `src/run-backfill.js` and `src/calibration.js` are the calibration job and its role evidence. Backfilled rows carry `calibration` and never create a ledger row.
++- `src/db.js` opens a database for one mode, applies schema migrations and stamps `demo`/`source`/`as_of` metadata. Payloads read those meta values; never hardcode them.
+ - `public/` is a no-build ESM SPA. Views live one-per-file under `public/views/`; `app.js` routes. No framework, no bundler.
+ - Fixtures come from `scripts/seed.js`; keep it deterministic.
+ 
+diff --git a/GLOSSARY.md b/GLOSSARY.md
+index 39cd2b9..73f658a 100644
+--- a/GLOSSARY.md
++++ b/GLOSSARY.md
+@@ -52,6 +52,8 @@ Terms are normative. Code must use these names.
+ | **Information coefficient (IC)** | Rank correlation between AIX and forward excess return. |
+ | **Ingest cursor** | Last successfully processed accession per issuer; bounds catch-up. |
+ | **Ingest universe** | The committed ~500 liquid tickers plus the watchlist that ingest polls. |
++| **Universe refresh** | Resolving the committed ticker file plus the watchlist to CIKs through the official exchange file, with a no-write dry run. |
++| **Delisted** | A universe CIK that left the official exchange file. Kept for history; excluded from discovery and price fetches. |
+ | **Desk note** | Human-authored note with provenance and confidence, attached to an issuer. |
+ | **Watchlist** | Locally tracked issuers; new signals create alerts. |
+ | **Adapter** | Module mapping one provider's payloads onto the signal contract. |
+diff --git a/README.md b/README.md
+index ef44631..bd3ab5d 100644
+--- a/README.md
++++ b/README.md
+@@ -12,12 +12,65 @@ Requires Node ≥ 22.5 (built-in `node:sqlite`), no install step and no cloud ac
+ 
+ ```bash
+ pnpm seed
+-pnpm start          # http://127.0.0.1:8787
+-pnpm test           # 43 tests: scoring invariants, API contract, seed integrity
++pnpm start          # demo desk, http://127.0.0.1:8787
++pnpm test           # scoring invariants, API contract, seed integrity, live-mode foundation
+ ```
+ 
+ The server binds loopback, generates an API key at `data/api-key.txt`, and shows it on the **API** page.
+ 
++### Sources and modes
++
++`FAROUT_MODE` selects the database and the banner. It defaults to `demo`, which uses synthetic fixtures in `data/farout.db`. Live mode is explicit and owns `data/live.db`; the two never share rows.
++
++```bash
++# PowerShell
++$env:FAROUT_MODE="live"; pnpm start
++
++# bash
++FAROUT_MODE=live pnpm start
++```
++
++A fresh live desk starts empty on purpose and points you at `pnpm ingest`. `pnpm seed` always targets the demo database unless `FAROUT_DB` is set explicitly. Every payload carries `source`, `as_of` and `demo`, all read from database metadata.
++
++Before the first ingest, set the one contact EDGAR requires and resolve the committed universe and
++watchlist to CIKs:
++
++```bash
++pnpm contact --email="you@example.com"   # the one SEC identity; ingest refuses while unset
++pnpm universe:dry   # validate and report; writes nothing
++pnpm universe       # write, and mark vanished names delisted
++```
++
++Then run the nightly pass by hand, or dry-run it first:
++
++```bash
++pnpm ingest:dry     # list what would be fetched; writes nothing (no prices, no ledger)
++pnpm ingest         # fetch, parse and store new Form 4s for the active universe + watchlist
++```
++
++Before go-live, calibrate role priors and half-lives against twelve months of history. The backfill
++is calibration only: it creates no ledger pick or cohort.
++
++```bash
++pnpm backfill:dry     # count the history pages it would walk; stores nothing
++pnpm backfill         # store calibration rows, resumable at the unfinished page
++pnpm backfill:report  # read role evidence and the survivorship/amendment biases, no network
++```
++
++See `docs/live/backfill.md` for the procedure and the biases, and `GET /api/v1/calibration` for the
++same read over the API.
++
++Install the unattended path on Windows, then let it run:
++
++```bash
++pnpm schedule       # register the nightly task at 23:30 New York, windowless, rot. log
++pnpm schedule:show  # inspect it; pnpm schedule:unregister removes it
++```
++
++The nightly task logs to a rotating `data/logs/ingest.log`; the desk rail shows the last run's
++health. `docs/RUNBOOK.md` covers throttle recovery, rejections, unpriced days, `partial` nights,
++the success verdict and stopping the task.
++
+ ![Opportunities](shots/dashboard.png)
+ 
+ ## What is here
+@@ -44,7 +97,7 @@ Read `docs/VISION.md` for the argument and `docs/SCORING.md` for the model.
+ 
+ ## The score
+ 
+-AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and `methodology_version: aix-1`. Signals older than three half-lives drop out of the index but remain visible.
++AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-2` on the live desk (strength and crowding derived from the filing), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
+ 
+ ## API in one screen
+ 
+@@ -65,6 +118,8 @@ src/            server, router, repo (all SQL), scoring, dossier, auth
+ src/routes/     thin HTTP surfaces
+ public/         no-build ESM SPA
+ scripts/seed.js deterministic fixtures
++scripts/universe.js committed universe -> CIK refresh, dry-run capable
++scripts/backfill.js twelve-month calibration backfill, dry-run and report capable
+ scripts/smoke.js end-to-end check
+ test/           node:test suites
+ docs/           vision, glossary, scoring, data contract, ADRs
+@@ -74,7 +129,7 @@ No runtime dependencies. See `docs/ARCHITECTURE.md` and the ADRs.
+ 
+ ## Limits
+ 
+-No execution, no intraday ticks, no learned ranker, no live feeds yet. Scores compare only within this 26-issuer universe. Crowding is authored, not measured. Adapter contract and honesty rules are in `docs/DATA.md`.
++No execution, no intraday ticks, no learned ranker, no live feeds yet. Scores compare only within this 26-issuer demo universe. Crowding is authored in demo mode. Adapter contract and honesty rules are in `docs/DATA.md`.
+ 
+ ## License
+ 
+diff --git a/docs/ARCHITECTURE.md b/docs/ARCHITECTURE.md
+index 4735769..6ca0c86 100644
+--- a/docs/ARCHITECTURE.md
++++ b/docs/ARCHITECTURE.md
+@@ -6,17 +6,36 @@ Single Node.js process, zero runtime dependencies, SQLite via the built-in `node
+ 
+ ```
+ browser (vanilla ESM SPA) ─┐
+-                           ├─ HTTP :8787 ─ routes ─ scoring ─ SQLite (data/farout.db)
++                           ├─ HTTP :8787 ─ routes ─ scoring ─ SQLite (data/farout.db or data/live.db)
+ AI agent (JSON + API key) ─┘
+ ```
+ 
++`FAROUT_MODE` (`demo` default, `live` explicit) picks the database. Live and demo are separate files with separate metadata; no row crosses. Demo keeps the `aix-1` fixture cache, live opens empty until ingest.
++
+ ## Layers
+ 
+ - `src/server.js` — process entry: config, DB open, router, static files, graceful shutdown.
++- `src/db.js` — mode-aware open, additive migrations, database metadata (`demo`, `source`, `as_of`, methodology).
+ - `src/router.js` — method+path dispatch with `:param` capture; no framework.
+-- `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `agent`, `system`.
++- `src/routes/` — one module per surface: `pages`, `issuers`, `signals`, `actors`, `opportunities`, `watchlist`, `alerts`, `notes`, `filings`, `ingest`, `ledger`, `calibration`, `system`.
+ - `src/repo.js` — all SQL. Routes never build SQL strings.
+ - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
++- `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
++- `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
++- `src/alerts.js` — live watchlist rule: one append-only alert per ticker and observed day, recounted from stored rows inside the ingest transaction.
++- `src/ledger.js` — pure ledger rules: eligibility, book selection, signed net return, excess, hit, IC, drawdown. No I/O.
++- `src/ledger-run.js` — the transactional ledger day and the raw metrics read.
++- `src/ledger-read.js` — read model over the engine: rules version, counts, metrics, thin-labelled success read, kill clock, book and cohort rows.
++- `src/market-calendar.js` — pure New York market calendar: weekends and observed exchange holidays.
++- `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
++- `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
++- `src/run-daily.js` — the single-flight ingest job: cheap exit, discovery, store, cursor, run record.
++- `src/ingest-status.js` — health payload: health, last run, last success, last bad night, counts, current errors.
++- `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
++- `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
++- `src/backfill.js` — pure twelve-month window and submissions-history page selection.
++- `src/run-backfill.js` — the manual calibration backfill: per-issuer page resume, chunked history pricing, no ledger rows.
++- `src/calibration.js` — role evidence, the pre-go-live calibration read and the recorded survivorship/amendment biases.
+ - `src/dossier.js` — assembles issuer views and agent briefs from repo rows plus scores.
+ - `src/auth.js` — API key check, loopback bootstrap, rate limit.
+ - `src/schema.sql` — DDL, applied idempotently at open.
+@@ -34,7 +53,7 @@ AI agent (JSON + API key) ─┘
+ 
+ 1. Router matches; unknown path falls through to static, then to the SPA shell for page routes.
+ 2. `/api/v1/*` requires `X-API-Key` (or `?key=`) and passes the rate limiter.
+-3. Route parses/validates query, calls repo and scoring, returns JSON with `methodology_version`.
++3. Route parses/validates query, calls repo and scoring, returns JSON with `source`, `as_of`, `demo` and `methodology_version`, all read from the selected database's metadata.
+ 4. Errors are JSON `{ error: { code, message } }` with correct status; unexpected errors are logged without stack leakage.
+ 
+ ## Data flow for a score
+@@ -43,9 +62,21 @@ AI agent (JSON + API key) ─┘
+ 
+ Signals older than three half-lives are excluded from the index but remain visible in history.
+ 
++Live ingest flow (tickets 03–05): `active universe + watchlist → submissions JSON past the cursor (seven-day floor) → accession raw XML → form4.parse (non-derivative P/S only, all owners) → filings_inbox state + signal rows → cursor advance → supersession → scoring`. A parse failure is an inbox rejection with a reason and still advances the cursor; a 403/404 on a fetched accession is tolerated; a transport failure leaves the issuer's cursor where it was. A weekend or exchange holiday makes no SEC request at all. `--dry-run` lists the window and writes nothing.
++
++Transactions nest through savepoints, so `runDaily` can wrap a cursor advance and `storeFiling` (which opens its own transaction) per filing without a "transaction within a transaction" error.
++
++Calibration backfill flow (ticket 11): `every resolved universe row, delisted included → submissions history pages newest first → window-filtered 4/4/A → chunked Yahoo history around the report dates → accession raw XML → storeFiling with calibration flags → per-page progress → role evidence`. It never calls the ledger. A completed issuer is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact.
++
+ ## Failure modes
+ 
+-- Missing DB → server explains to run `pnpm seed`.
++- Missing demo DB → server explains to run `pnpm seed`.
++- Empty live DB → server starts, shows a live banner and explains `pnpm ingest`; it is not an error.
++- Weekend or exchange holiday → the run records a `skipped` row and returns before any transport call.
++- No resolved universe → the run skips and points at `pnpm universe`; it does not guess CIKs.
++- An issuer fetch fails → the run is `partial` or `failed`, the error is on the run and the status payload, and that issuer's cursor stays put for the next run.
++- Existing DB without live columns → additive migration runs on open; fixture semantics are unchanged.
++- Yahoo bar absent or throttled → the day is recorded in `price_unpriced_days`, shown in the desk meta and never filled with an older close; a same-day rerun reuses the cache.
+ - Corrupt key file → regenerated with a warning; existing agent clients must re-read the key.
+ - Port busy → clear error and `FAROUT_PORT` guidance.
+ - Seed is idempotent: deletes and re-inserts the demo universe.

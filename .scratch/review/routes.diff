@@ -1,0 +1,1233 @@
+diff --git a/src/ingest.js b/src/ingest.js
+new file mode 100644
+index 0000000..997deb1
+--- /dev/null
++++ b/src/ingest.js
+@@ -0,0 +1,139 @@
++// Ingest entry. `pnpm ingest` is the manual fallback for the 23:30 ET schedule.
++//
++//   pnpm ingest                 one real discovery pass against the active universe + watchlist
++//   pnpm ingest --dry-run       the same pass, listing what it would fetch and store, writing nothing
++//   pnpm ingest --date=...      pretend it is that New York date (weekend/holiday checks included)
++//   pnpm ingest:resume          clear a throttle cooldown and resume from the cursors
++//   pnpm ingest --log-file=...  also append to the rotating nightly log (--quiet silences stdout)
++//
++// The SEC transport declares the contact User-Agent and paces at one request per second.
++
++import { parseArgs } from "node:util";
++import {
++  DB_PATH,
++  INGEST_LOG_KEEP,
++  INGEST_LOG_MAX_BYTES,
++  INGEST_LOG_PATH,
++  MODE,
++  RAW_DIR
++} from "./config.js";
++import { requireContact } from "./contact.js";
++import { openDb } from "./db.js";
++import { createYahooTransport } from "./prices.js";
++import { runDaily } from "./run-daily.js";
++import { createSecTransport } from "./sec.js";
++import { createRotatingLog } from "./rotating-log.js";
++
++const DATE = /^\d{4}-\d{2}-\d{2}$/;
++
++function parseOptions(argv) {
++  const { values } = parseArgs({
++    args: argv,
++    options: {
++      "dry-run": { type: "boolean", default: false },
++      resume: { type: "boolean", default: false },
++      quiet: { type: "boolean", default: false },
++      "log-file": { type: "string" },
++      date: { type: "string" }
++    },
++    allowPositionals: false
++  });
++  if (values.date && !DATE.test(values.date)) throw new Error(`--date needs YYYY-MM-DD, got "${values.date}".`);
++  return {
++    dryRun: values["dry-run"],
++    resume: values.resume,
++    quiet: values.quiet,
++    logFile: values["log-file"] === "" ? INGEST_LOG_PATH : values["log-file"] ?? null,
++    date: values.date ?? null
++  };
++}
++
++function nowFor(date) {
++  // Noon in New York for the chosen day, so the calendar check sees the intended date.
++  return date ? new Date(`${date}T17:00:00.000Z`) : new Date();
++}
++
++let options;
++try {
++  options = parseOptions(process.argv.slice(2));
++} catch (err) {
++  console.error(`Ingest option error: ${err.message}`);
++  process.exit(2);
++}
++
++const log = options.logFile
++  ? createRotatingLog(options.logFile, { maxBytes: INGEST_LOG_MAX_BYTES, keep: INGEST_LOG_KEEP })
++  : null;
++const say = (line) => { if (!options.quiet) console.log(line); log?.write(line); };
++const warn = (line) => { console.error(line); log?.write(`ERROR ${line}`); };
++
++if (MODE !== "live") {
++  say("Ingest ran against the demo database. Nothing was fetched.");
++  say('Use the live desk: PowerShell: $env:FAROUT_MODE="live"; pnpm ingest');
++} else {
++  try {
++    requireContact();
++  } catch (err) {
++    warn(err.message);
++    log?.close();
++    process.exit(2);
++  }
++  const db = openDb(DB_PATH, { mode: MODE });
++  try {
++    const report = await runDaily(db, {
++      transport: createSecTransport(),
++      prices: createYahooTransport(),
++      now: nowFor(options.date),
++      dryRun: options.dryRun,
++      resume: options.resume,
++      trigger: options.resume ? "manual-resume" : options.date ? "manual-backdated" : "manual",
++      rawDir: RAW_DIR,
++      log: say
++    });
++
++    if (report.skipped_reason?.includes("universe is empty")) {
++      say("Live ingest foundation ready: no issuer was polled.");
++      say("Resolve the committed universe first: pnpm universe:dry, then pnpm universe.");
++    } else if (report.status === "skipped") {
++      say(`Run ${report.run_id ?? "(none)"} skipped; no transport call was made.`);
++      if (report.throttled) say(`Resume after the cooldown with: ${report.resume_command}`);
++    } else if (report.dry_run) {
++      for (const item of report.would_fetch) {
++        say(`  would fetch ${item.form} ${item.accession} for ${item.ticker} (accepted ${item.accepted_at})`);
++      }
++      say(`Dry run ${report.run_id}: ${report.fetch_planned} filing(s) would be fetched; nothing was written.`);
++      if (report.throttled) {
++        say(`EDGAR throttled the pass. Wait ${report.throttle_until}, then resume: ${report.resume_command}`);
++      }
++    } else {
++      say(`Run ${report.run_id} finished ${report.status}.`);
++      if (report.signals_stored) say(`Signals stored: ${report.signals_stored}.`);
++      if (report.rejects) say(`Rejected filings kept in the inbox: ${report.rejects}.`);
++      if (report.deletions) say(`Tolerated post-acceptance deletions: ${report.deletions}.`);
++      if (report.ledger) {
++        say(
++          `Ledger ${report.ledger.day}: snapshot ${report.ledger.snapshot ? "created" : "already materialised"}, ` +
++          `${report.ledger.long_book} long / ${report.ledger.short_book} short pick(s), ` +
++          `${report.ledger.cohorts_opened} cohort(s) opened, ${report.ledger.entries_filled} entry fill(s), ` +
++          `${report.ledger.entries_unpriced} unpriced, ${report.ledger.closed} close(s).`
++        );
++      }
++      if (report.throttled) {
++        say(`EDGAR throttled the pass. Wait for the cooldown, then resume: ${report.resume_command}`);
++        say("Throttle steps are in docs/RUNBOOK.md.");
++      }
++      if (report.errors.length) {
++        warn("Issuer errors (the cursor stays put for the next run):");
++        for (const error of report.errors) warn(`  ${error.ticker ?? "issuer"} (${error.cik}): ${error.message}`);
++      }
++    }
++
++    if (report.status === "failed") process.exitCode = 1;
++  } catch (err) {
++    warn(`Ingest failed: ${err.message}`);
++    process.exitCode = 1;
++  } finally {
++    db.close();
++    log?.close();
++  }
++}
+diff --git a/src/prices.js b/src/prices.js
+new file mode 100644
+index 0000000..7c63106
+--- /dev/null
++++ b/src/prices.js
+@@ -0,0 +1,350 @@
++// Yahoo daily price transport and cache.
++//
++// One chart file per ticker per requested day, paced and cached in price_bars. Raw open/high/low/
++// close, adjusted close and corporate-action events are persisted with the retrieval timestamp.
++// A failed or absent bar is recorded in price_unpriced_days and never filled with an older close.
++// Historical windows (the calibration backfill) are requested as explicit period chunks under the
++// one-year chart range and their coverage is remembered so a resume does not refetch them.
++// Yahoo is unofficial and keyless: we identify as a browser, pace our own calls and retry 429/5xx
++// with exponential backoff. Tests inject a fake transport, never the network.
++
++import { BACKFILL_PRICE_CHUNK_DAYS, BENCHMARK_SYMBOLS, YAHOO_MAX_RANGE_DAYS } from "./config.js";
++import { transaction } from "./db.js";
++import {
++  clearUnpricedDay,
++  getPriceBar,
++  getUnpricedDay,
++  ledgerOpenSymbols,
++  priceRangeCovering,
++  rawClose,
++  recordPriceRange,
++  recordUnpricedDay,
++  splitFactor,
++  universeCounts,
++  universeForPricing,
++  upsertPriceBar
++} from "./repo.js";
++
++export const YAHOO_BROWSER_USER_AGENT =
++  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FarOut/0.2";
++export const YAHOO_CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
++export const PRICE_PACE_MS = 1_000;
++export const PRICE_RANGE = "1y";
++export const PRICE_RETRIES = 3;
++export const PRICE_TIMEOUT_MS = 20_000;
++
++const DAY_MS = 86_400_000;
++const isoDay = (epochSeconds) => new Date(Number(epochSeconds) * 1_000).toISOString().slice(0, 10);
++const finite = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
++const asDay = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
++const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
++
++export const PRICE_HISTORY_CHUNK_DAYS = BACKFILL_PRICE_CHUNK_DAYS;
++
++/**
++ * Split an inclusive day range into consecutive chunks no wider than `chunkDays` (and never wider
++ * than Yahoo's one-year `range` behaviour). Yahoo cannot serve a `range` older than a year, so a
++ * twelve-month backfill always asks with explicit `period1`/`period2` bounds.
++ */
++export function chunkRange(from, to, chunkDays = PRICE_HISTORY_CHUNK_DAYS) {
++  const start = asDay(from);
++  const end = asDay(to);
++  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) return [];
++  const width = Math.max(1, Math.min(Number(chunkDays) || PRICE_HISTORY_CHUNK_DAYS, YAHOO_MAX_RANGE_DAYS));
++  const chunks = [];
++  for (let cursor = start; cursor <= end; cursor = addDays(cursor, width)) {
++    chunks.push({ from: cursor, to: addDays(cursor, width - 1) > end ? end : addDays(cursor, width - 1) });
++  }
++  return chunks;
++}
++
++/** The chart URL: `range=1y` by default, or explicit periods for a historical span. */
++export function yahooChartUrl(ticker, { from, to } = {}) {
++  const symbol = encodeURIComponent(String(ticker).toUpperCase());
++  const base = `${YAHOO_CHART_BASE}/${symbol}`;
++  if (!from || !to) return `${base}?range=${PRICE_RANGE}&interval=1d&events=div,split`;
++  const period1 = Math.floor(Date.parse(`${asDay(from)}T00:00:00Z`) / 1_000);
++  const period2 = Math.floor(Date.parse(`${asDay(to)}T00:00:00Z`) / 1_000) + 86_400;
++  return `${base}?period1=${period1}&period2=${period2}&interval=1d&events=div,split`;
++}
++
++/**
++ * Normalize a Yahoo v8 chart payload. Bars with no usable close are dropped; that is what makes
++ * an absent share price an unpriced day rather than a zero. 404/error payloads map to a reason.
++ */
++export function parseChart(body) {
++  const chart = body?.chart;
++  if (!chart || chart.error) return { ok: false, reason: "not_found" };
++  const result = Array.isArray(chart.result) ? chart.result[0] : null;
++  if (!result) return { ok: false, reason: "not_found" };
++
++  const stamps = Array.isArray(result.timestamp) ? result.timestamp : [];
++  const quote = result.indicators?.quote?.[0] ?? {};
++  const adjusted = result.indicators?.adjclose?.[0]?.adjclose ?? [];
++  const bars = [];
++
++  for (let i = 0; i < stamps.length; i++) {
++    const close = finite(quote.close?.[i]);
++    if (close == null || !Number.isFinite(Number(stamps[i]))) continue;
++    bars.push({
++      d: isoDay(stamps[i]),
++      open: finite(quote.open?.[i]),
++      high: finite(quote.high?.[i]),
++      low: finite(quote.low?.[i]),
++      close,
++      adjclose: finite(adjusted[i]),
++      volume: finite(quote.volume?.[i])
++    });
++  }
++
++  const events = [];
++  for (const [key, event] of Object.entries(result.events?.splits ?? {})) {
++    const numerator = finite(event?.numerator);
++    const denominator = finite(event?.denominator);
++    if (numerator == null || denominator == null || !event?.date) continue;
++    events.push({ type: "split", d: isoDay(event.date ?? key), numerator, denominator, splitRatio: event.splitRatio ?? `${numerator}:${denominator}` });
++  }
++  for (const [key, event] of Object.entries(result.events?.dividends ?? {})) {
++    const amount = finite(event?.amount);
++    if (amount == null || !event?.date) continue;
++    events.push({ type: "dividend", d: isoDay(event.date ?? key), amount });
++  }
++
++  if (!bars.length) return { ok: false, reason: "absent_bar" };
++  bars.sort((a, b) => a.d.localeCompare(b.d));
++  events.sort((a, b) => a.d.localeCompare(b.d));
++  return { ok: true, bars, events };
++}
++
++/**
++ * Narrow transport: `getDailyBars(ticker)`. One request per call, at most one per pace window.
++ * Injectable fetch/clock/sleep so the suite stays offline and instant.
++ */
++export function createYahooTransport({
++  fetchImpl = fetch,
++  userAgent = YAHOO_BROWSER_USER_AGENT,
++  paceMs = PRICE_PACE_MS,
++  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
++  nowMs = () => Date.now(),
++  retries = PRICE_RETRIES,
++  timeoutMs = PRICE_TIMEOUT_MS
++} = {}) {
++  let lastAt = null;
++
++  const wait = async () => {
++    const delay = lastAt == null ? 0 : paceMs - (nowMs() - lastAt);
++    lastAt = nowMs();
++    await sleep(Math.max(0, delay));
++  };
++
++  const backoff = (attempt) => sleep(paceMs * 2 ** attempt);
++
++  return {
++    async getDailyBars(ticker, { from, to } = {}) {
++      await wait();
++      let failure = "fetch_failed";
++      for (let attempt = 0; attempt <= retries; attempt++) {
++        let res;
++        try {
++          res = await fetchImpl(yahooChartUrl(ticker, { from, to }), {
++            headers: {
++              "User-Agent": userAgent,
++              Accept: "application/json,text/plain,*/*",
++              "Accept-Language": "en-US,en;q=0.9"
++            },
++            signal: AbortSignal.timeout(timeoutMs)
++          });
++        } catch (err) {
++          failure = err?.message ?? "fetch_failed";
++          if (attempt < retries) await backoff(attempt);
++          continue;
++        }
++        if (res.status === 404) return { ok: false, reason: "not_found" };
++        if (res.status === 429 || res.status >= 500) {
++          failure = `http_${res.status}`;
++          if (attempt < retries) await backoff(attempt);
++          continue;
++        }
++        if (!res.ok) throw new Error(`Yahoo chart returned HTTP ${res.status}.`);
++        return parseChart(await res.json());
++      }
++      return { ok: false, reason: "fetch_failed", error: failure };
++    }
++  };
++}
++
++export function isTradingDay(day) {
++  const weekday = new Date(`${day}T12:00:00Z`).getUTCDay();
++  return weekday !== 0 && weekday !== 6;
++}
++
++/** Persist one fetched file, attaching each event to the bar on or before its date. */
++function persistFile(db, ticker, result, now) {
++  const taken = new Set(result.bars.map((bar) => bar.d));
++  const buckets = new Map(result.bars.map((bar) => [bar.d, []]));
++  for (const event of result.events) {
++    // Prefer the event's own bar; otherwise the latest bar at or before it; otherwise the first.
++    let target = taken.has(event.d) ? event.d : null;
++    if (!target) {
++      for (const bar of result.bars) if (bar.d <= event.d) target = bar.d;
++    }
++    target ??= result.bars[0].d;
++    buckets.get(target)?.push(event);
++  }
++  transaction(db, () => {
++    for (const bar of result.bars) {
++      upsertPriceBar(db, {
++        ...bar,
++        ticker,
++        events: buckets.get(bar.d) ?? [],
++        source: "yahoo",
++        retrieved_at: now.toISOString()
++      });
++    }
++  });
++}
++
++/**
++ * Fetch (or reuse) one ticker's bar for one day.
++ *
++ * Returns `priced`, `cached`, `unpriced`, `cached_unpriced` or `non_trading_day`. A same-day
++ * second call always reuses the first result, including a negative one.
++ */
++export async function fetchDailyPrice(db, ticker, day, { transport, now = new Date(), force = false } = {}) {
++  if (!transport) throw new Error("fetchDailyPrice needs a price transport.");
++  const symbol = String(ticker).toUpperCase();
++  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`Day must be YYYY-MM-DD, got "${day}".`);
++  if (!isTradingDay(day)) return { ticker: symbol, d: day, state: "non_trading_day" };
++
++  if (!force) {
++    const bar = getPriceBar(db, symbol, day);
++    if (bar) return { ticker: symbol, d: day, state: "cached", bar };
++    const unpriced = getUnpricedDay(db, symbol, day);
++    if (unpriced) return { ticker: symbol, d: day, state: "cached_unpriced", reason: unpriced.reason };
++  }
++
++  let result;
++  try {
++    result = await transport.getDailyBars(symbol);
++  } catch {
++    result = { ok: false, reason: "fetch_failed" };
++  }
++
++  if (!result?.ok) {
++    const reason = result?.reason ?? "fetch_failed";
++    recordUnpricedDay(db, { ticker: symbol, d: day, reason, recorded_at: now.toISOString() });
++    return { ticker: symbol, d: day, state: "unpriced", reason };
++  }
++
++  persistFile(db, symbol, result, now);
++  const bar = getPriceBar(db, symbol, day);
++  if (bar) {
++    clearUnpricedDay(db, symbol, day);
++    return { ticker: symbol, d: day, state: "priced", bar };
++  }
++  recordUnpricedDay(db, { ticker: symbol, d: day, reason: "absent_bar", recorded_at: now.toISOString() });
++  return { ticker: symbol, d: day, state: "unpriced", reason: "absent_bar" };
++}
++
++/**
++ * Ensure a historical window is cached, in chunks the provider can serve.
++ *
++ * Each chunk is requested with explicit periods and recorded as covered only when it succeeds, so
++ * an interrupted backfill resumes without spending the provider's rate on the windows already
++ * stored. A failed chunk leaves its dates absent rather than filled; the caller decides whether to
++ * retry. Returns a report instead of throwing, like the daily path.
++ */
++export async function ensurePriceHistory(db, ticker, {
++  from, to, transport, now = new Date(), chunkDays = PRICE_HISTORY_CHUNK_DAYS
++} = {}) {
++  if (!transport) throw new Error("ensurePriceHistory needs a price transport.");
++  const symbol = String(ticker).toUpperCase();
++  const report = { ticker: symbol, from: asDay(from), to: asDay(to), chunks: 0, fetched: 0, covered: 0, failed: 0, bars: 0 };
++
++  for (const chunk of chunkRange(from, to, chunkDays)) {
++    if (priceRangeCovering(db, symbol, chunk.from, chunk.to)) { report.covered += 1; continue; }
++    report.chunks += 1;
++    let result;
++    try {
++      result = await transport.getDailyBars(symbol, { from: chunk.from, to: chunk.to });
++    } catch {
++      result = { ok: false, reason: "fetch_failed" };
++    }
++    if (!result?.ok) { report.failed += 1; continue; }
++    persistFile(db, symbol, { ...result, events: result.events ?? [] }, now);
++    recordPriceRange(db, { ticker: symbol, from: chunk.from, to: chunk.to, retrieved_at: now.toISOString() });
++    report.fetched += 1;
++    report.bars += result.bars?.length ?? 0;
++  }
++
++  report.ok = report.failed === 0;
++  return report;
++}
++
++/**
++ * Price every active universe name for one day. Delisted names are skipped, never refetched,
++ * and their stored bars stay untouched.
++ */
++export async function priceUniverse(db, { transport, day, now = new Date(), force = false } = {}) {
++  const target = day ?? now.toISOString().slice(0, 10);
++  const report = { d: target, requested: 0, priced: 0, cached: 0, unpriced: 0, skipped: universeCounts(db).delisted, results: [] };
++
++  for (const row of universeForPricing(db)) {
++    report.requested += 1;
++    const result = await fetchDailyPrice(db, row.ticker, target, { transport, now, force });
++    report.results.push({ ticker: row.ticker, state: result.state, reason: result.reason ?? null });
++    if (result.state === "priced") report.priced += 1;
++    else if (result.state === "cached") report.cached += 1;
++    else if (result.state === "unpriced" || result.state === "cached_unpriced") report.unpriced += 1;
++  }
++  return report;
++}
++
++/**
++ * Price the ledger's day: every active universe name, both benchmark legs (SPY and the sector
++ * ETFs) and any ticker still held or pending, even a delisted one. `priceUniverse` alone would
++ * leave the benchmarks unpriced, and a benchmark is not optional for excess return.
++ */
++export async function priceLedgerDay(db, { transport, day, now = new Date(), force = false } = {}) {
++  if (!transport) throw new Error("priceLedgerDay needs a price transport.");
++  const target = day ?? now.toISOString().slice(0, 10);
++  const symbols = new Set([
++    ...universeForPricing(db).map((row) => row.ticker),
++    ...BENCHMARK_SYMBOLS,
++    ...ledgerOpenSymbols(db)
++  ]);
++  const report = { d: target, requested: 0, priced: 0, cached: 0, unpriced: 0, benchmarks: 0, results: [] };
++
++  for (const symbol of [...symbols].sort()) {
++    report.requested += 1;
++    if (BENCHMARK_SYMBOLS.includes(symbol)) report.benchmarks += 1;
++    const result = await fetchDailyPrice(db, symbol, target, { transport, now, force });
++    report.results.push({ symbol, state: result.state, reason: result.reason ?? null });
++    if (result.state === "priced") report.priced += 1;
++    else if (result.state === "cached") report.cached += 1;
++    else if (result.state === "unpriced" || result.state === "cached_unpriced") report.unpriced += 1;
++  }
++  return report;
++}
++
++/* --------------------------------------------------- ledger values and returns */
++/** Share count on `to`, adjusted for splits strictly after `from`. */
++export function splitAdjustedShares(db, { ticker, shares, from, to }) {
++  return Number(shares) * splitFactor(db, ticker, from, to);
++}
++
++/** Position value in raw closes, with the split-adjusted share count. Null when unpriced. */
++export function marketValue(db, { ticker, shares, from, at }) {
++  const close = rawClose(db, ticker, at);
++  if (close == null) return null;
++  return splitAdjustedShares(db, { ticker, shares, from, to: at }) * close;
++}
++
++/** Direction-neutral return from raw closes, split-adjusted across the window. */
++export function returnBetween(db, { ticker, from, to }) {
++  if (!from || !to || to <= from) return null;
++  const start = rawClose(db, ticker, from);
++  const end = rawClose(db, ticker, to);
++  if (start == null || end == null || start === 0) return null;
++  return (end * splitFactor(db, ticker, from, to) - start) / start;
++}
+diff --git a/src/routes/actors.js b/src/routes/actors.js
+index 03831ce..0a26c91 100644
+--- a/src/routes/actors.js
++++ b/src/routes/actors.js
+@@ -1,20 +1,36 @@
+-import { listActors, getActor } from "../repo.js";
+-import { METHODOLOGY_VERSION } from "../config.js";
++import { actorsWithEvidence, dataMeta, getActor } from "../repo.js";
++import { posteriorAlpha } from "../scoring.js";
+ import { sendJson, sendError, intParam, parseQuery } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/actors", ({ db, res, url }) => {
++    const data = dataMeta(db);
+     const q = parseQuery(url);
+-    sendJson(res, 200, {
+-      items: listActors(db, { kind: q.kind, sort: q.sort, limit: intParam(q.limit, 50, { min: 1, max: 100 }), offset: intParam(q.offset, 0, { min: 0, max: 10_000 }) }),
+-      demo: true,
+-      methodology_version: METHODOLOGY_VERSION
+-    });
++    const items = actorsWithEvidence(db, {
++      kind: q.kind, sort: q.sort, limit: intParam(q.limit, 50, { min: 1, max: 100 }),
++      offset: intParam(q.offset, 0, { min: 0, max: 10_000 })
++    }).map((actor) => withPosterior(actor, data.demo));
++    sendJson(res, 200, { ...data, items });
+   });
+ 
+   router.get("/api/v1/actors/:id", ({ db, res, params }) => {
+     const actor = getActor(db, params.id);
+     if (!actor) return sendError(res, 404, "actor_not_found", "No such actor.");
+-    sendJson(res, 200, { ...actor, demo: true });
++    const data = dataMeta(db);
++    sendJson(res, 200, { ...withPosterior(actor, data.demo), ...data });
+   });
+ }
++
++/** Live actors report the shrunk posterior and how thin the evidence under it is. */
++function withPosterior(actor, demo) {
++  if (demo) return actor;
++  const posterior = posteriorAlpha({ role: actor.role, cohorts: actor.cohort_n, hits: actor.cohort_hits });
++  return {
++    ...actor,
++    posterior_alpha: posterior.alpha,
++    alpha_prior: posterior.prior,
++    alpha_empirical: posterior.empirical,
++    alpha_cohorts: posterior.cohorts,
++    alpha_usable: posterior.usable
++  };
++}
+diff --git a/src/routes/alerts.js b/src/routes/alerts.js
+index 68621da..895060a 100644
+--- a/src/routes/alerts.js
++++ b/src/routes/alerts.js
+@@ -1,16 +1,17 @@
+-import { listAlerts, markAlertsRead } from "../repo.js";
++import { dataMeta, listAlerts, markAlertsRead, unreadAlertCount } from "../repo.js";
+ import { sendJson, readJson, intParam, parseQuery } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/alerts", ({ db, res, url }) => {
+     const q = parseQuery(url);
+     const items = listAlerts(db, { unread_only: q.unread_only === "true", limit: intParam(q.limit, 50, { min: 1, max: 100 }) });
+-    sendJson(res, 200, { items, unread: items.filter((a) => !a.read_at).length, demo: true });
++    // The bell means the whole unread backlog, not just the page it fetched.
++    sendJson(res, 200, { ...dataMeta(db), items, unread: unreadAlertCount(db) });
+   });
+ 
+   router.post("/api/v1/alerts/read", async ({ db, res, req }) => {
+     const body = await readJson(req).catch(() => ({}));
+     const changed = markAlertsRead(db, { ids: body.ids, all: body.all === true, at: new Date().toISOString() });
+-    sendJson(res, 200, { marked: changed });
++    sendJson(res, 200, { ...dataMeta(db), marked: changed });
+   });
+ }
+diff --git a/src/routes/calibration.js b/src/routes/calibration.js
+new file mode 100644
+index 0000000..42eaade
+--- /dev/null
++++ b/src/routes/calibration.js
+@@ -0,0 +1,10 @@
++import { calibrationReport } from "../calibration.js";
++import { dataMeta } from "../repo.js";
++import { sendJson } from "../http.js";
++
++// Read-only pre-go-live calibration read: per-role evidence, the last backfill, and the biases.
++export function register(router) {
++  router.get("/api/v1/calibration", ({ db, res }) => {
++    sendJson(res, 200, { ...dataMeta(db), ...calibrationReport(db) });
++  });
++}
+diff --git a/src/routes/filings.js b/src/routes/filings.js
+new file mode 100644
+index 0000000..62ac12c
+--- /dev/null
++++ b/src/routes/filings.js
+@@ -0,0 +1,23 @@
++import { dataMeta } from "../repo.js";
++import { filingCounts, listFilings } from "../filings.js";
++import { intParam, parseQuery, sendJson } from "../http.js";
++
++export const STATES = ["fetched", "parsed", "rejected", "superseded", "deleted"];
++
++export function register(router) {
++  router.get("/api/v1/filings", ({ db, res, url }) => {
++    const q = parseQuery(url);
++    const state = STATES.includes(q.state) ? q.state : undefined;
++    const limit = intParam(q.limit, 50, { min: 1, max: 100 });
++    const offset = intParam(q.offset, 0, { min: 0, max: 10_000 });
++    const items = listFilings(db, { state, ticker: q.ticker, limit, offset });
++    sendJson(res, 200, {
++      ...dataMeta(db),
++      items,
++      counts: filingCounts(db),
++      limit,
++      offset,
++      count: items.length
++    });
++  });
++}
+diff --git a/src/routes/index.js b/src/routes/index.js
+index 5c10655..be16ac1 100644
+--- a/src/routes/index.js
++++ b/src/routes/index.js
+@@ -8,6 +8,10 @@ import * as actors from "./actors.js";
+ import * as watchlist from "./watchlist.js";
+ import * as alerts from "./alerts.js";
+ import * as notes from "./notes.js";
++import * as filings from "./filings.js";
++import * as ingest from "./ingest.js";
++import * as ledger from "./ledger.js";
++import * as calibration from "./calibration.js";
+ 
+ export function buildRouter(publicDir) {
+   const router = new Router();
+@@ -19,9 +23,13 @@ export function buildRouter(publicDir) {
+   watchlist.register(router);
+   alerts.register(router);
+   notes.register(router);
++  filings.register(router);
++  ingest.register(router);
++  ledger.register(router);
++  calibration.register(router);
+ 
+   const shell = ({ res }) => sendShell(res, publicDir);
+-  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/methodology", "/api-docs", "/about"]) {
++  for (const path of ["/", "/opportunities", "/signals", "/actors", "/watchlist", "/alerts", "/filings", "/ledger", "/methodology", "/api-docs", "/about"]) {
+     router.get(path, shell);
+   }
+   return router;
+diff --git a/src/routes/ingest.js b/src/routes/ingest.js
+new file mode 100644
+index 0000000..56da4e3
+--- /dev/null
++++ b/src/routes/ingest.js
+@@ -0,0 +1,8 @@
++import { ingestStatus } from "../ingest-status.js";
++import { sendJson } from "../http.js";
++
++export function register(router) {
++  router.get("/api/v1/ingest/status", ({ db, res }) => {
++    sendJson(res, 200, ingestStatus(db));
++  });
++}
+diff --git a/src/routes/issuers.js b/src/routes/issuers.js
+index 61444e1..82f2ab3 100644
+--- a/src/routes/issuers.js
++++ b/src/routes/issuers.js
+@@ -1,14 +1,14 @@
+-import { METHODOLOGY_VERSION } from "../config.js";
+ import { buildDossier } from "../dossier.js";
+-import { isWatched, issuerSignalGroups, listActors } from "../repo.js";
++import { actorsWithEvidence, dataMeta, isWatched, issuerSignalGroups } from "../repo.js";
+ import { rankIssuers } from "../scoring.js";
+ import { sendJson, sendError, intParam, parseQuery } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/issuers", ({ db, res, url }) => {
++    const data = dataMeta(db);
+     const q = parseQuery(url);
+-    const actors = listActors(db, { limit: 100 });
+-    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date());
++    const actors = actorsWithEvidence(db, { limit: 100 });
++    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date(), { version: data.methodology_version });
+     if (q.q) {
+       const needle = q.q.toLowerCase();
+       ranked = ranked.filter((r) => r.issuer.ticker.toLowerCase().includes(needle) || r.issuer.name.toLowerCase().includes(needle));
+@@ -23,20 +23,19 @@ export function register(router) {
+         watched: isWatched(db, issuer.ticker)
+       })),
+       total: ranked.length,
+-      demo: true,
+-      methodology_version: METHODOLOGY_VERSION
++      ...data
+     });
+   });
+ 
+   router.get("/api/v1/issuers/:ticker", ({ db, res, params }) => {
+     const dossier = buildDossier(db, params.ticker);
+-    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the demo universe.`);
++    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the universe.`);
+     sendJson(res, 200, dossier);
+   });
+ 
+   router.get("/api/v1/issuers/:ticker/brief", ({ db, res, params }) => {
+     const dossier = buildDossier(db, params.ticker);
+-    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the demo universe.`);
++    if (!dossier) return sendError(res, 404, "issuer_not_found", `No issuer ${params.ticker.toUpperCase()} in the universe.`);
+     sendJson(res, 200, dossier.brief);
+   });
+ }
+diff --git a/src/routes/ledger.js b/src/routes/ledger.js
+new file mode 100644
+index 0000000..b484426
+--- /dev/null
++++ b/src/routes/ledger.js
+@@ -0,0 +1,27 @@
++import { intParam, parseQuery, sendJson } from "../http.js";
++import { ledgerBooks, ledgerCohorts, ledgerSummary } from "../ledger-read.js";
++
++export const STATES = ["all", "open", "closed", "unpriced", "superseded"];
++export const SIDES = ["long", "short"];
++
++export function register(router) {
++  router.get("/api/v1/ledger", ({ db, res }) => {
++    sendJson(res, 200, ledgerSummary(db));
++  });
++
++  router.get("/api/v1/ledger/books", ({ db, res, url }) => {
++    const q = parseQuery(url);
++    const side = SIDES.includes(q.side) ? q.side : null;
++    const state = STATES.includes(q.state) ? q.state : "all";
++    const limit = intParam(q.limit, 100, { min: 1, max: 200 });
++    sendJson(res, 200, ledgerBooks(db, { side, state, limit }));
++  });
++
++  router.get("/api/v1/ledger/cohorts", ({ db, res, url }) => {
++    const q = parseQuery(url);
++    const state = STATES.includes(q.state) ? q.state : "all";
++    const horizon = [5, 20].includes(Number(q.horizon)) ? Number(q.horizon) : null;
++    const limit = intParam(q.limit, 100, { min: 1, max: 200 });
++    sendJson(res, 200, ledgerCohorts(db, { state, horizon, limit }));
++  });
++}
+diff --git a/src/routes/notes.js b/src/routes/notes.js
+index 3a96b96..837381b 100644
+--- a/src/routes/notes.js
++++ b/src/routes/notes.js
+@@ -1,10 +1,10 @@
+-import { addNote, deleteNote, getIssuer, listNotes } from "../repo.js";
++import { addNote, dataMeta, deleteNote, getIssuer, listNotes } from "../repo.js";
+ import { sendJson, sendError, readJson } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/issuers/:ticker/notes", ({ db, res, params }) => {
+     if (!getIssuer(db, params.ticker)) return sendError(res, 404, "issuer_not_found", "No such issuer.");
+-    sendJson(res, 200, { items: listNotes(db, params.ticker) });
++    sendJson(res, 200, { ...dataMeta(db), items: listNotes(db, params.ticker) });
+   });
+ 
+   router.post("/api/v1/notes", async ({ db, res, req }) => {
+@@ -24,7 +24,7 @@ export function register(router) {
+       ticker, body: text, author: String(body.author ?? "desk").slice(0, 40),
+       source_url: sourceUrl, confidence, created_at: new Date().toISOString()
+     });
+-    sendJson(res, 201, note);
++    sendJson(res, 201, { ...note, ...dataMeta(db) });
+   });
+ 
+   router.del("/api/v1/notes/:id", ({ db, res, params }) => {
+diff --git a/src/routes/opportunities.js b/src/routes/opportunities.js
+index 9b3f8e5..7c40be9 100644
+--- a/src/routes/opportunities.js
++++ b/src/routes/opportunities.js
+@@ -1,13 +1,15 @@
+-import { METHODOLOGY_VERSION } from "../config.js";
+-import { issuerSignalGroups, listActors, isWatched, topSignalTitle } from "../repo.js";
++import { actorsWithEvidence, dataMeta, issuerSignalGroups, isWatched, topSignalTitle } from "../repo.js";
+ import { rankIssuers } from "../scoring.js";
+ import { sendJson, intParam, parseQuery } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/opportunities", ({ db, res, url }) => {
++    const data = dataMeta(db);
+     const q = parseQuery(url);
+-    const actors = listActors(db, { limit: 100 });
+-    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date());
++    const actors = actorsWithEvidence(db, { limit: 100 });
++    // One version per response: rows from a live database score under aix-2, demo rows under aix-1,
++    // and the two are never compared in one ranking.
++    let ranked = rankIssuers(issuerSignalGroups(db), actors, new Date(), { version: data.methodology_version });
+     const total = ranked.length;
+ 
+     if (q.lens) ranked = ranked.filter((r) => r.score.lenses.includes(q.lens));
+@@ -34,15 +36,16 @@ export function register(router) {
+       confidence: score.confidence,
+       consensus_gap: score.consensus_gap,
+       signal_count: score.eligible_count,
++      unpriced_count: score.unpriced_count ?? 0,
+       lenses: score.lenses,
+       top_signal: topSignalTitle(db, issuer.ticker),
+       components: score.components,
+       reasons: score.reasons,
+       priced_since: score.priced_since,
+       watched: isWatched(db, issuer.ticker),
+-      methodology_version: METHODOLOGY_VERSION
++      methodology_version: data.methodology_version
+     }));
+-    sendJson(res, 200, { items, total, limit, offset, methodology_version: METHODOLOGY_VERSION, demo: true, generated_at: new Date().toISOString() });
++    sendJson(res, 200, { ...data, items, total, limit, offset, generated_at: new Date().toISOString() });
+   });
+ }
+ 
+diff --git a/src/routes/signals.js b/src/routes/signals.js
+index 2d2ed33..24a6c21 100644
+--- a/src/routes/signals.js
++++ b/src/routes/signals.js
+@@ -1,35 +1,49 @@
+-import { filterSignals, getSignal, listActors } from "../repo.js";
+-import { METHODOLOGY_VERSION } from "../config.js";
++import { actorsWithEvidence, dataMeta, filterSignals, getSignal, signalsForIssuer } from "../repo.js";
+ import { scoreSignal } from "../scoring.js";
+ import { sendJson, sendError, intParam, parseQuery } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/signals", ({ db, res, url }) => {
++    const data = dataMeta(db);
+     const q = parseQuery(url);
+     const limit = intParam(q.limit, 25, { min: 1, max: 100 });
+     const offset = intParam(q.offset, 0, { min: 0, max: 10_000 });
+-    const actors = new Map(listActors(db, { limit: 100 }).map((a) => [a.id, a]));
++    const actors = actorsMap(db);
+     const rows = filterSignals(db, {
+       lens: q.lens, kind: q.kind, direction: q.direction, ticker: q.ticker,
+       since: q.since, min_strength: q.min_strength, limit, offset
+     });
+-    const items = rows.map((s) => withEvidence(s, actors));
+-    sendJson(res, 200, { items, limit, offset, count: items.length, methodology_version: METHODOLOGY_VERSION, demo: true });
++    const items = rows.map((s) => withEvidence(db, s, actors, new Date(), data.methodology_version));
++    sendJson(res, 200, { ...data, items, limit, offset, count: items.length });
+   });
+ 
+   router.get("/api/v1/signals/:id", ({ db, res, params }) => {
+     const signal = getSignal(db, Number(params.id));
+     if (!signal) return sendError(res, 404, "signal_not_found", "No such signal.");
+-    sendJson(res, 200, withEvidence(signal, new Map(listActors(db, { limit: 100 }).map((a) => [a.id, a]))));
++    const data = dataMeta(db);
++    sendJson(res, 200, {
++      ...data,
++      ...withEvidence(db, signal, actorsMap(db), new Date(), data.methodology_version)
++    });
+   });
+ }
+ 
+-export function withEvidence(signal, actors, now = new Date()) {
++const actorsMap = (db) => new Map(actorsWithEvidence(db, { limit: 100 }).map((a) => [a.id, a]));
++
++/**
++ * Signal evidence through the database's selected version. Peers are the ticker's other signals so
++ * cluster and repeat inputs are the same ones the issuer score sees.
++ */
++export function withEvidence(db, signal, actors, now, version) {
+   const actor = signal.actor_id ? actors.get(signal.actor_id) : null;
+-  const scored = scoreSignal(signal, actor, now, signal.price_at_disclosure);
++  const peers = signalsForIssuer(db, signal.ticker);
++  const scored = scoreSignal(signal, actor, now, signal.entry_price ?? signal.price_at_disclosure, { version, peers });
+   return {
+     ...signal,
+     pipeline_path: "/api/v1/signals",
++    components: scored.components,
++    reasons: scored.reasons,
++    methodology_version: version,
+     evidence: {
+       quality: round(scored.quality),
+       recency: round(scored.recency),
+@@ -37,6 +51,7 @@ export function withEvidence(signal, actors, now = new Date()) {
+       age_days: Math.round(scored.ageDays),
+       lag_days: Math.round(scored.lagDays),
+       edge_remaining: round(scored.edgeRemaining),
++      in_index: scored.inIndex,
+       eligible: scored.eligible
+     }
+   };
+diff --git a/src/routes/system.js b/src/routes/system.js
+index a5e287e..20c281e 100644
+--- a/src/routes/system.js
++++ b/src/routes/system.js
+@@ -1,6 +1,7 @@
+-import { APP_NAME, APP_TAGLINE, KINDS, LENSES, METHODOLOGY_VERSION, TIERS, RATE_LIMIT } from "../config.js";
++import { APP_NAME, APP_TAGLINE, KINDS, LENSES, RATE_LIMIT, TIERS } from "../config.js";
+ import { currentKey, isLoopback } from "../auth.js";
+-import { countIssuers, countSignals, sectors } from "../repo.js";
++import { countIssuers, countSignals, dataMeta, getMetaValue, priceHealth, sectors, universeCounts } from "../repo.js";
++import { kindParams } from "../scoring.js";
+ import { sendJson, sendText, sendError } from "../http.js";
+ 
+ export function register(router) {
+@@ -8,57 +9,87 @@ export function register(router) {
+     if (!isLoopback(req)) return sendError(res, 403, "loopback_only", "Key bootstrap is available on loopback only.");
+     sendJson(res, 200, {
+       api_key: currentKey(),
+-      demo: true,
+-      methodology_version: METHODOLOGY_VERSION,
++      ...dataMeta(db),
+       seeded_at: db.prepare("SELECT value FROM meta WHERE key='seeded_at'").get()?.value ?? null
+     });
+   });
+ 
+-  router.get("/health", ({ res }) => sendJson(res, 200, { ok: true }));
++  router.get("/health", ({ res, db }) => sendJson(res, 200, { ok: true, ...dataMeta(db) }));
+ 
+   router.get("/api/v1/meta", ({ res, db }) => {
++    const data = dataMeta(db);
++    const counts = { issuers: countIssuers(db), signals: countSignals(db) };
++    const empty = data.source === "live" && counts.signals === 0;
+     sendJson(res, 200, {
+       app: APP_NAME,
+       tagline: APP_TAGLINE,
+-      demo: true,
+-      methodology_version: METHODOLOGY_VERSION,
++      ...data,
++      universe: { ...universeCounts(db), last_refresh_at: getMetaValue(db, "universe_refreshed_at") },
++      prices: priceHealth(db),
+       rate_limit: `${RATE_LIMIT.max}/${RATE_LIMIT.windowMs / 1000}s`,
+       lenses: Object.entries(LENSES).map(([id, l]) => ({ id, ...l })),
+-      kinds: Object.entries(KINDS).map(([id, k]) => ({
+-        id, lens: k.lens, half_life_days: k.halfLife, expected_move: k.expected, label: k.label
+-      })),
++      kinds: Object.entries(KINDS).map(([id, k]) => {
++        const params = kindParams(id, data.methodology_version);
++        return { id, lens: k.lens, half_life_days: params.halfLife, expected_move: params.expected, label: k.label };
++      }),
+       tiers: TIERS,
+       sectors: sectors(db),
+-      counts: { issuers: countIssuers(db), signals: countSignals(db) },
+-      disclaimers: [
+-        "Synthetic demo events on real tickers. Not investment advice.",
+-        "Scores describe unexploited informed activity, not future prices.",
+-        "Actor alpha is seeded history, not live performance."
+-      ]
++      counts,
++      empty,
++      ingest_hint: empty
++        ? "The live desk has no filings yet. Run pnpm ingest to poll EDGAR for the committed universe, then reload."
++        : null,
++      disclaimers: data.demo
++        ? [
++            "Synthetic demo events on real tickers. Not investment advice.",
++            "Scores describe unexploited informed activity, not future prices.",
++            "Actor alpha is seeded history, not live performance."
++          ]
++        : [
++            "Live EDGAR Form 4 activity on a bounded universe. Not investment advice.",
++            "Scores describe unexploited informed activity, not future prices.",
++            "Actor alpha learns from the paper ledger and is thin early."
++          ]
+     });
+   });
+ 
+   router.get("/openapi.json", ({ res }) => sendJson(res, 200, openapi()));
+-  router.get("/llms.txt", ({ res }) => sendText(res, 200, llms()));
++  router.get("/llms.txt", ({ res, db }) => sendText(res, 200, llms(dataMeta(db).methodology_version)));
+ }
+ 
+-function llms() {
++function llms(version) {
+   return `# ${APP_NAME}
+ ${APP_TAGLINE}
+ 
+-Local information-asymmetry desk for US equities. Demo data is synthetic; \`demo: true\`.
++Local information-asymmetry desk for US equities. \`FAROUT_MODE=live\` serves real EDGAR Form 4 data from a separate database; demo is the default and is synthetic. Every payload carries \`source\`, \`as_of\` and \`demo\`.
+ 
+ Base: http://127.0.0.1:8787. Auth header: X-API-Key. Key: data/api-key.txt or GET /api/bootstrap.
+-Methodology: ${METHODOLOGY_VERSION} (docs/SCORING.md).
++Methodology: ${version} (docs/SCORING.md).
++
++Live mode means:
++- \`demo: false\` and \`source: "live"\` on every payload, with \`as_of\` dating the prices and scores behind it.
++- Live briefs cite the ingest run in \`ingest_run\` and name a \`partial\` run as partial, so an interrupted night is visible in the evidence.
++- A live brief cannot cite demo rows; rows from the other source mode are counted in \`unknowns\`, not scored.
++- Live \`unknowns\` state unpriced days (outcomes wait rather than guess), superseded or withdrawn filings and actors below the five-cohort floor.
++- \`calibration\` rows from the pre-go-live backfill inform priors and half-lives but never open a forward-ledger cohort or a watchlist alert.
++
++The paper ledger is forward-only and pre-registered (ADR-0006): two unlevered books, next-close entries, 5- and 20-day cohorts, 15 bps costs, excess against SPY and a sector ETF. It is read-only through the API; the rules version is on every response and a rules change restarts the count. The success read opens at 60 trading days against fixed thresholds; the kill clock runs to 120.
+ 
+ Read this first:
+ - GET /api/v1/meta
+ - GET /api/v1/opportunities?min_aix=58&limit=20
+ - GET /api/v1/issuers/{ticker}/brief
++- GET /api/v1/ledger (live only) and /api/v1/ledger/{books,cohorts}
++- GET /api/v1/ingest/status and /api/v1/filings (how fresh the evidence is, what was rejected)
++- GET /api/v1/calibration (pre-go-live role evidence; no forward ledger rows)
++
++For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast. The ledger is paper, equal weight and pre-registered; \`success_read\` and \`kill_clock\` are the verdict, and thin samples say so.
+ 
+-For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast.
++Retention: raw XML is pruned after 90 days. Signals, price bars, filings inbox and the ledger stay forever, and every signal keeps its accession and SEC provenance URL after the local file is gone. A document still cited by an open pick or cohort is never pruned.
+ 
+-Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes}. Writes are JSON.
++Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ledger,ingest,calibration}. Writes are JSON.
++
++The live desk ingests nightly at 23:30 New York. Read ingest health at GET /api/v1/ingest/status (last run, last success, rejects, throttle). Throttle recovery and the success read are in docs/RUNBOOK.md; a throttled run resumes with \`pnpm ingest:resume\`.
+ `;
+ }
+ 
+@@ -70,7 +101,7 @@ function openapi() {
+     info: {
+       title: `${APP_NAME} API`,
+       version: "1.0.0",
+-      description: "Information-asymmetry signals, dossiers and agent briefs. Demo data."
++      description: "Information-asymmetry signals, dossiers, agent briefs and the paper ledger. Live or demo by FAROUT_MODE; every payload says which, dates itself with `as_of` and carries the methodology version."
+     },
+     servers: [{ url: "http://127.0.0.1:8787" }],
+     security: [{ ApiKey: [] }],
+@@ -106,12 +137,86 @@ function openapi() {
+       "/api/v1/alerts": { get: { summary: "Watchlist alerts", responses: { ...ok({ type: "object" }), 401: err } } },
+       "/api/v1/alerts/read": { post: { summary: "Mark alerts read", responses: { ...ok({ type: "object" }), 401: err } } },
+       "/api/v1/notes": { post: { summary: "Add a desk note", responses: { 201: { description: "Created" }, 400: err } } },
+-      "/api/v1/notes/{id}": { delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 204: { description: "Deleted" }, 404: err } } }
++      "/api/v1/notes/{id}": { delete: { summary: "Delete a note", parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }], responses: { 204: { description: "Deleted" }, 404: err } } },
++      "/api/v1/filings": {
++        get: {
++          summary: "Filing inbox with parse state, rejection reasons and amendment/deletion links",
++          parameters: [
++            { name: "state", in: "query", schema: { enum: ["fetched", "parsed", "rejected", "superseded", "deleted"] } },
++            { name: "ticker", in: "query", schema: { type: "string" } },
++            { name: "limit", in: "query", schema: { type: "integer", maximum: 100 } },
++            { name: "offset", in: "query", schema: { type: "integer" } }
++          ],
++          responses: { ...ok({ type: "object" }), 401: err }
++        }
++      },
++      "/api/v1/ingest/status": {
++        get: {
++          summary: "Ingest health: last run, last success, counts and current errors",
++          responses: { ...ok({ type: "object" }), 401: err }
++        }
++      },
++      "/api/v1/ledger": {
++        get: {
++          summary: "Paper ledger: rules version, counts, metrics, five 60-day thresholds, kill clock and corrections",
++          responses: { ...ok({ $ref: "#/components/schemas/LedgerSummary" }), 401: err }
++        }
++      },
++      "/api/v1/ledger/books": {
++        get: {
++          summary: "Long and short paper books with entry, outcome and unpriced state",
++          parameters: [
++            { name: "side", in: "query", schema: { enum: ["long", "short"] } },
++            { name: "state", in: "query", schema: { enum: ["all", "open", "closed", "unpriced", "superseded"] } },
++            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
++          ],
++          responses: { ...ok({ type: "object" }), 401: err }
++        }
++      },
++      "/api/v1/ledger/cohorts": {
++        get: {
++          summary: "Cohorts with horizon, outcome and unpriced state",
++          parameters: [
++            { name: "horizon", in: "query", schema: { enum: [5, 20] } },
++            { name: "state", in: "query", schema: { enum: ["all", "open", "closed", "unpriced", "superseded"] } },
++            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
++          ],
++          responses: { ...ok({ type: "object" }), 401: err }
++        }
++      }
+     },
+     components: {
+       securitySchemes: { ApiKey: { type: "apiKey", in: "header", name: "X-API-Key" } },
+       schemas: {
+         Error: { type: "object", properties: { error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } } } },
++        LedgerThreshold: {
++          type: "object",
++          properties: {
++            id: { type: "string" }, label: { type: "string" }, unit: { type: "string" },
++            target: { type: "number" }, comparator: { type: "string" }, value: { type: ["number", "null"] },
++            n: { type: "integer" }, thin: { type: "boolean" }, met: { type: "boolean" },
++            progress: { type: ["number", "null"] }
++          }
++        },
++        LedgerSummary: {
++          type: "object",
++          properties: {
++            source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] },
++            demo: { type: "boolean" }, available: { type: "boolean" },
++            rules_version: { type: "string" }, paper: { type: "boolean" }, equal_weight: { type: "boolean" },
++            thin_sample: { type: "integer" }, counts: { type: "object" }, metrics: { type: "object" },
++            success_read: {
++              type: "object",
++              properties: {
++                window_days: { type: "integer" }, ready: { type: "boolean" },
++                status: { type: "string", enum: ["pending", "pass", "miss"] },
++                met_count: { type: "integer" },
++                thresholds: { type: "array", items: { $ref: "#/components/schemas/LedgerThreshold" } }
++              }
++            },
++            kill_clock: { type: "object" }, corrections: { type: "array", items: { type: "object" } }
++          }
++        },
+         Opportunity: {
+           type: "object",
+           properties: {
+@@ -120,7 +225,8 @@ function openapi() {
+             direction: { type: "string" }, confidence: { type: "number" }, consensus_gap: { type: "integer" },
+             signal_count: { type: "integer" }, lenses: { type: "array", items: { type: "string" } },
+             top_signal: { type: "string" }, components: { type: "object" }, reasons: { type: "array", items: { type: "string" } },
+-            priced_since: { type: "number" }, methodology_version: { type: "string" }
++            priced_since: { type: "number" }, methodology_version: { type: "string" },
++            source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, demo: { type: "boolean" }
+           }
+         },
+         Brief: {
+@@ -129,7 +235,8 @@ function openapi() {
+             ticker: { type: "string" }, thesis: { type: "string" }, facts: { type: "array", items: { type: "string" } },
+             counters: { type: "array", items: { type: "string" } }, unknowns: { type: "array", items: { type: "string" } },
+             questions_for_agent: { type: "array", items: { type: "string" } }, provenance: { type: "array", items: { type: "object" } },
+-            demo: { type: "boolean" }, methodology_version: { type: "string" }
++            ingest_run: { type: ["object", "null"], properties: { run_id: { type: "integer" }, status: { type: "string" }, partial: { type: "boolean" } } },
++            demo: { type: "boolean" }, source: { type: "string", enum: ["live", "demo"] }, as_of: { type: ["string", "null"] }, methodology_version: { type: "string" }
+           }
+         },
+         Dossier: { type: "object", properties: { ticker: { type: "string" }, score: { $ref: "#/components/schemas/Opportunity" }, signals: { type: "array", items: { type: "object" } }, brief: { $ref: "#/components/schemas/Brief" } } }
+diff --git a/src/routes/watchlist.js b/src/routes/watchlist.js
+index fc0f237..403e306 100644
+--- a/src/routes/watchlist.js
++++ b/src/routes/watchlist.js
+@@ -1,24 +1,42 @@
+-import { addWatch, getIssuer, isWatched, listActors, removeWatch, signalsForIssuer, watchlist } from "../repo.js";
++import {
++  actorsWithEvidence, addWatch, dataMeta, getIssuer, isWatched, removeWatch, signalsForIssuer,
++  universeByTicker, watchlist
++} from "../repo.js";
+ import { scoreIssuer } from "../scoring.js";
+ import { sendJson, sendError, readJson } from "../http.js";
+ 
+ export function register(router) {
+   router.get("/api/v1/watchlist", ({ db, res }) => {
+-    const actors = listActors(db, { limit: 100 });
+-    const actorById = new Map(actors.map((a) => [a.id, a]));
++    const data = dataMeta(db);
++    const actors = new Map(actorsWithEvidence(db, { limit: 100 }).map((a) => [a.id, a]));
+     const now = new Date();
+     const items = [];
+     for (const row of watchlist(db)) {
+       const issuer = getIssuer(db, row.ticker);
+-      if (!issuer) continue;
+-      const score = scoreIssuer(issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price, actorById);
++      if (!issuer) {
++        const pending = universeByTicker(db, row.ticker);
++        if (!pending) continue;
++        items.push({
++          ticker: pending.ticker, name: pending.name, sector: pending.sector, note: row.note,
++          added_at: row.created_at, aix: 0, tier: "ambient", direction: "neutral",
++          confidence: 0, reasons: ["No live filings on this name yet."], pending: true,
++          methodology_version: data.methodology_version
++        });
++        continue;
++      }
++      const score = scoreIssuer(
++        issuer, signalsForIssuer(db, issuer.ticker), now, issuer.price_now ?? issuer.price, actors,
++        { version: data.methodology_version }
++      );
+       items.push({
+         ticker: issuer.ticker, name: issuer.name, sector: issuer.sector, note: row.note,
+         added_at: row.created_at, aix: score.aix, tier: score.tier, direction: score.direction,
+-        confidence: score.confidence, reasons: score.reasons
++        confidence: score.confidence, reasons: score.reasons, components: score.components,
++        signal_count: score.eligible_count, unpriced_count: score.unpriced_count ?? 0,
++        methodology_version: data.methodology_version
+       });
+     }
+-    sendJson(res, 200, { items, count: items.length, demo: true });
++    sendJson(res, 200, { ...data, items, count: items.length });
+   });
+ 
+   router.post("/api/v1/watchlist", async ({ db, res, req }) => {
+@@ -27,10 +45,12 @@ export function register(router) {
+     const ticker = String(body.ticker ?? "").toUpperCase();
+     if (!ticker) return sendError(res, 400, "ticker_required", "Body needs a ticker.");
+     const issuer = getIssuer(db, ticker);
+-    if (!issuer) return sendError(res, 404, "issuer_not_found", `No issuer ${ticker}.`);
++    if (!issuer && !universeByTicker(db, ticker)) {
++      return sendError(res, 404, "issuer_not_found", `No issuer or active universe name ${ticker}.`);
++    }
+     const note = body.note ? String(body.note).slice(0, 200) : null;
+     addWatch(db, ticker, note, new Date().toISOString());
+-    sendJson(res, 201, { ticker, watched: true, note });
++    sendJson(res, 201, { ...dataMeta(db), ticker, watched: true, note });
+   });
+ 
+   router.del("/api/v1/watchlist/:ticker", ({ db, res, params }) => {
+diff --git a/src/server.js b/src/server.js
+index 4c9d50d..97a00d2 100644
+--- a/src/server.js
++++ b/src/server.js
+@@ -1,6 +1,6 @@
+ import { createServer } from "node:http";
+ import { fileURLToPath } from "node:url";
+-import { APP_NAME, DB_PATH, HOST, PORT, METHODOLOGY_VERSION } from "./config.js";
++import { APP_NAME, DB_PATH, HOST, MODE, PORT } from "./config.js";
+ import { openDb } from "./db.js";
+ import { countIssuers } from "./repo.js";
+ import { initKey, presentedKey, rateLimit, safeEqual, currentKey } from "./auth.js";
+@@ -61,13 +61,13 @@ export function createApp({ db }) {
+ function main() {
+   let db;
+   try {
+-    db = openDb(DB_PATH);
++    db = openDb(DB_PATH, { mode: MODE });
+   } catch (err) {
+     console.error(`Cannot open database at ${DB_PATH}:`, err.message);
+     process.exit(1);
+   }
+-  if (countIssuers(db) === 0) {
+-    console.error(`Database at ${DB_PATH} is empty. Run: pnpm seed`);
++  if (MODE === "demo" && countIssuers(db) === 0) {
++    console.error(`Demo database at ${DB_PATH} is empty. Run: pnpm seed`);
+     db.close();
+     process.exit(1);
+   }
+@@ -86,7 +86,11 @@ function main() {
+ 
+   server.listen(PORT, HOST, () => {
+     const shown = HOST === "0.0.0.0" ? "127.0.0.1" : HOST;
+-    console.log(`${APP_NAME} listening on http://${shown}:${PORT}  (${METHODOLOGY_VERSION}, demo data)`);
++    const actualPort = server.address().port;
++    const modeLabel = MODE === "live" ? "live desk, EDGAR" : "demo data";
++    console.log(`${APP_NAME} listening on http://${shown}:${actualPort}  (${modeLabel})`);
++    console.log(`Mode: ${MODE}. Database: ${DB_PATH}`);
++    if (MODE === "live" && countIssuers(db) === 0) console.log("Live desk is empty. Run: pnpm ingest");
+     console.log(`API key file: ${new URL("../data/api-key.txt", import.meta.url).pathname}`);
+     console.log("Loopback only by default. Press Ctrl+C to stop.");
+   });

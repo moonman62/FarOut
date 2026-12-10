@@ -1,0 +1,958 @@
+diff --git a/public/api.js b/public/api.js
+index 804f1c2..4a1e466 100644
+--- a/public/api.js
++++ b/public/api.js
+@@ -50,7 +50,12 @@ export const api = {
+   alerts: (unreadOnly = false) => request(`/api/v1/alerts?unread_only=${unreadOnly}`),
+   readAlerts: (payload) => request("/api/v1/alerts/read", { method: "POST", body: payload }),
+   addNote: (payload) => request("/api/v1/notes", { method: "POST", body: payload }),
+-  deleteNote: (id) => request(`/api/v1/notes/${id}`, { method: "DELETE" })
++  deleteNote: (id) => request(`/api/v1/notes/${id}`, { method: "DELETE" }),
++  filings: (q = {}) => request(`/api/v1/filings?${new URLSearchParams(clean(q))}`),
++  ledger: () => request("/api/v1/ledger"),
++  ledgerBooks: (q = {}) => request(`/api/v1/ledger/books?${new URLSearchParams(clean(q))}`),
++  ledgerCohorts: (q = {}) => request(`/api/v1/ledger/cohorts?${new URLSearchParams(clean(q))}`),
++  ingestStatus: () => request("/api/v1/ingest/status")
+ };
+ 
+ function clean(q) {
+diff --git a/public/app.js b/public/app.js
+index 3089c34..abeed73 100644
+--- a/public/app.js
++++ b/public/app.js
+@@ -1,5 +1,5 @@
+ import { bootstrap, api } from "./api.js";
+-import { el, mount, toast, footer } from "./ui.js";
++import { el, mount, toast, footer, fmt } from "./ui.js";
+ import { renderOpportunities } from "./views/opportunities.js";
+ import { renderSignals } from "./views/signals.js";
+ import { renderIssuer } from "./views/issuer.js";
+@@ -7,6 +7,8 @@ import { renderActors } from "./views/actors.js";
+ import { renderActor } from "./views/actor.js";
+ import { renderWatchlist } from "./views/watchlist.js";
+ import { renderAlerts } from "./views/alerts.js";
++import { renderFilings } from "./views/filings.js";
++import { renderLedger } from "./views/ledger.js";
+ import { renderMethodology } from "./views/methodology.js";
+ import { renderApiDocs } from "./views/api-docs.js";
+ import { renderAbout } from "./views/about.js";
+@@ -24,14 +26,25 @@ const NAV = [
+   ["Actors", "actors", "A"],
+   ["Watchlist", "watchlist", "W"],
+   ["Alerts", "alerts", "!"],
++  ["Filings", "filings", "F"],
++  ["Ledger", "ledger", "L"],
+   ["Methodology", "methodology", "M"],
+   ["API", "api", "{}"],
+   ["About", "about", "?"]
+ ];
+ 
++function banner(data) {
++  if (data.demo) return el("span", { class: "demo-banner" }, "Demo data · synthetic events");
++  const asOf = data.as_of ? fmt.stamp(data.as_of) : "awaiting first ingest";
++  return el("span", { class: "live-banner", title: "Live EDGAR Form 4 desk" },
++    el("span", { class: "live-dot", "aria-hidden": "true" }), "Live · ", asOf);
++}
++
+ function shell() {
++  // Demo mode has no ledger page; hide its nav item by mode, not by whether the route resolves.
++  const items = NAV.filter(([, route]) => !(meta.demo && route === "ledger"));
+   nav = el("nav", { class: "nav", "aria-label": "Desk sections" },
+-    NAV.map(([label, route, key]) => el("a", {
++    items.map(([label, route, key]) => el("a", {
+       class: "nav-item", href: `#/${route}`, dataset: { route }, "data-key": key
+     }, el("span", { class: "nav-key", "aria-hidden": "true" }, key), el("span", {}, label)))
+   );
+@@ -50,7 +63,7 @@ function shell() {
+   });
+ 
+   const top = el("header", { class: "topbar" },
+-    el("span", { class: "demo-banner" }, "Demo data · synthetic events"),
++    banner(meta),
+     el("div", { class: "search-wrap" }, el("span", { class: "search-icon", "aria-hidden": "true" }, "⌕"), search),
+     el("div", { class: "topbar-right" },
+       el("a", { class: "icon-btn", href: "#/alerts", "aria-label": "Alerts" }, "!", alertDot),
+@@ -68,13 +81,65 @@ function shell() {
+     nav,
+     el("div", { class: "rail-foot" },
+       el("div", {}, meta.counts.issuers, " issuers · ", meta.counts.signals, " signals"),
+-      el("div", { class: "demo-flag" }, meta.methodology_version, " · demo"),
++      meta.universe.total
++        ? el("div", {}, meta.universe.active, " active · ", meta.universe.delisted, " delisted")
++        : null,
++      meta.universe.last_refresh_at
++        ? el("div", {}, "universe refreshed ", fmt.stamp(meta.universe.last_refresh_at))
++        : meta.source === "live" ? el("div", {}, "universe not refreshed") : null,
++      meta.prices?.last_retrieved_at
++        ? el("div", {}, "prices updated ", fmt.stamp(meta.prices.last_retrieved_at))
++        : meta.source === "live" ? el("div", {}, "prices not fetched") : null,
++      meta.prices?.unpriced_days
++        ? el("div", { class: "unpriced" }, meta.prices.unpriced_days, " unpriced days")
++        : null,
++      meta.source === "live"
++        ? el("div", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "checking ingest…")
++        : null,
++      el("div", { class: "demo-flag" }, meta.methodology_version, " · ", meta.source),
++      meta.as_of ? el("div", {}, "as of ", fmt.stamp(meta.as_of)) : null,
+       el("a", { href: "#/methodology" }, "How scoring works"))
+   );
+ 
+   mount(app, el("div", { class: "shell" }, rail, el("div", { class: "main" }, top, content)));
+   refreshPulse();
+   refreshAlerts();
++  refreshIngestHealth();
++  setInterval(refreshIngestHealth, 60_000);
++}
++
++async function refreshIngestHealth() {
++  const node = document.getElementById("ingest-health");
++  if (!node) return;
++  try {
++    const data = await api.ingestStatus();
++    const last = data.last_run;
++    let health = "none";
++    let text = "no ingest yet";
++    if (data.throttled) {
++      health = "throttled";
++      text = `EDGAR throttle · resume by ${fmt.stamp(data.throttle_until)}`;
++    } else if (last?.status === "running") {
++      health = data.stale_running ? "stale" : "running";
++      text = data.stale_running ? `ingest stale since ${fmt.stamp(last.started_at)}` : "ingest running";
++    } else if (last) {
++      health = last.status === "failed" ? "failed" : last.status === "partial" ? "partial" : "ok";
++      const rejects = last.rejects ? ` · ${last.rejects} reject${last.rejects === 1 ? "" : "s"}` : "";
++      text = `ingest ${last.status} ${fmt.stamp(last.started_at)}${rejects}`;
++    }
++    if (last && last.status !== "ok" && data.last_success) {
++      text += `; last ok ${fmt.stamp(data.last_success.started_at)}`;
++    }
++    if (data.running) {
++      health = "running";
++      text = "ingest running";
++    }
++    node.dataset.health = health;
++    mount(node, el("a", { href: "#/filings", title: "Filing inbox and run health" }, text));
++  } catch {
++    node.dataset.health = "unknown";
++    node.textContent = "ingest health unknown";
++  }
+ }
+ 
+ async function refreshPulse() {
+@@ -117,6 +182,8 @@ const ROUTES = [
+   { pattern: ["actor", ":id"], view: renderActor, title: "Actor" },
+   { pattern: ["watchlist"], view: renderWatchlist, title: "Watchlist" },
+   { pattern: ["alerts"], view: renderAlerts, title: "Alerts" },
++  { pattern: ["filings"], view: renderFilings, title: "Filings inbox" },
++  { pattern: ["ledger"], view: renderLedger, title: "Paper ledger" },
+   { pattern: ["methodology"], view: renderMethodology, title: "Methodology" },
+   { pattern: ["api"], view: renderApiDocs, title: "Agent API" },
+   { pattern: ["about"], view: renderAbout, title: "About" }
+@@ -161,7 +228,7 @@ async function route() {
+   mount(content, el("div", { class: "skeleton", style: { height: "80px" } }));
+   try {
+     const view = await hit.route.view(ctx);
+-    mount(content, view, footer());
++    mount(content, view, footer(meta));
+     content.focus({ preventScroll: true });
+     window.scrollTo({ top: 0 });
+   } catch (err) {
+@@ -170,7 +237,7 @@ async function route() {
+         el("b", {}, "The desk did not answer"),
+         el("p", { class: "small" }, err.message),
+         el("button", { class: "btn", onclick: () => route() }, "Retry")),
+-      footer());
++      footer(meta));
+   }
+   if (hit.route.pattern[0] !== "alerts") refreshAlerts();
+ }
+@@ -180,7 +247,7 @@ async function main() {
+     const boot = await bootstrap();
+     meta = await api.meta();
+     shell();
+-    if (boot.demo) document.documentElement.dataset.demo = "true";
++    document.documentElement.dataset.mode = boot.demo ? "demo" : "live";
+     route();
+     window.addEventListener("hashchange", route);
+     document.addEventListener("keydown", (e) => {
+diff --git a/public/styles.css b/public/styles.css
+index 1780cf3..3998052 100644
+--- a/public/styles.css
++++ b/public/styles.css
+@@ -78,6 +78,13 @@ button { font: inherit; color: inherit; }
+ .nav-key { font: 10px/1 var(--mono); color: var(--faint); width: 14px; }
+ .nav-count { margin-left: auto; font: 11px/1 var(--mono); color: var(--ink); background: var(--brass); border-radius: 9px; padding: 2px 6px; }
+ .rail-foot { margin-top: auto; font: 10.5px/1.5 var(--mono); color: var(--faint); padding: 0 4px; }
++.ingest-health { margin-top: 4px; }
++.ingest-health a { color: inherit; text-decoration: none; }
++.ingest-health[data-health="ok"] { color: var(--bull); }
++.ingest-health[data-health="running"] { color: var(--bull); }
++.ingest-health[data-health="partial"], .ingest-health[data-health="stale"] { color: var(--brass); }
++.ingest-health[data-health="failed"], .ingest-health[data-health="throttled"] { color: var(--bear); }
++.ingest-health[data-health="none"], .ingest-health[data-health="unknown"] { color: var(--faint); }
+ .demo-flag { color: var(--brass); }
+ 
+ /* Main */
+@@ -88,6 +95,9 @@ button { font: inherit; color: inherit; }
+   background: rgba(11, 14, 13, 0.9); backdrop-filter: blur(10px);
+ }
+ .demo-banner { font: 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--brass); border: 1px solid #4a3b17; background: #1b160a; padding: 6px 8px; border-radius: var(--radius); white-space: nowrap; }
++.live-banner { display: inline-flex; align-items: center; gap: 6px; font: 10.5px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--bull); border: 1px solid #2c4a3b; background: #0f1a15; padding: 6px 8px; border-radius: var(--radius); white-space: nowrap; }
++.live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--bull); box-shadow: 0 0 0 3px rgba(100, 194, 149, 0.14); }
++html[data-mode="live"] .demo-flag { color: var(--bull); }
+ .search-wrap { flex: 1; position: relative; max-width: 460px; }
+ .search {
+   width: 100%; background: var(--panel); border: 1px solid var(--line);
+@@ -152,6 +162,39 @@ button { font: inherit; color: inherit; }
+ .dir-neutral { color: var(--muted); }
+ .chip { font: 10.5px var(--mono); color: var(--muted); border: 1px solid var(--line); padding: 3px 6px; border-radius: 2px; background: var(--panel-2); }
+ .chip.warn { color: var(--brass-soft); border-color: #4a3b17; }
++.chip.positive { color: var(--bull); border-color: #2c4a3b; }
++.chip.negative { color: var(--bear); border-color: #4a2c28; }
++
++/* Paper ledger */
++.ledger-strip { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 13px 14px; margin: 18px 0; display: grid; gap: 10px; }
++.ledger-strip[data-health="failed"] { border-color: #4a2c28; }
++.strip-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
++.strip-head h2 { font: 600 11px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--brass); margin: 0; }
++.strip-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
++.strip-label { display: block; font: 10px/1.5 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
++.strip-grid b { font: 12px/1.5 var(--mono); color: var(--text); font-weight: 500; }
++.strip-errors { border-top: 1px dashed var(--line); padding-top: 8px; display: grid; gap: 3px; }
++.strip-errors b { font: 10px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
++.strip-errors p { margin: 0; }
++.warn { color: var(--brass-soft); }
++.read-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
++.thresholds { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
++.threshold-row { display: grid; grid-template-columns: 1fr 190px 84px; gap: 14px; align-items: center; padding: 11px 13px; background: var(--panel); border-bottom: 1px solid var(--line); }
++.threshold-row:last-child { border-bottom: 0; }
++.threshold-row[data-met="true"] { background: #0f1613; }
++.threshold-row b { font-weight: 500; }
++.threshold-value { display: grid; gap: 5px; justify-items: end; font: 12px var(--mono); }
++.threshold-value .bar { width: 100%; }
++.thin-label { display: inline-block; margin-left: 7px; font: 9.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--brass-soft); border: 1px solid #4a3b17; border-radius: 2px; padding: 1px 4px; }
++.metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
++.metric { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 12px 13px; display: grid; gap: 3px; }
++.metric b { font: 600 19px var(--mono); }
++.kill-bar { height: 7px; max-width: 520px; margin: 6px 0 8px; }
++
++@media (max-width: 640px) {
++  .threshold-row { grid-template-columns: 1fr; gap: 7px; }
++  .threshold-value { justify-items: start; }
++}
+ 
+ .btn { appearance: none; border: 1px solid var(--line-bright); background: var(--panel-2); color: var(--text); padding: 8px 12px; border-radius: var(--radius); cursor: pointer; font: 12px var(--mono); }
+ .btn:hover { border-color: var(--brass); color: var(--brass-soft); }
+diff --git a/public/ui.js b/public/ui.js
+index 5d80dee..e21e556 100644
+--- a/public/ui.js
++++ b/public/ui.js
+@@ -141,6 +141,11 @@ export function empty(title, body, action) {
+   return el("div", { class: "empty" }, el("b", {}, title), el("p", { class: "small" }, body), action ?? null);
+ }
+ 
++export function liveEmpty(meta, title = "The live desk is empty") {
++  return empty(title, meta.ingest_hint ?? "Run `pnpm ingest` to poll EDGAR, then reload.",
++    el("a", { class: "btn", href: "#/methodology" }, "Read the live method"));
++}
++
+ export function skeletonCards(count = 6) {
+   return el("div", { class: "grid opp-grid" }, Array.from({ length: count }, () => el("div", { class: "skeleton", style: { height: "190px" } })));
+ }
+@@ -160,11 +165,13 @@ export async function copy(text, label = "Copied") {
+   }
+ }
+ 
+-export function footer() {
++export function footer(meta = { demo: true }) {
+   return el("footer", { class: "footer" },
+     el("span", {}, "FarOut · asymmetry desk"),
+     el("span", {}, "AIX is a comparative research score, not a forecast."),
+-    el("span", {}, "Demo data: synthetic events on real tickers."),
++    meta.demo
++      ? el("span", {}, "Demo data: synthetic events on real tickers.")
++      : el("span", {}, "Live EDGAR Form 4 filings. Verify the primary document."),
+     el("a", { href: "#/methodology" }, "Methodology")
+   );
+ }
+diff --git a/public/views/about.js b/public/views/about.js
+index 1587a9e..6092431 100644
+--- a/public/views/about.js
++++ b/public/views/about.js
+@@ -1,6 +1,7 @@
+ import { el } from "../ui.js";
+ 
+-export async function renderAbout() {
++export async function renderAbout(ctx) {
++  const demo = ctx.meta.demo;
+   const p = (text) => el("p", {}, text);
+   return el("div", { class: "prose" },
+     el("p", { class: "eyebrow" }, "Why this exists"),
+@@ -28,7 +29,9 @@ export async function renderAbout() {
+     p("No execution, no charting suite, no intraday ticks, no portfolio P&L, no learned ranker. One sparkline is enough; the model stays auditable."),
+ 
+     el("h2", {}, "The data"),
+-    p("This build ships a deterministic synthetic universe over real US tickers, real form types and plausible SEC permalinks. Every payload says demo: true. Actor alpha is seeded history. The adapter contract in docs/DATA.md is what a live provider must satisfy; nothing in the schema or scoring assumes fixtures."),
++    p(demo
++      ? "This build ships a deterministic synthetic universe over real US tickers, real form types and plausible SEC permalinks. Every payload says demo: true. Actor alpha is seeded history. The adapter contract in docs/DATA.md is what a live provider must satisfy; nothing in the schema or scoring assumes fixtures."
++      : "This build reads live EDGAR Form 4 and 4/A filings for a committed liquid universe plus the watchlist. Signals link their accession and raw filing. Actor alpha starts at a role prior and learns from the paper ledger; early briefs say so in `unknowns`."),
+     el("div", { style: { "margin-top": "18px" } },
+       el("a", { class: "btn", href: "#/methodology" }, "Read the model"),
+       " ",
+diff --git a/public/views/alerts.js b/public/views/alerts.js
+index 0a96cc2..32ece8b 100644
+--- a/public/views/alerts.js
++++ b/public/views/alerts.js
+@@ -24,13 +24,25 @@ export async function renderAlerts(ctx) {
+     if (!data.items.length) return mount(list, empty("No alerts", "Track an issuer to start receiving them."));
+     const rows = el("div", { class: "list" });
+     for (const a of data.items) {
++      const actions = el("div", { style: { display: "flex", gap: "8px", "align-items": "center" } });
++      if (a.source_url) actions.append(el("a", { class: "btn btn-sm", href: a.source_url, target: "_blank", rel: "noopener" }, "Filing"));
++      if (!a.read_at) {
++        actions.append(el("button", {
++          class: "btn btn-sm", type: "button",
++          onclick: async () => {
++            try { await api.readAlerts({ ids: [a.id] }); load(); ctx.refreshAlerts(); }
++            catch (err) { toast(err.message, "error"); }
++          }
++        }, "Mark read"));
++      }
++      actions.append(el("a", { class: "btn btn-sm", href: a.dossier_url ?? `#/issuer/${encodeURIComponent(a.ticker)}` }, "Open"));
+       rows.append(el("div", { class: "row-item", style: a.read_at ? { opacity: "0.55" } : {} },
+         el("div", {},
+-          el("div", { class: "mono small" }, a.ticker, " · ", a.level, a.read_at ? " · read" : ""),
++          el("div", { class: "mono small" }, a.ticker, " · ", a.level, a.amends_accession ? " · amends" : "", a.read_at ? " · read" : ""),
+           el("div", { style: { "margin-top": "4px" } }, a.title),
+           el("div", { class: "row-sub" }, a.body),
+           el("div", { class: "row-sub" }, fmt.stamp(a.created_at))),
+-        el("a", { class: "btn btn-sm", href: `#/issuer/${encodeURIComponent(a.ticker)}` }, "Open")));
++        actions));
+     }
+     mount(list, rows);
+   }
+diff --git a/public/views/api-docs.js b/public/views/api-docs.js
+index 05ec93b..652944f 100644
+--- a/public/views/api-docs.js
++++ b/public/views/api-docs.js
+@@ -24,7 +24,11 @@ export async function renderApiDocs(ctx) {
+     ["GET", "/api/v1/watchlist", "Tracked issuers with live scores."],
+     ["POST", "/api/v1/watchlist", "Body { ticker, note? }."],
+     ["POST", "/api/v1/notes", "Body { ticker, body, source_url?, confidence? }."],
+-    ["POST", "/api/v1/alerts/read", "Body { ids } or { all: true }."]
++    ["POST", "/api/v1/alerts/read", "Body { ids } or { all: true }."],
++    ["GET", "/api/v1/ledger", "Paper ledger: rules version, counts, metrics, five 60-day thresholds, kill clock."],
++    ["GET", "/api/v1/ledger/books", "Long and short books with entry, outcome and unpriced state. side, state, limit."],
++    ["GET", "/api/v1/ledger/cohorts", "Cohorts with horizon, state, outcome and unpriced reason. horizon, state, limit."],
++    ["GET", "/api/v1/ingest/status", "Ingest health: last run, last ok, last bad night, rejects."]
+   ];
+ 
+   const curl = `curl -s http://127.0.0.1:8787/api/v1/opportunities?min_aix=58 \\
+@@ -36,7 +40,7 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
+   return el("div", { class: "prose" },
+     el("p", { class: "eyebrow" }, "Agent interface"),
+     el("h1", { class: "display" }, "The same desk, machine-readable."),
+-    el("p", {}, "Humans and agents share one contract. Every UI datum comes from these endpoints, and every response includes the methodology version. Loopback only by default."),
++    el("p", {}, "Humans and agents share one contract. Every UI datum comes from these endpoints, and every response carries `source`, `as_of` and the methodology version. Loopback only by default."),
+ 
+     el("h2", {}, "API key"),
+     el("div", { class: "api-key" }, keyOut, reveal,
+@@ -57,12 +61,21 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
+         el("span", { class: `method ${method.toLowerCase()}` }, method),
+         el("div", {}, el("code", {}, path), el("p", {}, desc))))),
+ 
++    el("h2", {}, "Live mode and the ledger"),
++    el("p", {}, "In live mode every payload says ", el("code", {}, "demo: false"), " and ", el("code", {}, "source: \"live\""), ", and dates itself with ", el("code", {}, "as_of"), ". A live brief names the ingest run that stored its evidence in ", el("code", {}, "ingest_run"), "; a ", el("code", {}, "partial"), " run is cited as partial so an interrupted night is visible. A brief never cites demo rows: rows from the other mode are counted in ", el("code", {}, "unknowns"), "."),
++    el("p", {}, "Live briefs also state unpriced days, superseded or withdrawn filings and actors below the five-cohort floor. Calibration rows from the pre-go-live backfill inform priors and half-lives, and never open a forward-ledger cohort or an alert."),
++    el("p", {}, "The paper ledger is forward-only and pre-registered in ADR-0006: two unlevered books, next-close entries, 5- and 20-day cohorts, 15 bps costs, excess against SPY and a sector ETF. ", el("code", {}, "/api/v1/ledger"), " carries the rules version, counts and metrics with the 60-day success read and 120-day kill clock; books and cohorts are readable separately. Results arrive only once a horizon closes, so a young ledger is labelled thin."),
++    el("p", {}, "Raw XML is pruned after 90 days. Signals, bars, inbox and ledger remain, and every signal keeps its accession and SEC URL. A document still cited by an open pick or cohort is never pruned."),
++
+     el("h2", {}, "Agent etiquette"),
+     el("ul", {},
+       el("li", {}, "Start from opportunities with ", el("code", {}, "min_aix=58"), "; do not walk the universe."),
+       el("li", {}, "Read ", el("code", {}, "unknowns"), " before ", el("code", {}, "facts"), ", then cite ", el("code", {}, "provenance[].source_url"), "."),
+       el("li", {}, "Re-fetch before acting. Age and price drift reduce AIX between calls."),
+-      el("li", {}, "Treat ", el("code", {}, "demo: true"), " as synthetic events, not live disclosure.")),
++      el("li", {}, "Treat ", el("code", {}, "demo: true"), " as synthetic events, not live disclosure."),
++      el("li", {}, "Treat the ledger as paper: read ", el("code", {}, "success_read"), " and ", el("code", {}, "kill_clock"), " before any metric, and carry ", el("code", {}, "n"), " beside IC or drawdown."),
++      el("li", {}, "In live mode read ", el("code", {}, "as_of"), " and ", el("code", {}, "ingest_run"), " before trusting a score; together they date the evidence and say whether the night was clean."),
++      el("li", {}, "Read the scoreboard through ", el("code", {}, "/api/v1/ledger"), " rather than re-deriving it; the thresholds are pre-registered and the rules version is on every response.")),
+ 
+     el("p", { class: "small faint" }, "The key lives in this browser's sessionStorage only; it is never logged by the server."),
+     el("div", { style: { "margin-top": "18px" } }, chip("No cloud dependency"), " ", chip("No execution"), " ", chip("JSON only"))
+diff --git a/public/views/filings.js b/public/views/filings.js
+new file mode 100644
+index 0000000..1881a70
+--- /dev/null
++++ b/public/views/filings.js
+@@ -0,0 +1,109 @@
++import { api } from "../api.js";
++import { el, mount, chip, empty, liveEmpty, fmt } from "../ui.js";
++
++const STATES = [
++  ["", "All states"],
++  ["parsed", "Parsed"],
++  ["rejected", "Rejected"],
++  ["fetched", "Fetched"],
++  ["superseded", "Superseded"],
++  ["deleted", "Deleted"]
++];
++
++const REASON_LABELS = {
++  absent_xml: "No raw XML",
++  malformed_xml: "Malformed XML",
++  not_form4: "Not a Form 4",
++  missing_issuer: "No issuer CIK",
++  missing_symbol: "No trading symbol",
++  missing_owners: "No reporting owner",
++  malformed_row: "Incomplete transaction row",
++  unknown_code: "Unknown transaction code",
++  no_supported_rows: "No P/S rows"
++};
++
++const CHIP_TONE = { rejected: "warn", superseded: "warn", deleted: "" };
++
++export async function renderFilings(ctx) {
++  const state = { state: ctx.query.state ?? "", limit: 50 };
++
++  const head = el("div", { class: "page-head" },
++    el("div", {},
++      el("p", { class: "eyebrow" }, "Ingest evidence"),
++      el("h1", { class: "display" }, "Filings inbox."),
++      el("p", { class: "lede" }, "Every fetched accession, parsed or rejected. A rejection keeps its reason so silence is explainable; a parsed filing keeps a link to the primary document. An amendment names the filing it supersedes, and the superseded filing names its amendment."))
++  );
++
++  const select = el("select", { class: "select", "aria-label": "Parse state" },
++    STATES.map(([value, label]) => el("option", { value, selected: state.state === value }, label)));
++  select.addEventListener("change", () => {
++    state.state = select.value;
++    location.hash = state.state ? `#/filings?state=${state.state}` : "#/filings";
++  });
++
++  const counts = el("div", { class: "filterbar" }, select);
++  const list = el("div", { class: "list", id: "filings" }, el("div", { class: "skeleton", style: { height: "90px" } }));
++
++  async function load() {
++    const data = await api.filings(state);
++    mount(counts, select,
++      chip(`${data.counts.parsed} parsed`),
++      chip(`${data.counts.rejected} rejected`, data.counts.rejected ? "warn" : ""),
++      chip(`${data.counts.superseded} superseded`),
++      chip(`${data.counts.deleted} deleted`),
++      chip(`${data.counts.fetched} pending`));
++    mount(list);
++    if (!data.items.length) {
++      const view = data.counts.parsed + data.counts.rejected + data.counts.superseded
++        + data.counts.deleted + data.counts.fetched === 0;
++      return mount(list, view && ctx.meta.empty
++        ? liveEmpty(ctx.meta, "No filings fetched yet")
++        : empty("No filings in this state", "Clear the filter or run an ingest pass."));
++    }
++    for (const item of data.items) list.append(row(item));
++  }
++
++  load().catch((err) => mount(list, empty("Inbox failed", err.message)));
++  return el("div", {}, head, counts, list);
++}
++
++/** Directory link for a related accession, shown beside the accession itself. */
++function related(item, accession) {
++  const cik = Number(item.cik);
++  const href = `https://www.sec.gov/Archives/edgar/data/${cik}/${String(accession).replace(/-/g, "")}/`;
++  return el("a", { href, target: "_blank", rel: "noreferrer" }, accession);
++}
++
++function row(item) {
++  const rejected = item.state === "rejected";
++  const amendmentOf = item.amendment_of ? related(item, item.amendment_of) : null;
++  const supersededBy = item.superseded_by ? related(item, item.superseded_by) : null;
++  const detail = rejected
++    ? item.reject_reason ?? "Rejected"
++    : item.note ?? null;
++
++  return el("div", { class: "row-item" },
++    el("div", {},
++      el("div", {},
++        el("b", {}, `Form ${item.form_type}`), " ", item.ticker ? chip(item.ticker) : null),
++      el("div", { class: "row-sub" },
++        el("a", { href: item.provenance_url, target: "_blank", rel: "noreferrer" }, item.accession),
++        " · filed ", item.filed_at ? fmt.stamp(item.filed_at) : "unrecorded",
++        " · fetched ", fmt.stamp(item.fetched_at)),
++      detail ? el("p", { class: "small", style: { "margin-top": "6px" } }, detail) : null,
++      amendmentOf
++        ? el("p", { class: "small" }, "Amends ", amendmentOf,
++          item.original_submission_date ? ` submitted ${fmt.date(item.original_submission_date)}` : "",
++          ". Both accessions are kept.")
++        : null,
++      supersededBy ? el("p", { class: "small" }, "Superseded by ", supersededBy, ".") : null,
++      item.state === "deleted" && item.deleted_at
++        ? el("p", { class: "small" }, "Deleted ", fmt.stamp(item.deleted_at), "; rows withdrawn from the index.")
++        : null),
++    el("div", {}, el("span", { class: `chip ${CHIP_TONE[item.state] ?? ""}` }, stateLabel(item.state)))
++  );
++}
++
++function stateLabel(value) {
++  return REASON_LABELS[value] ?? value;
++}
+diff --git a/public/views/ledger.js b/public/views/ledger.js
+new file mode 100644
+index 0000000..af68f15
+--- /dev/null
++++ b/public/views/ledger.js
+@@ -0,0 +1,325 @@
++// The paper ledger page: the pre-registered scoreboard, its verdict and the evidence behind it.
++// Demo mode has no ledger, so the page gates on the database's mode rather than the route.
++
++import { api } from "../api.js";
++import { el, mount, chip, empty, fmt, sectionHead } from "../ui.js";
++
++const HEALTH = {
++  ok: { label: "Ok", tone: "positive" },
++  degraded: { label: "Degraded", tone: "warn" },
++  failed: { label: "Failed", tone: "negative" },
++  running: { label: "Running", tone: "muted" },
++  stale: { label: "Stale run", tone: "warn" },
++  skipped: { label: "Skipped", tone: "muted" },
++  never: { label: "Never run", tone: "muted" }
++};
++
++const LABELS = {
++  open: { text: "open", tone: "" },
++  closed: { text: "closed", tone: "" },
++  unpriced: { text: "unpriced", tone: "warn" },
++  superseded: { text: "superseded", tone: "warn" }
++};
++
++/** Ratio as a signed percentage, or an em dash when the sample is empty. */
++function pct(value, digits = 2) {
++  return value == null ? "—" : fmt.pct(value, digits);
++}
++
++function labelChip(value) {
++  const label = LABELS[value] ?? { text: value, tone: "" };
++  return el("span", { class: `chip ${label.tone}` }, label.text);
++}
++
++function head(metaNode = el("div", { class: "head-meta" })) {
++  return el("div", { class: "page-head" },
++    el("div", {},
++      el("p", { class: "eyebrow" }, "Forward paper ledger"),
++      el("h1", { class: "display" }, "The scoreboard."),
++      el("p", { class: "lede" }, "Every live signal becomes a virtual position and both directions get an equal-weight paper book. Rules were fixed before the data arrived, so the verdict is mechanical: five thresholds at 60 trading days, retired at 120 without a positive read. Nothing here is an execution record.")),
++    metaNode
++  );
++}
++
++function demoPage() {
++  return el("div", {},
++    head(),
++    empty("Demo mode has no ledger",
++      "The demo desk carries authored signals only. The forward ledger exists on the live desk, where real Form 4 filings open paper cohorts after the first ingest night.",
++      el("a", { class: "btn", href: "#/methodology" }, "Read the live method"))
++  );
++}
++
++function healthStrip(status) {
++  const health = HEALTH[status.health] ?? HEALTH.never;
++  const lastRun = status.last_run;
++  const lastSuccess = status.last_success;
++
++  return el("section", { class: "ledger-strip", dataset: { health: status.health }, "aria-label": "Ingest health" },
++    el("div", { class: "strip-head" },
++      el("h2", {}, "Ingest health"),
++      el("span", { class: `chip ${health.tone}` }, health.label)),
++    el("div", { class: "strip-grid" },
++      el("div", {},
++        el("span", { class: "strip-label" }, "Last run"),
++        el("b", {}, lastRun ? `${fmt.stamp(lastRun.started_at)} · ${lastRun.status}` : "never"),
++        lastRun?.rejects ? el("span", { class: "chip warn" }, `${lastRun.rejects} rejects`) : null),
++      el("div", {},
++        el("span", { class: "strip-label" }, "Last success"),
++        el("b", {}, lastSuccess ? fmt.stamp(lastSuccess.started_at) : "none")),
++      el("div", {},
++        el("span", { class: "strip-label" }, "Rejects (latest run)"),
++        el("b", {}, String(lastRun?.rejects ?? 0))),
++      el("div", {},
++        el("span", { class: "strip-label" }, "Live signals"),
++        el("b", {}, String(status.counts.live_signals)))
++    ),
++    status.errors?.length
++      ? el("div", { class: "strip-errors" },
++          el("b", {}, "Current errors"),
++          ...status.errors.map((error) => el("p", { class: "small warn" },
++            `${error.status} · ${error.started_at} · ${error.error}`)))
++      : null,
++    el("p", { class: "small faint" },
++      "A ledger failure makes the night ", el("b", {}, "degraded"), ", never a success. ",
++      el("a", { href: "#/filings" }, "Open the filings inbox"))
++  );
++}
++
++function verdictChip(read) {
++  if (!read.ready) return el("span", { class: "chip warn" }, "Pending read");
++  return read.status === "pass"
++    ? el("span", { class: "chip positive" }, "Pass")
++    : el("span", { class: "chip negative" }, "Miss");
++}
++
++function thresholdValue(row) {
++  if (row.value == null) return "—";
++  if (row.unit === "count") return String(row.value);
++  if (row.id === "ic") return row.value.toFixed(2);
++  return pct(row.value);
++}
++
++function thresholdRow(row) {
++  const target = row.unit === "count"
++    ? `≥ ${row.target}`
++    : row.id === "ic" ? `≥ ${row.target.toFixed(2)}` : `> ${(row.target * 100).toFixed(0)}%`;
++  const width = row.progress == null ? 0 : Math.round(row.progress * 100);
++  return el("div", { class: "threshold-row", dataset: { met: row.met ? "true" : "false", thin: row.thin ? "true" : "false" } },
++    el("div", {},
++      el("b", {}, row.label),
++      el("div", { class: "row-sub" }, "target ", target, " · n=", String(row.n),
++        row.thin ? el("span", { class: "thin-label" }, "thin sample") : null)),
++    el("div", { class: "threshold-value" },
++      el("b", { class: row.met ? "positive" : "" }, thresholdValue(row)),
++      el("span", { class: "bar", "aria-hidden": "true" },
++        el("i", { style: { width: `${width}%` } }))),
++    el("span", { class: row.met ? "chip positive" : "chip" }, row.met ? "met" : "tracking")
++  );
++}
++
++function successRead(read) {
++  const day = Math.min(read.elapsed_days, read.window_days);
++  return el("section", { class: "section", "aria-label": "Success read" },
++    sectionHead("Success read", "Pre-registered thresholds, read at 60 trading days"),
++    el("div", { class: "read-head" },
++      verdictChip(read),
++      el("span", { class: "small mono" }, `Day ${day} of ${read.window_days} · ${read.remaining_days} remaining`),
++      el("span", { class: "count-note" }, `${read.met_count} of ${read.threshold_count} tracking`)),
++    read.ready && read.status === "pass"
++      ? el("p", { class: "small positive" }, "Every pre-registered threshold is met. Keep the rules and let the sample grow.")
++      : read.ready
++        ? el("p", { class: "small negative" }, "At least one threshold missed at the read. The kill clock still runs to 120.")
++        : el("p", { class: "small faint" }, "The read only counts at 60 trading days; the numbers are progress, not a verdict."),
++    el("div", { class: "thresholds" }, read.thresholds.map(thresholdRow))
++  );
++}
++
++function killClock(clock) {
++  return el("section", { class: "section", "aria-label": "Kill clock" },
++    sectionHead("Kill clock", "Retire AIX at 120 days without a positive read"),
++    el("div", { class: "read-head" },
++      el("span", { class: clock.triggered ? "chip negative" : clock.reached ? "chip warn" : "chip" },
++        clock.triggered ? "Kill reached, no pass" : clock.reached ? "Kill day reached" : "Running"),
++      el("span", { class: "small mono" }, `Day ${clock.elapsed_days} of ${clock.limit_days} · ${clock.days_remaining} remaining`)),
++    el("div", { class: "bar kill-bar", "aria-hidden": "true" },
++      el("i", { style: { width: `${Math.round((clock.elapsed_days / clock.limit_days) * 100)}%` } })),
++    clock.started_on ? el("p", { class: "small faint" }, "Clock started ", fmt.dateFull(clock.started_on), ".") : null
++  );
++}
++
++function metrics(metrics) {
++  const five = metrics.cohorts[5];
++  return el("section", { class: "section", "aria-label": "Information coefficient and drawdown" },
++    sectionHead("IC and drawdown", "Never shown without its sample"),
++    el("div", { class: "metric-grid" },
++      el("div", { class: "metric" },
++        el("span", { class: "strip-label" }, "Information coefficient (5-day)"),
++        el("b", {}, five.ic == null ? "—" : five.ic.toFixed(2)),
++        el("span", { class: "row-sub" }, "n=", String(five.ic_n)),
++        five.ic_thin ? el("span", { class: "thin-label" }, "thin sample") : null),
++      el("div", { class: "metric" },
++        el("span", { class: "strip-label" }, "Long drawdown"),
++        el("b", {}, pct(metrics.books.long.drawdown)),
++        el("span", { class: "row-sub" }, "n=", String(metrics.books.long.days), " days"),
++        metrics.books.long.drawdown_thin ? el("span", { class: "thin-label" }, "thin sample") : null),
++      el("div", { class: "metric" },
++        el("span", { class: "strip-label" }, "Short drawdown"),
++        el("b", {}, pct(metrics.books.short.drawdown)),
++        el("span", { class: "row-sub" }, "n=", String(metrics.books.short.days), " days"),
++        metrics.books.short.drawdown_thin ? el("span", { class: "thin-label" }, "thin sample") : null)
++    )
++  );
++}
++
++function positionRow(position) {
++  return el("div", { class: "row-item" },
++    el("div", {},
++      el("div", {},
++        el("span", { class: "rank" }, `#${position.rank}`), " ",
++        el("a", { class: "ticker-link", href: `#/issuer/${encodeURIComponent(position.ticker)}` }, position.ticker),
++        " ", labelChip(position.label), " ", el("span", { class: "chip" }, `AIX ${position.aix}`)),
++      el("div", { class: "row-sub" },
++        "entry ", position.entry_date ?? "—", position.entry_close == null ? "" : ` at ${fmt.price(position.entry_close)}`,
++        " · exit ", position.exit_date ?? "—",
++        position.exit_close == null ? "" : ` at ${fmt.price(position.exit_close)}`,
++        " · ", String(position.horizon_days), "d",
++        position.unpriced_reason ? ` · ${position.unpriced_reason}` : ""),
++      position.excess_return == null ? null : el("div", { class: "row-sub" },
++        "excess ", fmt.pct(position.excess_return), " vs SPY",
++        position.sector_excess_return == null ? "" : ` · sector ${fmt.pct(position.sector_excess_return)}`)),
++    position.superseded_by ? el("span", { class: "chip warn" }, "corrected") : null
++  );
++}
++
++function bookSection(side, book) {
++  const title = side === "long" ? "Long book" : "Short book";
++  return el("section", { class: "section", "aria-label": `${title}` },
++    sectionHead(title, "Equal weight · 15 bps round trip · unlevered"),
++    el("p", { class: "small faint" },
++      book
++        ? `${book.d} · notional ${fmt.money(book.notional)} · ${fmt.money(book.slot_notional)} per equal-weight slot`
++        : "No book yet."),
++    book
++      ? el("div", { class: "list" }, book.positions.map(positionRow))
++      : empty(`No ${side} book`, "Books are built from the next daily snapshot at AIX ≥ 58.")
++  );
++}
++
++function cohortRow(row) {
++  return el("div", { class: "row-item" },
++    el("div", {},
++      el("div", {},
++        el("a", { class: "ticker-link", href: `#/issuer/${encodeURIComponent(row.ticker)}` }, row.ticker),
++        " ", labelChip(row.label), " ",
++        el("span", { class: "chip" }, `${row.horizon_days}d`),
++        row.aix == null ? null : el("span", { class: "chip" }, `AIX ${row.aix}`)),
++      el("div", { class: "row-sub" },
++        "observed ", fmt.date(row.observed_at.slice(0, 10)),
++        " · entry ", row.entry_date ?? "—", row.entry_close == null ? "" : ` at ${fmt.price(row.entry_close)}`,
++        " · exit ", row.exit_date ?? "—",
++        row.unpriced_reason ? ` · ${row.unpriced_reason}` : ""),
++      row.excess_return == null ? null : el("div", { class: "row-sub" }, "excess ", fmt.pct(row.excess_return), " vs SPY")),
++    row.superseded_by ? el("span", { class: "chip warn" }, "corrected") : null
++  );
++}
++
++function cohortsSection(cohorts) {
++  const open = cohorts.cohorts.filter((row) => row.label === "open");
++  const closed = cohorts.cohorts.filter((row) => row.label === "closed");
++  return el("section", { class: "section", "aria-label": "Cohorts and closed outcomes" },
++    sectionHead("Cohorts", "Every signal opens a 5-day primary and 20-day secondary cohort"),
++    el("div", { class: "filterbar" },
++      chip(`${open.length} open`), chip(`${closed.length} closed`, closed.length ? "warn" : ""),
++      chip(`${cohorts.counts.unpriced} unpriced`)),
++    cohorts.cohorts.length
++      ? el("div", { class: "list" }, cohorts.cohorts.map(cohortRow))
++      : empty("No cohorts yet", "A cohort opens on the first live signal and settles only when its horizon closes.")
++  );
++}
++
++function unpricedSection(counts) {
++  return el("section", { class: "section", "aria-label": "Unpriced days" },
++    sectionHead("Unpriced days", "Excluded from metrics, never filled at a guess"),
++    counts.unpriced.items.length
++      ? el("div", { class: "list" }, counts.unpriced.items.map((row) =>
++          el("div", { class: "row-item" },
++            el("div", {},
++              el("b", {}, row.reason),
++              el("div", { class: "row-sub" }, `${row.cohorts} cohort(s) · ${row.positions} pick(s)`)),
++            el("span", { class: "chip warn" }, "unpriced"))))
++      : empty("No unpriced days", "A bad price night would appear here with its reason.")
++  );
++}
++
++function correctionsSection(corrections) {
++  return el("section", { class: "section", "aria-label": "Correction events" },
++    sectionHead("Correction events", "Append-only; a fill is never rewritten"),
++    corrections.length
++      ? el("div", { class: "list" }, corrections.map((event) =>
++          el("div", { class: "row-item" },
++            el("div", {},
++              el("b", {}, event.label),
++              el("div", { class: "row-sub" }, fmt.stamp(event.at), event.accession ? ` · ${event.accession}` : ""),
++              event.note ? el("p", { class: "small" }, event.note) : null),
++            event.superseded_by ? el("span", { class: "chip warn" }, `by ${event.superseded_by}`) : null)))
++      : empty("No corrections", "A superseded or withdrawn filing appends an event here.")
++  );
++}
++
++export async function renderLedger(ctx) {
++  if (ctx.meta.demo) return demoPage();
++
++  const meta = el("div", { class: "head-meta" });
++  const strip = el("div", { class: "skeleton", style: { height: "120px" } });
++  const body = el("div", {}, el("div", { class: "skeleton", style: { height: "260px" } }));
++  const page = el("div", {}, head(meta), strip, body);
++
++  async function load() {
++    const [summary, longBooks, shortBooks, cohorts, status] = await Promise.all([
++      api.ledger(),
++      api.ledgerBooks({ side: "long" }),
++      api.ledgerBooks({ side: "short" }),
++      api.ledgerCohorts(),
++      api.ingestStatus()
++    ]);
++
++    mount(meta,
++      el("div", {}, "Rules ", summary.rules_version),
++      el("div", {}, "Paper · equal weight"),
++      summary.as_of ? el("div", {}, "as of ", fmt.stamp(summary.as_of)) : null,
++      el("div", {}, "thin floor n=", String(summary.thin_sample)));
++
++    mount(strip, healthStrip(status));
++
++    if (summary.empty) {
++      mount(body,
++        el("section", { class: "section" },
++          empty("Results arrive after the first horizon",
++            "The ledger is empty. A signal opens a cohort at the next close, then the 5-day result lands after five trading days and the 20-day after twenty. Nothing is backfilled into the ledger.")),
++        successRead(summary.success_read),
++        killClock(summary.kill_clock),
++        metrics(summary.metrics),
++        bookSection("long", null),
++        bookSection("short", null),
++        unpricedSection(summary.counts),
++        correctionsSection(summary.corrections)
++      );
++      return;
++    }
++
++    mount(body,
++      successRead(summary.success_read),
++      killClock(summary.kill_clock),
++      metrics(summary.metrics),
++      bookSection("long", longBooks.books[0] ?? null),
++      bookSection("short", shortBooks.books[0] ?? null),
++      cohortsSection(cohorts),
++      unpricedSection(summary.counts),
++      correctionsSection(summary.corrections)
++    );
++  }
++
++  load().catch((err) => mount(body, empty("The ledger did not answer", err.message)));
++  return page;
++}
+diff --git a/public/views/methodology.js b/public/views/methodology.js
+index 51e02fd..108bf5b 100644
+--- a/public/views/methodology.js
++++ b/public/views/methodology.js
+@@ -51,12 +51,13 @@ export async function renderMethodology(ctx) {
+ 
+     h2("Known limits"),
+     el("ul", {},
+-      el("li", {}, "Actor α is seeded fixture history, not a live track record."),
++      el("li", {}, meta.demo ? "Actor α is seeded fixture history, not a live track record." : "Actor α is shrunk toward a role prior and is thin until cohorts accumulate."),
+       el("li", {}, "Expected-move constants are coarse and not sector-adjusted."),
+-      el("li", {}, "Crowding is assigned by the fixtures or adapter, not measured from coverage feeds."),
++      el("li", {}, meta.demo ? "Crowding is assigned by the fixtures or adapter, not measured from coverage feeds." : "Crowding is inferred from realized drift and repeat filings, not a coverage feed."),
+       el("li", {}, "Three funds in the same name count as three actors; no correlation clustering yet."),
+       el("li", {}, "Scores compare within this universe only.")),
+     p("The full weight table lives in ", code("src/config.js"), "; the prose here is generated from the same constants you see at runtime."),
+-    el("p", { class: "mono small" }, "Methodology version: ", meta.methodology_version, " · demo: ", String(meta.demo))
++    el("p", { class: "mono small" }, "Methodology version: ", meta.methodology_version,
++      " · source: ", meta.source, " · as of: ", meta.as_of ?? "awaiting first ingest")
+   );
+ }
+diff --git a/public/views/opportunities.js b/public/views/opportunities.js
+index a896bd8..c9752ea 100644
+--- a/public/views/opportunities.js
++++ b/public/views/opportunities.js
+@@ -1,5 +1,5 @@
+ import { api } from "../api.js";
+-import { el, mount, aixDial, tierBadge, dirChip, chip, fmt, skeletonCards, empty, toast } from "../ui.js";
++import { el, mount, aixDial, tierBadge, dirChip, chip, fmt, skeletonCards, empty, liveEmpty, toast } from "../ui.js";
+ 
+ export async function renderOpportunities(ctx) {
+   const { query } = ctx;
+@@ -63,7 +63,9 @@ export async function renderOpportunities(ctx) {
+     countNote.textContent = `${data.total} ranked`;
+     mount(grid);
+     if (!data.items.length) {
+-      mount(grid, empty("Nothing matches", "Loosen a filter or clear the search."));
++      mount(grid, ctx.meta.empty
++        ? liveEmpty(ctx.meta)
++        : empty("Nothing matches", "Loosen a filter or clear the search."));
+       mount(more);
+       return;
+     }
+diff --git a/public/views/signal-card.js b/public/views/signal-card.js
+index 651b621..5053b39 100644
+--- a/public/views/signal-card.js
++++ b/public/views/signal-card.js
+@@ -9,11 +9,16 @@ const SOURCE_LABEL = {
+ 
+ export function signalCard(signal, { showTicker = true } = {}) {
+   const evidence = signal.evidence ?? {};
++  const components = signal.components ?? {};
++  const crowding = components.crowding ?? signal.crowding;
++  const strength = components.strength ?? signal.strength;
++  const unpriced = components.priced === false || signal.priced === false;
+   const prov = el("div", { class: "prov", hidden: true },
+     el("div", {}, "Source: ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind)),
+     el("blockquote", {}, `“${signal.excerpt}”`),
+-    el("div", {}, `Informed ${fmt.dateFull(signal.informed_at)} · observed ${fmt.dateFull(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${Math.round(signal.crowding * 100)}%`),
+-    el("div", {}, `Signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`)
++    el("div", {}, `Informed ${fmt.dateFull(signal.informed_at)} · observed ${fmt.dateFull(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${Math.round(crowding * 100)}%`),
++    el("div", {}, `Signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`),
++    ...(signal.reasons ?? []).map((reason) => el("div", {}, reason))
+   );
+   let open = false;
+ 
+@@ -39,9 +44,11 @@ export function signalCard(signal, { showTicker = true } = {}) {
+         el("p", { class: "signal-detail" }, signal.detail),
+         el("div", { class: "signal-meta" },
+           el("span", { class: `dir dir-${signal.direction}` }, signal.direction),
+-          chip(`strength ${signal.strength}/5`, signal.strength >= 4 ? "warn" : ""),
++          chip(`strength ${strength}/5`, strength >= 4 ? "warn" : ""),
++          unpriced ? chip("unpriced", "warn") : null,
++          components.cluster ? chip("cluster") : null,
+           chip(`lag ${signal.lag_days}d`),
+-          chip(`${Math.round(signal.crowding * 100)}% public`),
++          chip(`${Math.round(crowding * 100)}% public`),
+           evidence.edge_remaining != null ? chip(`edge left ${Math.round(evidence.edge_remaining * 100)}%`) : null,
+           signal.actor ? el("a", { class: "actor-link", href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name, signal.actor.alpha != null ? ` · α${signal.actor.alpha.toFixed(2)}` : "") : null,
+           el("span", { class: "spacer" }),
+diff --git a/public/views/signals.js b/public/views/signals.js
+index 2bf933f..f6ca885 100644
+--- a/public/views/signals.js
++++ b/public/views/signals.js
+@@ -1,5 +1,5 @@
+ import { api } from "../api.js";
+-import { el, mount, chip, skeletonCards, empty } from "../ui.js";
++import { el, mount, chip, skeletonCards, empty, liveEmpty } from "../ui.js";
+ import { signalCard } from "./signal-card.js";
+ 
+ export async function renderSignals(ctx) {
+@@ -50,7 +50,11 @@ export async function renderSignals(ctx) {
+   async function load() {
+     const data = await api.signals(state);
+     mount(list);
+-    if (!data.items.length) return mount(list, empty("No signals here", "Try a broader lens or lower the strength floor."));
++    if (!data.items.length) {
++      return mount(list, ctx.meta.empty
++        ? liveEmpty(ctx.meta, "No live signals yet")
++        : empty("No signals here", "Try a broader lens or lower the strength floor."));
++    }
+     for (const s of data.items) list.append(signalCard(s));
+     mount(more, data.items.length === state.limit
+       ? el("button", { class: "btn", onclick: () => { state.limit += 30; load(); } }, "Load more")
+diff --git a/public/views/watchlist.js b/public/views/watchlist.js
+index 77cf78c..b167910 100644
+--- a/public/views/watchlist.js
++++ b/public/views/watchlist.js
+@@ -1,5 +1,5 @@
+ import { api } from "../api.js";
+-import { el, mount, empty, aixDial, tierBadge, dirChip, toast } from "../ui.js";
++import { el, mount, empty, liveEmpty, aixDial, tierBadge, dirChip, toast } from "../ui.js";
+ 
+ export async function renderWatchlist(ctx) {
+   const head = el("div", { class: "page-head" },
+@@ -14,8 +14,12 @@ export async function renderWatchlist(ctx) {
+   async function load() {
+     const data = await api.watchlist();
+     mount(list);
+-    if (!data.items.length) return mount(list, empty("Nothing tracked yet", "Open an opportunity and use “Track issuer”.",
+-      el("a", { class: "btn", href: "#/opportunities" }, "Browse opportunities")));
++    if (!data.items.length) {
++      return mount(list, ctx.meta.empty
++        ? liveEmpty(ctx.meta, "Nothing to watch yet")
++        : empty("Nothing tracked yet", "Open an opportunity and use “Track issuer”.",
++          el("a", { class: "btn", href: "#/opportunities" }, "Browse opportunities")));
++    }
+     const rows = el("div", { class: "list" });
+     for (const item of data.items) {
+       rows.append(el("div", { class: "row-item" },

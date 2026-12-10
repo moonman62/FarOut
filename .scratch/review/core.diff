@@ -1,0 +1,806 @@
+diff --git a/src/config.js b/src/config.js
+index f1d0430..68358a0 100644
+--- a/src/config.js
++++ b/src/config.js
+@@ -1,13 +1,86 @@
+ // Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
+ import { fileURLToPath } from "node:url";
+ 
++// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-2 at the DB.
+ export const METHODOLOGY_VERSION = "aix-1";
++export const LIVE_METHODOLOGY_VERSION = "aix-2";
++
++/** The version a database of `mode` scores under. Never compare scores across versions. */
++export function methodologyFor(mode) {
++  return mode === "live" ? LIVE_METHODOLOGY_VERSION : METHODOLOGY_VERSION;
++}
+ export const APP_NAME = "FarOut";
+ export const APP_TAGLINE = "Who knew before the market did.";
+ 
++/** `FAROUT_MODE` is `demo` by default; `live` is explicit. */
++export function modeFromEnv(raw = process.env.FAROUT_MODE) {
++  const value = String(raw ?? "").trim().toLowerCase();
++  if (!value) return "demo";
++  if (value !== "demo" && value !== "live") {
++    throw new Error(`FAROUT_MODE must be "live" or "demo", got "${raw}".`);
++  }
++  return value;
++}
++
++export function dbPathFor(mode, override = process.env.FAROUT_DB) {
++  if (override) return override;
++  return fileURLToPath(new URL(mode === "live" ? "../data/live.db" : "../data/farout.db", import.meta.url));
++}
++
++export const MODE = modeFromEnv();
++export const DEMO_DB_PATH = dbPathFor("demo", "");
++export const LIVE_DB_PATH = dbPathFor("live", "");
++export const DB_PATH = dbPathFor(MODE);
++
++// SEC fair-access identity. The declared contact is one local file; ingest refuses while unset.
++export const CONTACT_FILE_PATH = process.env.FAROUT_CONTACT_FILE
++  || fileURLToPath(new URL("../data/contact.txt", import.meta.url));
++export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
++export const SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/";
++export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
++
++// Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
++// with bounded exponential backoff on 403/429 and 5xx.
++export const SEC_MIN_REQUEST_INTERVAL_MS = 1000;
++export const SEC_MAX_ATTEMPTS = 3;
++export const SEC_BACKOFF_MS = 1000;
++
++// After a persistent 403/429 no scheduled run starts work again until this cooldown passes.
++// The SEC says access resumes after ten minutes under the limit, so fifteen is a safe floor.
++export const SEC_THROTTLE_COOLDOWN_MINUTES = 15;
++// The manual escape hatch the runbook names: it clears the cooldown and resumes the cursors.
++export const INGEST_RESUME_COMMAND = "pnpm ingest:resume";
++
++// Seven days of downtime are healed by the cursor floor; older gaps need the backfill.
++export const INGEST_CATCHUP_DAYS = 7;
++
++// Calibration backfill: twelve months, a manual job that walks submissions history pages. It keeps
++// its own progress (the nightly cursor is untouched) and prices history in chunks under Yahoo's
++// one-year chart range. Backfilled rows are marked `calibration` and never open ledger picks.
++export const BACKFILL_MONTHS = 12;
++export const BACKFILL_STALE_RUN_MINUTES = 180;
++export const BACKFILL_PRICE_CHUNK_DAYS = 90;
++export const YAHOO_MAX_RANGE_DAYS = 365;
++export const CALIBRATION_HORIZON_TRADING_DAYS = 20;
++export const BACKFILL_NOTES_PATH = fileURLToPath(new URL("../data/backfill/notes.md", import.meta.url));
++// A run that has been "running" longer than this is stale and no longer blocks a new one.
++export const INGEST_STALE_RUN_MINUTES = 60;
++export const RAW_DIR = fileURLToPath(new URL("../data/raw", import.meta.url));
++// Raw XML is kept 90 days; signals, bars and the ledger stay forever and keep their SEC URL.
++export const RAW_RETENTION_DAYS = 90;
++
++// The nightly task's rotating log. Five files of 5 MB are five bad weeks, not a disk-filler.
++export const INGEST_LOG_PATH = fileURLToPath(new URL("../data/logs/ingest.log", import.meta.url));
++export const INGEST_LOG_MAX_BYTES = 5_000_000;
++export const INGEST_LOG_KEEP = 5;
++
++// The committed ingest universe and the exchanges its tickers must resolve on.
++export const UNIVERSE_FILE_PATH = fileURLToPath(new URL("../data/universe.txt", import.meta.url));
++export const UNIVERSE_MIN_NAMES = 400;
++export const UNIVERSE_EXCHANGES = ["NYSE", "Nasdaq", "NYSE American", "NYSE Arca", "Cboe US", "CBOE", "TXSE", "BATS"];
++
+ export const PORT = Number(process.env.FAROUT_PORT || 8787);
+ export const HOST = process.env.FAROUT_HOST || "127.0.0.1";
+-export const DB_PATH = process.env.FAROUT_DB || fileURLToPath(new URL("../data/farout.db", import.meta.url));
+ export const KEY_PATH = process.env.FAROUT_KEY || fileURLToPath(new URL("../data/api-key.txt", import.meta.url));
+ 
+ export const LENSES = {
+@@ -75,6 +148,127 @@ export const WEIGHTS = {
+   tanhDivisor: 2.4
+ };
+ 
++/**
++ * AIX-2 live constants, exactly ADR-0007. The aix-1 constants above stay untouched so the demo
++ * desk keeps scoring its authored rows the same way forever.
++ *
++ * Value tiers are upper-exclusive edges: `< $50k` 1, `$50k–$150k` 2, `$150k–$500k` 3,
++ * `$500k–$2M` 4, `> $2M` 5. An unknown value holds `unknownValueBase` (the 1–5 midpoint) rather
++ * than the bottom tier, because unknown is not zero.
++ */
++export const AIX2 = {
++  valueTiers: [50_000, 150_000, 500_000, 2_000_000],
++  unknownValueBase: 3,
++  roleBonusRoles: ["ceo", "cfo", "ten_percent_owner"],
++  clusterFilings: 3,
++  clusterWindowTradingDays: 5,
++  clusterStrengthFloor: 4,
++  repeatWindowDays: 30,
++  crowdingBase: 0.1,
++  crowdingDrift: 0.45,
++  crowdingRepeat: 0.1,
++  crowdingMin: 0.05,
++  crowdingMax: 0.95,
++  alphaShrinkage: 20,
++  alphaMin: 0.15,
++  alphaMax: 0.9,
++  alphaUsableCohorts: 5,
++  rolePriorDefault: 0.5,
++  rolePriors: { ceo: 0.65, cfo: 0.55, director: 0.5, ten_percent_owner: 0.6 }
++};
++
++/**
++ * AIX-2 decay and expected moves. Purchases 21d/5%, sales 24d/4%, derived clusters 18d/5%.
++ * Kinds outside this table (demo-only lenses) fall back to their `KINDS` entry.
++ */
++export const AIX2_KINDS = {
++  open_market_buy: { halfLife: 21, expected: 0.05 },
++  open_market_sell: { halfLife: 24, expected: 0.04 },
++  cluster_buy: { halfLife: 18, expected: 0.05 },
++  plan_exit: { halfLife: 24, expected: 0.04 }
++};
++
+ export const CORROBORATION_WINDOW_DAYS = 45;
+ export const MAX_INDEX_AGE_HALFLIVES = 3;
+ export const RATE_LIMIT = { windowMs: 60_000, max: 120 };
++
++/** Live watchlist alerts fire at or above this derived strength (4 or 5 of 5). */
++export const ALERT_MIN_STRENGTH = 4;
++
++/**
++ * Paper ledger rules, pre-registered in ADR-0006 and never fitted to the data. A later change to
++ * any of these must bump `LEDGER_RULES_VERSION` and restart the count.
++ */
++export const LEDGER_RULES_VERSION = "ledger-1";
++export const LEDGER = {
++  minAix: 58,
++  bookSize: 10,
++  notional: 100_000,
++  // 15 bps round trip, charged once against each position's return: entry and exit together.
++  costRate: 0.0015,
++  horizons: [5, 20],
++  benchmark: "SPY"
++};
++
++/**
++ * The pre-registered read of ADR-0006, exactly: five thresholds at 60 trading days, then the kill
++ * clock at 120. `thin_sample` is where a number is too small to lean on and must say so; it never
++ * changes the verdict, only the label.
++ */
++export const LEDGER_SUCCESS = {
++  window_days: 60,
++  kill_days: 120,
++  thin_sample: 30,
++  thin_drawdown_days: 20,
++  thresholds: [
++    { id: "cohorts", label: "Closed 5-day cohorts", unit: "count", target: 150, comparator: ">=", horizon: 5 },
++    { id: "mean_excess", label: "Mean 5-day excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 },
++    { id: "hit_rate", label: "Hit rate", unit: "ratio", target: 0.52, comparator: ">=", horizon: 5 },
++    { id: "ic", label: "Information coefficient", unit: "ratio", target: 0.05, comparator: ">=", horizon: 5 },
++    { id: "portfolio_excess", label: "Portfolio excess after costs", unit: "ratio", target: 0, comparator: ">", horizon: 5 }
++  ]
++};
++
++/**
++ * The pre-registered success read and kill clock from ADR-0006. Read at 60 recorded trading
++ * sessions against closed 5-day cohorts; at 120 with no positive read, retire AIX.
++ */
++export const SUCCESS_READ = {
++  sessions: 60,
++  killSessions: 120,
++  minCohorts: 150,
++  minHit: 0.52,
++  minIc: 0.05
++};
++
++/**
++ * Sector ETF secondary benchmark. Keys are lower-cased sector names; a name whose sector is not
++ * mapped still gets the SPY leg and says the sector benchmark is missing.
++ */
++export const SECTOR_ETFS = {
++  "semiconductors": "SMH",
++  "utilities": "XLU",
++  "solar": "TAN",
++  "biotechnology": "XBI",
++  "electrical equipment": "XLI",
++  "engineering & construction": "XLI",
++  "machinery": "XLI",
++  "consumer staples": "XLP",
++  "apparel": "XLY",
++  "beverages": "XLP",
++  "restaurants": "XLY",
++  "fintech": "XLF",
++  "banks": "XLF",
++  "interactive media": "XLC",
++  "software": "XLK",
++  "oil & gas": "XLE"
++};
++
++/** The secondary benchmark for a sector, or null when the sector has no mapped ETF. */
++export function sectorEtfFor(sector) {
++  if (!sector) return null;
++  return SECTOR_ETFS[String(sector).trim().toLowerCase()] ?? null;
++}
++
++/** Every benchmark symbol the ledger prices explicitly. */
++export const BENCHMARK_SYMBOLS = [LEDGER.benchmark, ...new Set(Object.values(SECTOR_ETFS))];
+diff --git a/src/db.js b/src/db.js
+index fbab226..d9d3e68 100644
+--- a/src/db.js
++++ b/src/db.js
+@@ -1,15 +1,189 @@
+ import { DatabaseSync } from "node:sqlite";
+ import { mkdirSync, readFileSync } from "node:fs";
+ import { dirname } from "node:path";
++import { LEDGER_RULES_VERSION, LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
+ 
+ const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
+ 
+-export function openDb(path = ":memory:") {
++// Columns added after v0.1. Existing demo databases get them on next open.
++const SIGNAL_COLUMNS = {
++  source: "TEXT NOT NULL DEFAULT 'demo' CHECK (source IN ('demo','live'))",
++  as_of: "TEXT",
++  superseded_by: "TEXT",
++  withdrawn_at: "TEXT",
++  row_key: "TEXT",
++  co_owner_json: "TEXT NOT NULL DEFAULT '[]'",
++  accession: "TEXT",
++  table: "TEXT",
++  row_index: "INTEGER",
++  document_type: "TEXT",
++  plan_flag: "INTEGER NOT NULL DEFAULT 0",
++  timeliness: "TEXT",
++  raw_path: "TEXT",
++  shares: "REAL",
++  price_usd: "REAL",
++  value_usd: "REAL",
++  price_fallback: "INTEGER NOT NULL DEFAULT 0",
++  ingest_run_id: "INTEGER",
++  raw_pruned_at: "TEXT",
++  calibration: "INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1))",
++  calibration_run: "INTEGER",
++  actor_role: "TEXT"
++};
++
++// Columns added to the inbox after ticket 03 drafted it. The amendment columns let a 4/A be
++// matched to the filing it restates; `deleted_at` dates a tolerated post-acceptance deletion.
++const INBOX_COLUMNS = {
++  note: "TEXT",
++  document_url: "TEXT",
++  period_of_report: "TEXT",
++  original_submission_date: "TEXT",
++  deleted_at: "TEXT",
++  raw_pruned_at: "TEXT"
++};
++
++// Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
++// the partial uniqueness guard never collides with the authored fixtures.
++const ALERT_COLUMNS = {
++  day: "TEXT",
++  count: "INTEGER NOT NULL DEFAULT 1",
++  source_url: "TEXT",
++  amends_accession: "TEXT",
++  run_id: "INTEGER"
++};
++
++// Columns added to the ledger tables after ticket 08 drafted them: the provenance of the source
++// row, the sector benchmark leg, the cost/version the row was opened under, and the correction
++// markers. Economic columns are written once at fill/close; only the markers move afterwards.
++const COHORT_COLUMNS = {
++  accession: "TEXT",
++  aix: "INTEGER",
++  cost_rate: "REAL NOT NULL DEFAULT 0.0015",
++  rules_version: "TEXT",
++  sector_symbol: "TEXT",
++  sector_entry_close: "REAL",
++  sector_exit_close: "REAL",
++  sector_return: "REAL",
++  sector_excess_return: "REAL",
++  superseded_at: "TEXT",
++  superseded_by: "TEXT"
++};
++
++const POSITION_COLUMNS = {
++  accession: "TEXT",
++  direction: "TEXT",
++  exit_date: "TEXT",
++  exit_close: "REAL",
++  benchmark_symbol: "TEXT",
++  benchmark_entry: "REAL",
++  benchmark_exit: "REAL",
++  issuer_return: "REAL",
++  benchmark_return: "REAL",
++  excess_return: "REAL",
++  cost_rate: "REAL NOT NULL DEFAULT 0.0015",
++  rules_version: "TEXT",
++  sector_symbol: "TEXT",
++  sector_entry_close: "REAL",
++  sector_exit_close: "REAL",
++  sector_return: "REAL",
++  sector_excess_return: "REAL",
++  superseded_at: "TEXT",
++  superseded_by: "TEXT"
++};
++
++const OUTCOME_COLUMNS = {
++  benchmark_symbol: "TEXT",
++  sector_symbol: "TEXT",
++  sector_return: "REAL",
++  sector_excess_return: "REAL",
++  rules_version: "TEXT"
++};
++
++function addColumns(db, table, columns) {
++  const have = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => row.name));
++  for (const [column, ddl] of Object.entries(columns)) {
++    if (have.has(column)) continue;
++    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
++  }
++}
++
++function addMissingColumns(db) {
++  const have = new Set(db.prepare("PRAGMA table_info(signals)").all().map((row) => row.name));
++  for (const [column, ddl] of Object.entries(SIGNAL_COLUMNS)) {
++    if (have.has(column)) continue;
++    db.exec(`ALTER TABLE signals ADD COLUMN ${column === "table" ? '"table"' : column} ${ddl}`);
++  }
++  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
++  db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
++  db.exec("CREATE INDEX IF NOT EXISTS idx_signals_calibration ON signals(calibration, observed_at) WHERE calibration = 1");
++
++  const inboxHave = new Set(db.prepare("PRAGMA table_info(filings_inbox)").all().map((row) => row.name));
++  for (const [column, ddl] of Object.entries(INBOX_COLUMNS)) {
++    if (inboxHave.has(column)) continue;
++    db.exec(`ALTER TABLE filings_inbox ADD COLUMN ${column} ${ddl}`);
++  }
++
++  const alertHave = new Set(db.prepare("PRAGMA table_info(alerts)").all().map((row) => row.name));
++  for (const [column, ddl] of Object.entries(ALERT_COLUMNS)) {
++    if (alertHave.has(column)) continue;
++    db.exec(`ALTER TABLE alerts ADD COLUMN ${column} ${ddl}`);
++  }
++  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_ticker_day ON alerts(ticker, day) WHERE day IS NOT NULL");
++
++  addColumns(db, "cohorts", COHORT_COLUMNS);
++  addColumns(db, "paper_positions", POSITION_COLUMNS);
++  addColumns(db, "outcomes", OUTCOME_COLUMNS);
++  db.exec("CREATE INDEX IF NOT EXISTS idx_cohorts_signal ON cohorts(signal_id)");
++  db.exec("CREATE INDEX IF NOT EXISTS idx_positions_state ON paper_positions(state, entry_date)");
++  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_cohort ON outcomes(cohort_id, horizon_days) WHERE cohort_id IS NOT NULL");
++  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_position ON outcomes(position_id, horizon_days) WHERE position_id IS NOT NULL");
++
++  // The trigger label landed after the backfill run table itself.
++  const backfillHave = new Set(db.prepare("PRAGMA table_info(backfill_runs)").all().map((row) => row.name));
++  if (!backfillHave.has("trigger")) db.exec("ALTER TABLE backfill_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'manual'");
++}
++
++// Live mode can watch a resolved universe name before an issuer row exists, so the
++// original issuer FK on watchlist has to go. Rebuild the table when an older DB still has it.
++function detachWatchlistFromIssuers(db) {
++  if (!db.prepare("PRAGMA foreign_key_list(watchlist)").all().length) return;
++  db.exec("BEGIN");
++  try {
++    db.exec("ALTER TABLE watchlist RENAME TO watchlist_fk_old");
++    db.exec("CREATE TABLE watchlist (ticker TEXT PRIMARY KEY, note TEXT, created_at TEXT NOT NULL)");
++    db.exec("INSERT INTO watchlist(ticker, note, created_at) SELECT ticker, note, created_at FROM watchlist_fk_old");
++    db.exec("DROP TABLE watchlist_fk_old");
++    db.exec("COMMIT");
++  } catch (err) {
++    db.exec("ROLLBACK");
++    throw err;
++  }
++}
++
++function initMetadata(db, mode) {
++  const live = mode === "live";
++  const seed = (key, value) => db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)").run(key, value);
++  seed("demo", live ? "false" : "true");
++  seed("source", live ? "live" : "demo");
++  seed("methodology_version", live ? LIVE_METHODOLOGY_VERSION : METHODOLOGY_VERSION);
++  seed("ledger_rules_version", LEDGER_RULES_VERSION);
++  // A live database opened by an older build may still carry `aix-1`. Scoring is per mode, so the
++  // stored version is corrected here; the demo desk is never touched.
++  if (live) {
++    db.prepare("UPDATE meta SET value = ? WHERE key = 'methodology_version' AND value <> ?")
++      .run(LIVE_METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION);
++  }
++}
++
++export function openDb(path = ":memory:", { mode = "demo" } = {}) {
+   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+   const db = new DatabaseSync(path);
+   db.exec("PRAGMA foreign_keys = ON");
+   db.exec("PRAGMA journal_mode = WAL");
+   db.exec(SCHEMA);
++  addMissingColumns(db);
++  detachWatchlistFromIssuers(db);
++  initMetadata(db, mode);
+   return db;
+ }
+ 
+@@ -21,14 +195,28 @@ export function setMeta(db, key, value) {
+   db.prepare("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(value));
+ }
+ 
++// Transactions nest through savepoints, so a caller can wrap a unit of work (an issuer's
++// discovery pass) around callees that already open their own transaction (storeFiling).
++// Depth is per connection: two open databases are independent.
++const DEPTHS = new WeakMap();
++
+ export function transaction(db, fn) {
+-  db.exec("BEGIN");
++  const depth = DEPTHS.get(db) ?? 0;
++  const savepoint = `farout_sp_${depth}`;
++  db.exec(depth === 0 ? "BEGIN" : `SAVEPOINT ${savepoint}`);
++  DEPTHS.set(db, depth + 1);
++  const settle = () => { if (depth === 0) DEPTHS.delete(db); else DEPTHS.set(db, depth); };
+   try {
+     const out = fn();
+-    db.exec("COMMIT");
++    db.exec(depth === 0 ? "COMMIT" : `RELEASE ${savepoint}`);
++    settle();
+     return out;
+   } catch (err) {
+-    db.exec("ROLLBACK");
++    try {
++      db.exec(depth === 0 ? "ROLLBACK" : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
++    } finally {
++      settle();
++    }
+     throw err;
+   }
+ }
+diff --git a/src/schema.sql b/src/schema.sql
+index d68c9a3..078d0e0 100644
+--- a/src/schema.sql
++++ b/src/schema.sql
+@@ -64,7 +64,29 @@ CREATE TABLE IF NOT EXISTS signals (
+   crowding REAL NOT NULL CHECK (crowding BETWEEN 0 AND 1),
+   price_at_disclosure REAL NOT NULL,
+   cluster_key TEXT,
+-  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','priced_in','stale'))
++  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','priced_in','stale')),
++  source TEXT NOT NULL DEFAULT 'demo' CHECK (source IN ('demo','live')),
++  as_of TEXT,
++  superseded_by TEXT,
++  withdrawn_at TEXT,
++  row_key TEXT,
++  co_owner_json TEXT NOT NULL DEFAULT '[]',
++  accession TEXT,
++  "table" TEXT,
++  row_index INTEGER,
++  document_type TEXT,
++  plan_flag INTEGER NOT NULL DEFAULT 0,
++  timeliness TEXT,
++  raw_path TEXT,
++  shares REAL,
++  price_usd REAL,
++  value_usd REAL,
++  price_fallback INTEGER NOT NULL DEFAULT 0,
++  ingest_run_id INTEGER REFERENCES ingest_runs(id) ON DELETE SET NULL,
++  raw_pruned_at TEXT,
++  calibration INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1)),
++  calibration_run INTEGER,
++  actor_role TEXT
+ );
+ 
+ CREATE INDEX IF NOT EXISTS idx_signals_ticker ON signals(ticker, observed_at DESC);
+@@ -82,8 +104,10 @@ CREATE TABLE IF NOT EXISTS notes (
+ );
+ CREATE INDEX IF NOT EXISTS idx_notes_ticker ON notes(ticker, created_at DESC);
+ 
++-- No issuer FK: live mode can watch a resolved universe name before its first filing
++-- creates an issuer row. Demo rows still reference seeded issuers in practice.
+ CREATE TABLE IF NOT EXISTS watchlist (
+-  ticker TEXT PRIMARY KEY REFERENCES issuers(ticker) ON DELETE CASCADE,
++  ticker TEXT PRIMARY KEY,
+   note TEXT,
+   created_at TEXT NOT NULL
+ );
+@@ -96,6 +120,310 @@ CREATE TABLE IF NOT EXISTS alerts (
+   title TEXT NOT NULL,
+   body TEXT NOT NULL,
+   created_at TEXT NOT NULL,
+-  read_at TEXT
++  read_at TEXT,
++  day TEXT,
++  count INTEGER NOT NULL DEFAULT 1,
++  source_url TEXT,
++  amends_accession TEXT,
++  run_id INTEGER REFERENCES ingest_runs(id) ON DELETE SET NULL
+ );
+ CREATE INDEX IF NOT EXISTS idx_alerts_unread ON alerts(read_at, created_at DESC);
++-- The one-alert-per-(ticker, day) guard lives in db.js, after an older table has gained `day`.
++
++-- Live ingest health. One row per run; never rewritten after it finishes.
++CREATE TABLE IF NOT EXISTS ingest_runs (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  started_at TEXT NOT NULL,
++  finished_at TEXT,
++  status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','ok','partial','failed','skipped')),
++  trigger TEXT NOT NULL DEFAULT 'schedule',
++  dry_run INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0,1)),
++  issuers_polled INTEGER NOT NULL DEFAULT 0,
++  filings_fetched INTEGER NOT NULL DEFAULT 0,
++  signals_stored INTEGER NOT NULL DEFAULT 0,
++  rejects INTEGER NOT NULL DEFAULT 0,
++  error TEXT
++);
++CREATE INDEX IF NOT EXISTS idx_ingest_runs_started ON ingest_runs(started_at DESC);
++
++CREATE TABLE IF NOT EXISTS ingest_cursors (
++  cik TEXT PRIMARY KEY,
++  last_accession TEXT,
++  last_acceptance_at TEXT,
++  updated_at TEXT NOT NULL,
++  tolerated_deletion_at TEXT
++);
++
++CREATE TABLE IF NOT EXISTS filings_inbox (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  accession TEXT NOT NULL UNIQUE,
++  cik TEXT NOT NULL,
++  ticker TEXT,
++  form_type TEXT NOT NULL,
++  filed_at TEXT,
++  fetched_at TEXT NOT NULL,
++  state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','rejected','superseded','deleted')),
++  reject_reason TEXT,
++  note TEXT,
++  raw_path TEXT,
++  document_url TEXT,
++  period_of_report TEXT,
++  original_submission_date TEXT,
++  superseded_by TEXT,
++  amendment_of TEXT,
++  deleted_at TEXT,
++  raw_pruned_at TEXT
++);
++CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC);
++
++CREATE TABLE IF NOT EXISTS price_bars (
++  ticker TEXT NOT NULL,
++  d TEXT NOT NULL,
++  open REAL,
++  high REAL,
++  low REAL,
++  close REAL NOT NULL,
++  adjclose REAL,
++  volume INTEGER,
++  events_json TEXT NOT NULL DEFAULT '[]',
++  source TEXT NOT NULL DEFAULT 'yahoo',
++  retrieved_at TEXT NOT NULL,
++  PRIMARY KEY (ticker, d)
++);
++
++-- A trading day with no usable close. Kept separate from price_bars so the outage is
++-- visible and never filled with the previous close.
++CREATE TABLE IF NOT EXISTS price_unpriced_days (
++  ticker TEXT NOT NULL,
++  d TEXT NOT NULL,
++  reason TEXT NOT NULL,
++  recorded_at TEXT NOT NULL,
++  PRIMARY KEY (ticker, d)
++);
++
++-- Historical windows already requested from the price provider. A backfill resume reuses a
++-- covered window instead of spending the provider's rate again; a failed window is not recorded.
++CREATE TABLE IF NOT EXISTS price_history_ranges (
++  ticker TEXT NOT NULL,
++  from_d TEXT NOT NULL,
++  to_d TEXT NOT NULL,
++  retrieved_at TEXT NOT NULL,
++  PRIMARY KEY (ticker, from_d, to_d)
++);
++
++CREATE TABLE IF NOT EXISTS daily_ranks (
++  d TEXT NOT NULL,
++  ticker TEXT NOT NULL,
++  aix INTEGER NOT NULL,
++  tier TEXT NOT NULL,
++  direction TEXT NOT NULL,
++  components_json TEXT NOT NULL,
++  rank INTEGER NOT NULL,
++  methodology_version TEXT NOT NULL,
++  created_at TEXT NOT NULL,
++  PRIMARY KEY (d, ticker)
++);
++
++CREATE TABLE IF NOT EXISTS cohorts (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  signal_id INTEGER REFERENCES signals(id) ON DELETE SET NULL,
++  row_key TEXT NOT NULL,
++  ticker TEXT NOT NULL,
++  direction TEXT NOT NULL,
++  kind TEXT NOT NULL,
++  observed_at TEXT NOT NULL,
++  entry_date TEXT,
++  entry_close REAL,
++  horizon_days INTEGER NOT NULL,
++  exit_date TEXT,
++  exit_close REAL,
++  benchmark_symbol TEXT,
++  benchmark_entry REAL,
++  benchmark_exit REAL,
++  issuer_return REAL,
++  benchmark_return REAL,
++  excess_return REAL,
++  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed','unpriced')),
++  unpriced_reason TEXT,
++  created_at TEXT NOT NULL,
++  accession TEXT,
++  aix INTEGER,
++  cost_rate REAL NOT NULL DEFAULT 0.0015,
++  rules_version TEXT,
++  sector_symbol TEXT,
++  sector_entry_close REAL,
++  sector_exit_close REAL,
++  sector_return REAL,
++  sector_excess_return REAL,
++  superseded_at TEXT,
++  superseded_by TEXT
++);
++CREATE INDEX IF NOT EXISTS idx_cohorts_state ON cohorts(state, observed_at DESC);
++CREATE INDEX IF NOT EXISTS idx_cohorts_signal ON cohorts(signal_id);
++
++CREATE TABLE IF NOT EXISTS paper_books (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  d TEXT NOT NULL,
++  side TEXT NOT NULL CHECK (side IN ('long','short')),
++  rules_version TEXT NOT NULL,
++  notional REAL NOT NULL DEFAULT 100000,
++  created_at TEXT NOT NULL,
++  UNIQUE (d, side)
++);
++
++CREATE TABLE IF NOT EXISTS paper_positions (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  book_id INTEGER NOT NULL REFERENCES paper_books(id) ON DELETE CASCADE,
++  ticker TEXT NOT NULL,
++  rank INTEGER NOT NULL,
++  aix INTEGER NOT NULL,
++  direction TEXT NOT NULL,
++  signal_id INTEGER REFERENCES signals(id) ON DELETE SET NULL,
++  entry_date TEXT,
++  entry_close REAL,
++  horizon_days INTEGER NOT NULL,
++  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','closed','unpriced')),
++  unpriced_reason TEXT,
++  created_at TEXT NOT NULL,
++  accession TEXT,
++  exit_date TEXT,
++  exit_close REAL,
++  benchmark_symbol TEXT,
++  benchmark_entry REAL,
++  benchmark_exit REAL,
++  issuer_return REAL,
++  benchmark_return REAL,
++  excess_return REAL,
++  cost_rate REAL NOT NULL DEFAULT 0.0015,
++  rules_version TEXT,
++  sector_symbol TEXT,
++  sector_entry_close REAL,
++  sector_exit_close REAL,
++  sector_return REAL,
++  sector_excess_return REAL,
++  superseded_at TEXT,
++  superseded_by TEXT
++);
++CREATE INDEX IF NOT EXISTS idx_positions_book ON paper_positions(book_id, rank);
++CREATE INDEX IF NOT EXISTS idx_positions_state ON paper_positions(state, entry_date);
++
++CREATE TABLE IF NOT EXISTS outcomes (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  cohort_id INTEGER REFERENCES cohorts(id) ON DELETE SET NULL,
++  position_id INTEGER REFERENCES paper_positions(id) ON DELETE SET NULL,
++  horizon_days INTEGER NOT NULL,
++  measured_at TEXT NOT NULL,
++  issuer_return REAL,
++  benchmark_return REAL,
++  excess_return REAL,
++  hit INTEGER CHECK (hit IN (0,1)),
++  benchmark_symbol TEXT,
++  sector_symbol TEXT,
++  sector_return REAL,
++  sector_excess_return REAL,
++  rules_version TEXT
++);
++CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_cohort ON outcomes(cohort_id, horizon_days) WHERE cohort_id IS NOT NULL;
++CREATE UNIQUE INDEX IF NOT EXISTS idx_outcomes_position ON outcomes(position_id, horizon_days) WHERE position_id IS NOT NULL;
++
++-- One row per day the ledger materialised a snapshot. Append-only: a later rebuild of the same day
++-- reads the stored ranks instead of scoring again.
++CREATE TABLE IF NOT EXISTS ledger_days (
++  d TEXT PRIMARY KEY,
++  created_at TEXT NOT NULL,
++  rules_version TEXT NOT NULL,
++  ranked_count INTEGER NOT NULL DEFAULT 0,
++  long_candidates INTEGER NOT NULL DEFAULT 0,
++  short_candidates INTEGER NOT NULL DEFAULT 0,
++  priced_count INTEGER NOT NULL DEFAULT 0,
++  unpriced_count INTEGER NOT NULL DEFAULT 0,
++  benchmark_priced INTEGER NOT NULL DEFAULT 0,
++  note TEXT
++);
++
++-- Append-only ledger event log. A correction (a superseded or withdrawn source filing) is a new
++-- row here; the cohort or pick it touches keeps its original entry and fills.
++CREATE TABLE IF NOT EXISTS ledger_events (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  at TEXT NOT NULL,
++  kind TEXT NOT NULL,
++  cohort_id INTEGER REFERENCES cohorts(id) ON DELETE SET NULL,
++  position_id INTEGER REFERENCES paper_positions(id) ON DELETE SET NULL,
++  accession TEXT,
++  superseded_by TEXT,
++  note TEXT
++);
++CREATE INDEX IF NOT EXISTS idx_ledger_events_cohort ON ledger_events(cohort_id);
++CREATE INDEX IF NOT EXISTS idx_ledger_events_position ON ledger_events(position_id);
++
++CREATE TABLE IF NOT EXISTS universe (
++  cik TEXT PRIMARY KEY,
++  ticker TEXT NOT NULL,
++  name TEXT,
++  exchange TEXT,
++  sector TEXT,
++  source TEXT NOT NULL DEFAULT 'committed',
++  added_at TEXT NOT NULL,
++  refreshed_at TEXT NOT NULL,
++  delisted_at TEXT
++);
++
++CREATE TABLE IF NOT EXISTS actor_roles (
++  actor_cik TEXT NOT NULL,
++  issuer_cik TEXT NOT NULL,
++  role TEXT NOT NULL,
++  first_seen_at TEXT NOT NULL,
++  last_seen_at TEXT NOT NULL,
++  PRIMARY KEY (actor_cik, issuer_cik, role)
++);
++
++-- A calibration backfill keeps its own progress so the nightly cursor keeps its seven-day window.
++-- One row per issuer; `pages_done` is the resume point and `finished_at` skips a completed name.
++CREATE TABLE IF NOT EXISTS backfill_runs (
++  id INTEGER PRIMARY KEY AUTOINCREMENT,
++  started_at TEXT NOT NULL,
++  finished_at TEXT,
++  status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running','ok','partial','failed','skipped')),
++  dry_run INTEGER NOT NULL DEFAULT 0 CHECK (dry_run IN (0,1)),
++  trigger TEXT NOT NULL DEFAULT 'manual',
++  window_from TEXT NOT NULL,
++  window_to TEXT NOT NULL,
++  issuers_total INTEGER NOT NULL DEFAULT 0,
++  issuers_done INTEGER NOT NULL DEFAULT 0,
++  filings_seen INTEGER NOT NULL DEFAULT 0,
++  filings_fetched INTEGER NOT NULL DEFAULT 0,
++  signals_stored INTEGER NOT NULL DEFAULT 0,
++  rejects INTEGER NOT NULL DEFAULT 0,
++  deletions INTEGER NOT NULL DEFAULT 0,
++  priced INTEGER NOT NULL DEFAULT 0,
++  unpriced INTEGER NOT NULL DEFAULT 0,
++  evaluated INTEGER NOT NULL DEFAULT 0,
++  pending INTEGER NOT NULL DEFAULT 0,
++  error TEXT
++);
++CREATE INDEX IF NOT EXISTS idx_backfill_runs_started ON backfill_runs(started_at DESC);
++
++CREATE TABLE IF NOT EXISTS backfill_progress (
++  cik TEXT PRIMARY KEY,
++  pages_done INTEGER NOT NULL DEFAULT 0,
++  filings_seen INTEGER NOT NULL DEFAULT 0,
++  filings_fetched INTEGER NOT NULL DEFAULT 0,
++  signals_stored INTEGER NOT NULL DEFAULT 0,
++  rejects INTEGER NOT NULL DEFAULT 0,
++  deletions INTEGER NOT NULL DEFAULT 0,
++  started_at TEXT NOT NULL,
++  updated_at TEXT NOT NULL,
++  finished_at TEXT
++);
++
++-- Per-role empirical evidence from backfilled signals, inspectable before go-live. This is not a
++-- ledger: no cohort or pick row is written, so the forward record starts empty at go-live.
++CREATE TABLE IF NOT EXISTS calibration_evidence (
++  role TEXT NOT NULL,
++  horizon_days INTEGER NOT NULL,
++  n INTEGER NOT NULL,
++  hits INTEGER NOT NULL,
++  updated_at TEXT NOT NULL,
++  run_id INTEGER,
++  PRIMARY KEY (role, horizon_days)
++);
