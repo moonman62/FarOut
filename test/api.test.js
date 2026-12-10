@@ -186,6 +186,33 @@ test("path traversal does not escape public", async () => {
   assert.match(text, /--brass/);
 });
 
+test("the shell boots the saved theme before paint and carries no rail", async () => {
+  const theme = await fetch(`${base}/theme.js`);
+  assert.equal(theme.status, 200);
+  assert.match(theme.headers.get("content-type"), /javascript/);
+  const js = await theme.text();
+  assert.match(js, /farout\.theme/);
+  assert.match(js, /data-theme|dataset\.theme/);
+  assert.match(js, /"day"/);
+
+  const shell = await fetch(`${base}/opportunities`, { headers: { Accept: "text/html" } });
+  const html = await shell.text();
+  const boot = html.indexOf("/theme.js");
+  const css = html.indexOf("/styles.css");
+  assert.ok(boot > -1 && css > -1 && boot < css, "theme.js must load before the stylesheet");
+
+  const styles = await (await fetch(`${base}/styles.css`)).text();
+  assert.match(styles, /\[data-theme="night"\]/);
+  assert.match(styles, /--paper/);
+  assert.match(styles, /prefers-reduced-motion/);
+  assert.doesNotMatch(styles, /\.rail\b/);
+  assert.doesNotMatch(styles, /\.opp-card/);
+
+  const app = await (await fetch(`${base}/app.js`)).text();
+  assert.match(app, /theme-toggle/);
+  assert.match(app, /aria-pressed/);
+});
+
 test("unknown API route is JSON 404", async () => {
   const r = await call("/api/v1/nope");
   assert.equal(r.status, 404);

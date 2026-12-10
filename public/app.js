@@ -14,42 +14,74 @@ import { renderApiDocs } from "./views/api-docs.js";
 import { renderAbout } from "./views/about.js";
 
 const app = document.getElementById("app");
+const THEME_KEY = "farout.theme";
 let meta = null;
 let content = null;
 let nav = null;
 let alertDot = null;
+let alertCount = null;
+let themeBtn = null;
 let lastFocus = null;
 
 const NAV = [
-  ["Opportunities", "opportunities", "O"],
-  ["Signals", "signals", "S"],
-  ["Actors", "actors", "A"],
-  ["Watchlist", "watchlist", "W"],
-  ["Alerts", "alerts", "!"],
-  ["Filings", "filings", "F"],
-  ["Ledger", "ledger", "L"],
-  ["Methodology", "methodology", "M"],
-  ["API", "api", "{}"],
-  ["About", "about", "?"]
+  ["Opportunities", "opportunities"],
+  ["Signals", "signals"],
+  ["Actors", "actors"],
+  ["Watchlist", "watchlist"],
+  ["Alerts", "alerts"],
+  ["Filings", "filings"],
+  ["Ledger", "ledger"],
+  ["Methodology", "methodology"],
+  ["API", "api"],
+  ["About", "about"]
 ];
 
+function currentTheme() {
+  return document.documentElement.dataset.theme === "night" ? "night" : "day";
+}
+
+function syncTheme() {
+  if (!themeBtn) return;
+  const night = currentTheme() === "night";
+  themeBtn.textContent = night ? "Day" : "Night";
+  themeBtn.setAttribute("aria-pressed", String(night));
+  const label = night ? "Switch to the day theme" : "Switch to the night theme";
+  themeBtn.title = label;
+  themeBtn.setAttribute("aria-label", label);
+}
+
+function setTheme(next) {
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem(THEME_KEY, next); } catch { /* storage blocked */ }
+  syncTheme();
+}
+
 function banner(data) {
-  if (data.demo) return el("span", { class: "demo-banner" }, "Demo data · synthetic events");
+  if (data.demo) return el("span", { class: "demo-flag", title: "Synthetic demo fixtures on real tickers" }, "Demo data");
   const asOf = data.as_of ? fmt.stamp(data.as_of) : "awaiting first ingest";
   return el("span", { class: "live-banner", title: "Live EDGAR Form 4 desk" },
     el("span", { class: "live-dot", "aria-hidden": "true" }), "Live · ", asOf);
 }
 
+function metaItem(label, value, title) {
+  return el("span", { title: title ?? null },
+    el("span", { class: "meta-key" }, label, " "), value);
+}
+
 function shell() {
-  // Demo mode has no ledger page; hide its nav item by mode, not by whether the route resolves.
+  // Demo mode has no ledger page; hide its link by mode, not by whether the route resolves.
   const items = NAV.filter(([, route]) => !(meta.demo && route === "ledger"));
-  nav = el("nav", { class: "nav", "aria-label": "Desk sections" },
-    items.map(([label, route, key]) => el("a", {
-      class: "nav-item", href: `#/${route}`, dataset: { route }, "data-key": key
-    }, el("span", { class: "nav-key", "aria-hidden": "true" }, key), el("span", {}, label)))
+  nav = el("nav", { class: "sections", "aria-label": "Desk sections" },
+    items.map(([label, route]) => el("a", {
+      class: "section-link", href: `#/${route}`, dataset: { route }
+    }, label))
   );
 
-  alertDot = el("span", { class: "dot", hidden: true });
+  alertDot = el("span", { class: "dot", hidden: true, "aria-hidden": "true" });
+  alertCount = el("span", { class: "alert-count", hidden: true });
+  themeBtn = el("button", { class: "theme-toggle", type: "button", onclick: () => setTheme(currentTheme() === "night" ? "day" : "night") });
+  syncTheme();
+
   const search = el("input", {
     class: "search", type: "search", placeholder: "Search ticker or company  ( / )",
     "aria-label": "Search issuers"
@@ -62,47 +94,41 @@ function shell() {
     }
   });
 
-  const top = el("header", { class: "topbar" },
-    banner(meta),
-    el("div", { class: "search-wrap" }, el("span", { class: "search-icon", "aria-hidden": "true" }, "⌕"), search),
-    el("div", { class: "topbar-right" },
-      el("a", { class: "icon-btn", href: "#/alerts", "aria-label": "Alerts" }, "!", alertDot),
-      el("a", { class: "icon-btn", href: "#/api", "aria-label": "API and key" }, "{}")
+  const top = el("header", { class: "masthead" },
+    el("div", { class: "masthead-inner" },
+      el("div", { class: "masthead-row" },
+        el("a", { class: "wordmark", href: "#/opportunities" }, "FAR", el("b", {}, "/"), "OUT"),
+        el("div", { class: "search-wrap" }, search),
+        el("div", { class: "masthead-tools" },
+          themeBtn,
+          el("a", { class: "masthead-link alert-wrap", href: "#/alerts", title: "Watchlist alerts", "aria-label": "Alerts" }, "Alerts", alertDot, alertCount),
+          el("a", { class: "masthead-link", href: "#/api", title: "Agent API and key" }, "API")
+        )
+      ),
+      el("div", { class: "masthead-row" },
+        el("span", { class: "sections-label" }, "Sections"),
+        nav)
+    ),
+    el("div", { class: "meta-strip" },
+      metaItem("Universe", meta.universe.total
+        ? `${meta.universe.active} active · ${meta.universe.delisted} delisted`
+        : `${meta.counts.issuers} issuers`,
+        meta.universe.last_refresh_at ? `universe refreshed ${fmt.stamp(meta.universe.last_refresh_at)}` : "Universe size"),
+      el("span", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "checking ingest…"),
+      metaItem("Prices", meta.prices?.last_retrieved_at ? `updated ${fmt.stamp(meta.prices.last_retrieved_at)}` : "not fetched",
+        meta.prices?.last_retrieved_at
+          ? `prices updated ${fmt.stamp(meta.prices.last_retrieved_at)}${meta.prices.unpriced_days ? `; ${meta.prices.unpriced_days} unpriced days` : ""}`
+          : "Price freshness"),
+      metaItem("As of", meta.as_of ? fmt.stamp(meta.as_of) : "awaiting first ingest"),
+      metaItem("Version", meta.methodology_version, "Methodology version"),
+      el("span", { class: "spacer" }),
+      banner(meta)
     )
   );
 
   content = el("main", { id: "main", class: "content", tabindex: "-1" });
 
-  const rail = el("aside", { class: "rail" },
-    el("a", { class: "brand", href: "#/opportunities" },
-      el("span", { class: "brand-word" }, "FAR", el("b", {}, "/"), "OUT"),
-      el("span", { class: "brand-tag" }, "Who knew before the market did.")),
-    el("div", { class: "pulse", id: "pulse", "aria-live": "polite" }, el("span", { class: "pulse-label" }, "Desk pulse")),
-    nav,
-    el("div", { class: "rail-foot" },
-      el("div", {}, meta.counts.issuers, " issuers · ", meta.counts.signals, " signals"),
-      meta.universe.total
-        ? el("div", {}, meta.universe.active, " active · ", meta.universe.delisted, " delisted")
-        : null,
-      meta.universe.last_refresh_at
-        ? el("div", {}, "universe refreshed ", fmt.stamp(meta.universe.last_refresh_at))
-        : meta.source === "live" ? el("div", {}, "universe not refreshed") : null,
-      meta.prices?.last_retrieved_at
-        ? el("div", {}, "prices updated ", fmt.stamp(meta.prices.last_retrieved_at))
-        : meta.source === "live" ? el("div", {}, "prices not fetched") : null,
-      meta.prices?.unpriced_days
-        ? el("div", { class: "unpriced" }, meta.prices.unpriced_days, " unpriced days")
-        : null,
-      meta.source === "live"
-        ? el("div", { class: "ingest-health", id: "ingest-health", "aria-live": "polite" }, "checking ingest…")
-        : null,
-      el("div", { class: "demo-flag" }, meta.methodology_version, " · ", meta.source),
-      meta.as_of ? el("div", {}, "as of ", fmt.stamp(meta.as_of)) : null,
-      el("a", { href: "#/methodology" }, "How scoring works"))
-  );
-
-  mount(app, el("div", { class: "shell" }, rail, el("div", { class: "main" }, top, content)));
-  refreshPulse();
+  mount(app, top, content);
   refreshAlerts();
   refreshIngestHealth();
   setInterval(refreshIngestHealth, 60_000);
@@ -114,7 +140,7 @@ async function refreshIngestHealth() {
   try {
     const data = await api.ingestStatus();
     const last = data.last_run;
-    // The server owns the status→health mapping; the rail only renders what it says.
+    // The server owns the status→health mapping; the shell only prints what it says.
     let health = data.health ?? "none";
     let text = "no ingest yet";
     if (health === "throttled") {
@@ -140,25 +166,15 @@ async function refreshIngestHealth() {
   }
 }
 
-async function refreshPulse() {
-  try {
-    const data = await api.opportunities({ limit: 100, sort: "freshness" });
-    const pulse = document.getElementById("pulse");
-    if (!pulse) return;
-    const bull = data.items.filter((i) => i.direction === "bullish").length;
-    const bear = data.items.filter((i) => i.direction === "bearish").length;
-    const hot = data.items.filter((i) => i.aix >= 72).length;
-    mount(pulse, el("span", { class: "pulse-label" }, "Desk pulse"),
-      el("div", { class: "pulse-row" }, el("span", {}, "critical"), el("span", { class: "up" }, String(hot))),
-      el("div", { class: "pulse-row" }, el("span", {}, "bull / bear"), el("span", {}, `${bull} / ${bear}`)),
-      el("div", { class: "pulse-row" }, el("span", {}, "signals"), el("span", {}, String(meta.counts.signals))));
-  } catch { /* pulse is decorative */ }
-}
-
 async function refreshAlerts() {
   try {
     const data = await api.alerts(true);
     if (alertDot) alertDot.hidden = data.unread === 0;
+    if (alertCount) {
+      alertCount.textContent = String(data.unread);
+      alertCount.hidden = data.unread === 0;
+      alertCount.parentElement?.setAttribute("aria-label", data.unread ? `Alerts, ${data.unread} unread` : "Alerts");
+    }
   } catch { /* ignore */ }
 }
 
@@ -206,7 +222,7 @@ async function route() {
   lastFocus = document.activeElement;
   const { segments, query } = parseHash();
   const hit = resolve(segments);
-  for (const link of nav.querySelectorAll(".nav-item")) {
+  for (const link of nav.querySelectorAll(".section-link")) {
     const active = hit && (`#/${hit.route.pattern[0] ?? "opportunities"}` === link.getAttribute("href"));
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -217,7 +233,7 @@ async function route() {
     mount(content,
       el("div", { class: "empty" },
         el("b", {}, "No such desk"),
-        el("p", {}, `Nothing lives at ${location.hash || "#/"}.`),
+        el("p", { class: "sub" }, `Nothing lives at ${location.hash || "#/"}.`),
         el("a", { class: "btn", href: "#/opportunities" }, "Back to opportunities")));
     return;
   }
@@ -233,7 +249,7 @@ async function route() {
     mount(content,
       el("div", { class: "empty" },
         el("b", {}, "The desk did not answer"),
-        el("p", { class: "small" }, err.message),
+        el("p", { class: "sub" }, err.message),
         el("button", { class: "btn", onclick: () => route() }, "Retry")),
       footer(meta));
   }
@@ -254,14 +270,14 @@ async function main() {
         document.querySelector(".search")?.focus();
       }
       if (e.key === "Escape" && document.activeElement === document.querySelector(".search")) {
-        document.querySelector(".search").blur();
+        document.querySelector(".search")?.blur();
       }
     });
   } catch (err) {
     mount(app, el("div", { class: "empty", style: { margin: "10vh auto", maxWidth: "520px" } },
       el("b", {}, "Cannot open the desk"),
-      el("p", { class: "small" }, err.message),
-      el("p", { class: "small faint" }, "Is the server running? Start it with pnpm start."),
+      el("p", { class: "sub" }, err.message),
+      el("p", { class: "sub faint" }, "Is the server running? Start it with pnpm start."),
       el("button", { class: "btn", onclick: () => location.reload() }, "Reload")));
   }
 }

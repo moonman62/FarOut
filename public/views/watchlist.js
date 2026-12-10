@@ -1,13 +1,12 @@
 import { api } from "../api.js";
-import { el, mount, empty, liveEmpty, aixDial, tierBadge, dirChip, toast } from "../ui.js";
+import { el, mount, empty, liveEmpty, aixMark, tierLabel, dirLabel, toast, dataTable, detailBlock, pageHead } from "../ui.js";
 
 export async function renderWatchlist(ctx) {
-  const head = el("div", { class: "page-head" },
-    el("div", {},
-      el("p", { class: "eyebrow" }, "Tracked names"),
-      el("h1", { class: "display" }, "Your watchlist."),
-      el("p", { class: "lede" }, "Locally tracked issuers. New high-strength signals create alerts. Scores refresh on every load because they are computed, never stored."))
-  );
+  const head = pageHead({
+    eyebrow: "Tracked names",
+    title: "Your watchlist.",
+    standfirst: "Locally tracked issuers. New high-strength signals create alerts. Scores refresh on every load because they are computed, never stored."
+  });
 
   const list = el("div", {}, el("div", { class: "skeleton", style: { height: "90px" } }));
 
@@ -20,26 +19,34 @@ export async function renderWatchlist(ctx) {
         : empty("Nothing tracked yet", "Open an opportunity and use “Track issuer”.",
           el("a", { class: "btn", href: "#/opportunities" }, "Browse opportunities")));
     }
-    const rows = el("div", { class: "list" });
-    for (const item of data.items) {
-      rows.append(el("div", { class: "row-item" },
-        el("div", { style: { display: "flex", gap: "12px", "align-items": "center" } },
-          aixDial(item.aix, item.tier, 42),
-          el("div", {},
-            el("a", { class: "mono", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker, " ", tierBadge(item.tier)),
-            el("div", { class: "row-sub" }, item.name, " · ", dirChip(item.direction), item.note ? ` · ${item.note}` : ""))),
-        el("div", { style: { display: "flex", gap: "8px", "align-items": "center" } },
-          el("span", { class: "mono small faint" }, "AIX ", item.aix),
-          el("button", {
-            class: "btn btn-ghost btn-sm", type: "button",
-            onclick: async () => {
-              try { await api.unwatch(item.ticker); toast(`${item.ticker} removed`); load(); ctx.refreshAlerts(); }
-              catch (err) { toast(err.message, "error"); }
-            }
-          }, "Remove"))
-      ));
-    }
-    mount(list, rows);
+    mount(list, dataTable("Watchlist", [
+      { label: "Ticker" },
+      { label: "Issuer" },
+      { label: "AIX", numeric: true },
+      { label: "Tier" },
+      { label: "Direction" },
+      { label: "Note" },
+      { label: "Actions" }
+    ], data.items.map((item) => ({
+      cells: [
+        el("a", { class: "ticker", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker),
+        item.name,
+        aixMark(item.aix, item.tier),
+        tierLabel(item.tier),
+        dirLabel(item.direction),
+        item.note ?? "—",
+        el("button", {
+          class: "expand", type: "button",
+          onclick: async () => {
+            try { await api.unwatch(item.ticker); toast(`${item.ticker} removed`); load(); ctx.refreshAlerts(); }
+            catch (err) { toast(err.message, "error"); }
+          }
+        }, "Remove")
+      ],
+      detail: detailBlock(
+        el("div", {}, item.name, " · ", item.sector, " · confidence ", `${Math.round(item.confidence * 100)}%`),
+        ...(item.reasons ?? []).map((reason) => el("div", {}, reason)))
+    }))));
   }
 
   load().catch((err) => mount(list, empty("Watchlist failed", err.message)));

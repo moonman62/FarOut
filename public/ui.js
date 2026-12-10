@@ -1,6 +1,7 @@
 // DOM helpers and presentational components. No data access here.
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+let detailSeq = 0;
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -49,7 +50,11 @@ export function clear(node) {
 }
 
 export function mount(root, ...nodes) {
-  clear(root).append(...nodes);
+  clear(root);
+  for (const node of nodes.flat(Infinity)) {
+    if (node == null || node === false) continue;
+    root.append(node.nodeType ? node : document.createTextNode(String(node)));
+  }
   return root;
 }
 
@@ -67,37 +72,105 @@ export function tone(value) {
   return value > 0 ? "positive" : value < 0 ? "negative" : "muted";
 }
 
-const TIER_COLORS = { critical: "#e8b04b", high: "#d7c27a", watch: "#9fb7a8", ambient: "#77857c" };
+/* Headings */
 
-export function aixDial(aix, tier, size = 58) {
-  const r = size / 2 - 5;
-  const c = 2 * Math.PI * r;
-  const dash = (aix / 100) * c;
-  const color = TIER_COLORS[tier] ?? TIER_COLORS.ambient;
-  const dial = el("div", { class: "aix", style: { width: `${size}px`, height: `${size}px` }, "aria-label": `Asymmetry index ${aix} of 100, ${tier}` },
-    svg("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}`, "aria-hidden": "true" },
-      svg("circle", { cx: size / 2, cy: size / 2, r, fill: "none", stroke: "#27312c", "stroke-width": 4 }),
-      svg("circle", {
-        cx: size / 2, cy: size / 2, r, fill: "none", stroke: color, "stroke-width": 4,
-        "stroke-dasharray": `${dash} ${c - dash}`, "stroke-linecap": "butt", transform: `rotate(-90 ${size / 2} ${size / 2})`
-      })
-    ),
-    el("span", { class: "aix-num", "aria-hidden": "true" }, String(aix))
+export function pageHead({ eyebrow, title, standfirst, meta }) {
+  return el("header", { class: "page-head" },
+    eyebrow ? el("p", { class: "eyebrow" }, eyebrow) : null,
+    el("h1", { class: "display" }, title),
+    standfirst ? el("p", { class: "standfirst" }, standfirst) : null,
+    meta ? el("p", { class: "head-meta" }, meta) : null
   );
-  return el("div", { class: "aix-box" }, dial, el("div", { class: "aix-cap" }, "AIX"));
 }
 
-export function tierBadge(tier) {
-  return el("span", { class: `tier tier-${tier}` }, tier);
+export function sectionHead(title, hint) {
+  return el("div", { class: "section-head" }, el("h2", { title: hint ?? null }, title));
 }
 
-export function dirChip(direction) {
-  return el("span", { class: `dir dir-${direction}` }, direction);
+/* Score numerals and text labels */
+
+export function aixMark(aix, tier, { large = false, caption } = {}) {
+  const width = Math.max(0, Math.min(100, aix));
+  return el("div", {
+    class: `aix-mark${large ? " large" : ""}`, dataset: { tier },
+    "aria-label": `Asymmetry index ${aix} of 100, ${tier}`
+  },
+    el("span", { class: "aix-numeral", "aria-hidden": "true" }, String(aix)),
+    el("span", { class: "aix-bar", "aria-hidden": "true" }, el("i", { style: { width: `${width}%` } })),
+    caption ? el("span", { class: "aix-cap", "aria-hidden": "true" }, caption) : null
+  );
 }
 
-export function chip(text, cls = "") {
-  return el("span", { class: `chip ${cls}` }, text);
+export function tierLabel(tier) {
+  return el("span", { class: `text-label tier tier-${tier}` }, tier);
 }
+
+const DIR_GLYPH = { bullish: "↑", bearish: "↓", neutral: "→" };
+
+export function dirLabel(direction) {
+  return el("span", { class: `dir dir-${direction}` },
+    el("span", { "aria-hidden": "true" }, `${DIR_GLYPH[direction] ?? ""} `), direction);
+}
+
+/* Tables: every header scoped, every cell labelled for definition rows. */
+
+export function detailBlock(...nodes) {
+  return el("div", { class: "detail-block" }, ...nodes);
+}
+
+export function expandToggle(detailRow, label = "Detail") {
+  if (!detailRow.id) detailRow.id = `detail-${++detailSeq}`;
+  const btn = el("button", {
+    class: "expand", type: "button", "aria-expanded": "false", "aria-controls": detailRow.id
+  }, label);
+  btn.addEventListener("click", () => {
+    const open = btn.getAttribute("aria-expanded") !== "true";
+    btn.setAttribute("aria-expanded", String(open));
+    detailRow.hidden = !open;
+  });
+  return btn;
+}
+
+export function dataTable(caption, columns, rows, { expandLabel = "Detail" } = {}) {
+  const needsExpand = rows.some((row) => row?.detail);
+  const cols = needsExpand ? [...columns, { label: expandLabel }] : columns;
+  const head = el("thead", {},
+    el("tr", {}, cols.map((col) => el("th", {
+      scope: "col", class: col.numeric ? "num" : null
+    }, col.label))));
+  const body = el("tbody");
+
+  for (const entry of rows) {
+    const row = Array.isArray(entry) ? { cells: entry } : entry;
+    const tr = el("tr", row.className ? { class: row.className } : {});
+    row.cells.forEach((cell, i) => {
+      tr.append(el("td", {
+        "data-label": cols[i]?.label ?? "", class: cols[i]?.numeric ? "num" : null
+      }, cell));
+    });
+    if (!needsExpand) { body.append(tr); continue; }
+    if (row.detail) {
+      const detail = el("tr", { class: "detail-row", hidden: true },
+        el("td", { colspan: String(cols.length) }, row.detail));
+      tr.append(el("td", { "data-label": expandLabel }, expandToggle(detail, expandLabel)));
+      body.append(tr, detail);
+    } else {
+      tr.append(el("td", { "data-label": expandLabel }, ""));
+      body.append(tr);
+    }
+  }
+
+  return el("div", { class: "table-wrap" },
+    el("table", { class: "data-table" },
+      el("caption", { class: "visually-hidden" }, caption), head, body));
+}
+
+export function skeletonRows(count = 4) {
+  return el("div", { class: "table-wrap" },
+    Array.from({ length: count }, () => el("div", { class: "skeleton", style: { height: "42px" } })));
+}
+
+/* Components */
 
 export function componentBars(components) {
   const rows = [
@@ -117,7 +190,7 @@ export function componentBars(components) {
 }
 
 export function sparkline(points, { width = 280, height = 56 } = {}) {
-  if (!points?.length) return el("div", { class: "spark faint small" }, "No price history.");
+  if (!points?.length) return el("div", { class: "spark sub" }, "No price history.");
   const closes = points.map((p) => p.close);
   const min = Math.min(...closes);
   const max = Math.max(...closes);
@@ -127,26 +200,18 @@ export function sparkline(points, { width = 280, height = 56 } = {}) {
   const up = closes.at(-1) >= closes[0];
   return el("div", { class: "spark" },
     svg("svg", { width, height, viewBox: `0 0 ${width} ${height}`, "aria-label": "Price trend over the last 40 sessions", role: "img" },
-      svg("polyline", { points: coords, fill: "none", stroke: up ? "#64c295" : "#d76f63", "stroke-width": 1.6 })
+      svg("polyline", { points: coords, fill: "none", stroke: up ? "#2c664b" : "#a13a2c", "stroke-width": 1.4 })
     )
   );
 }
 
-export function sectionHead(title, hint) {
-  return el("div", { class: "section-head" }, el("h2", {}, title), hint ? el("span", { class: "hint" }, hint) : null);
-}
-
 export function empty(title, body, action) {
-  return el("div", { class: "empty" }, el("b", {}, title), el("p", { class: "small" }, body), action ?? null);
+  return el("div", { class: "empty" }, el("b", {}, title), el("p", { class: "sub" }, body), action ?? null);
 }
 
 export function liveEmpty(meta, title = "The live desk is empty") {
   return empty(title, meta.ingest_hint ?? "Run `pnpm ingest` to poll EDGAR, then reload.",
     el("a", { class: "btn", href: "#/methodology" }, "Read the live method"));
-}
-
-export function skeletonCards(count = 6) {
-  return el("div", { class: "grid opp-grid" }, Array.from({ length: count }, () => el("div", { class: "skeleton", style: { height: "190px" } })));
 }
 
 export function toast(message, kind = "info") {
