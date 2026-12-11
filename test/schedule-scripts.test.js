@@ -1,4 +1,4 @@
-﻿import { test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -44,7 +44,7 @@ test("-Now skips the wait so an operator can test the wrapper today", { skip }, 
   assert.equal(decided.waiting, false);
 });
 
-test("the registration script describes a windowless task at 23:30", { skip }, () => {
+test("the registration script describes a windowless task at 04:30 local", { skip }, () => {
   const out = run("schedule-task.ps1", ["-Show"]);
   assert.equal(out.status, 0, out.stderr);
   const task = JSON.parse(out.stdout);
@@ -54,8 +54,8 @@ test("the registration script describes a windowless task at 23:30", { skip }, (
   assert.equal(task.hidden, true);
   assert.equal(task.start_when_available, true);
   assert.equal(task.multiple_instances, "IgnoreNew");
-  assert.equal(task.trigger.daily_at, "23:30");
-  assert.match(task.trigger.note, /23:30 New York/);
+  assert.equal(task.trigger.daily_at, "04:30");
+  assert.match(task.trigger.note, /04:30 local, 23:30 New York/);
   assert.match(task.log, /data[\\/]logs[\\/]ingest\.log$/);
   assert.equal(task.interactive_token, true);
 });
@@ -68,3 +68,5 @@ test("the registration script has an unregister path and a task path", { skip },
   assert.equal(task.task_path, "\\FarOut\\");
   assert.match(task.contact_file, /data[\\/]contact\.txt$/);
 });
+
+
