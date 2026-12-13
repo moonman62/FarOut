@@ -247,7 +247,7 @@ test("split adjustment stops at the injected day, not the wall clock", async () 
   db.close();
 });
 
-test("live payloads are stamped aix-3 on every score surface", async () => {
+test("live payloads are stamped aix-4 on every score surface", async () => {
   const db = liveDb();
   addIssuer(db, "LIVE");
   addSignal(db, "LIVE");
@@ -257,25 +257,25 @@ test("live payloads are stamped aix-3 on every score surface", async () => {
   const { server, base } = await serve(db);
   try {
     const meta = await call(base, "/api/v1/meta");
-    assert.equal(meta.json.methodology_version, "aix-3");
+    assert.equal(meta.json.methodology_version, "aix-4");
     assert.equal(meta.json.kinds.find((k) => k.id === "open_market_buy").expected_move, 0.05);
 
     const opps = await call(base, "/api/v1/opportunities?limit=5");
-    assert.equal(opps.json.methodology_version, "aix-3");
-    assert.equal(opps.json.items[0].methodology_version, "aix-3");
+    assert.equal(opps.json.methodology_version, "aix-4");
+    assert.equal(opps.json.items[0].methodology_version, "aix-4");
     assert.ok(opps.json.items[0].aix > 0);
 
     const dossier = await call(base, "/api/v1/issuers/LIVE");
-    assert.equal(dossier.json.methodology_version, "aix-3");
-    assert.equal(dossier.json.score.methodology_version, "aix-3");
-    assert.equal(dossier.json.signals[0].methodology_version, "aix-3");
+    assert.equal(dossier.json.methodology_version, "aix-4");
+    assert.equal(dossier.json.score.methodology_version, "aix-4");
+    assert.equal(dossier.json.signals[0].methodology_version, "aix-4");
 
     const signals = await call(base, "/api/v1/signals?ticker=LIVE");
-    assert.equal(signals.json.items[0].methodology_version, "aix-3");
+    assert.equal(signals.json.items[0].methodology_version, "aix-4");
 
     const watch = await call(base, "/api/v1/watchlist");
-    assert.equal(watch.json.methodology_version, "aix-3");
-    assert.equal(watch.json.items[0].methodology_version, "aix-3");
+    assert.equal(watch.json.methodology_version, "aix-4");
+    assert.equal(watch.json.items[0].methodology_version, "aix-4");
   } finally {
     await stop(server, db);
   }

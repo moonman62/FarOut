@@ -6,7 +6,7 @@ Terms are normative. Code must use these names.
 |---|---|
 | **Asymmetry** | A state where one party plausibly knows more than the market, or acted on information before it became consensus. |
 | **AIX (Asymmetry Index)** | 0–100 issuer-level score of unexploited informed activity. Formula in `docs/SCORING.md`. Not a price forecast. |
-| **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction or one reported congressional trade row. |
+| **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction, one reported congressional trade row, or one threshold structural print. |
 | **Source mode** | `live` or `demo`; determines which database served a payload. |
 | **Success read** | The 60-trading-day ledger verdict against pre-registered thresholds. |
 | **Unpriced day** | A ledger date with no usable close; outcomes wait rather than guess. |
@@ -26,7 +26,7 @@ Terms are normative. Code must use these names.
 | **Informed at** | When the actor plausibly decided or knew. |
 | **Observed at** | When the source made the activity public — the disclosure. |
 | **Lag** | `observed_at − informed_at`. Long lag is the raw material of asymmetry. |
-| **Live mode** | The live database fed by the registered sources (EDGAR Form 4 and House PTR) with real filings. |
+| **Live mode** | The live database fed by the registered sources (EDGAR Form 4, House PTR and FINRA short interest) with real filings. |
 | **Paper ledger** | Append-only record of virtual cohorts and paper picks with their outcomes. |
 | **Paper portfolio** | The daily top-10 bullish long book and separately reported top-10 bearish short book, equal weight, no compounding or leverage. |
 | **Price bar** | One daily close plus adjusted close and corporate-action events for an issuer. |

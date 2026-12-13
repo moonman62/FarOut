@@ -32,7 +32,7 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 
 - `insiders`: `open_market_buy`, `open_market_sell`, `cluster_buy`, `cluster_sell`, `plan_exit`, `option_exercise_hold`
 - `disclosures`: `risk_factor_added`, `risk_factor_removed`, `guidance_tone_shift`, `customer_concentration`, `segment_disclosure_shift`, `mdna_hedge_added`
-- `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`
+- `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`, `unusual_put_volume`
 
 ## Source classes and quality
 
@@ -105,6 +105,8 @@ A persistent 403/429 ends the discovery pass as a `failed`, `throttled` run and 
 Every fetched document is stored in `filings_inbox` exactly once per **source and accession** (a source without a CIK keeps a null `cik` and its own cursor `subject`) and its signal rows are keyed by `(accession, table, row_index)`, so a rerun never duplicates. The cursor advances only after the filing is stored or rejected. A transport failure stops that issuer and leaves its cursor alone. Raw documents are written under `data/raw/<source>-<accession>.<ext>` (retained 90 days per ADR-0005) and its path is recorded on the signal and inbox row. A document still cited by an open pick or cohort is never pruned; a pruned row keeps `raw_path`, gains `raw_pruned_at`, and its SEC `source_url` still resolves. A rejected row is retried with `pnpm filings:retry <accession>`, which re-opens it and rewinds the cursor named by its own row, inside the seven-day window.
 
 House PTR discovery is one GET of the current year's `financial-pdfs/{YYYY}FD.zip` index per run (the XML entry inside it), filtered to `P` originals whose DocID is past the source cursor. A row whose filer does not match the official member list exactly is kept as a candidate and queued, never dropped. The cursor is per filing year and DocID class (`house-ptr`, subject `2026-2`): DocIDs are monotonic only within a class, so a scan class can never hide an electronic filing. An empty, truncated or malformed index, a missing XML entry or a bad archive fails the discovery stage and advances no cursor; only the index request is made on a dry run, which lists candidates and fetches no PDF. The member list and its committee assignments live in `members`, `committees` and `member_committees`, and are refreshed at most once a day or on demand with `pnpm members:refresh`.
+
+FINRA short interest is discovered from the official Rule 4560 calendar, not by daily polling: settlement is the 15th and last business day of the month and publication is the seventh business day after settlement. The cursor subject is the constant `publication` and its value is the last settlement taken, so a cycle is fetched at most once and a missed publication catches up in order. Fetch is the keyless async bulk POST; a 202 is followed through its status link to a signed S3 result, whose raw bytes are hashed and retained. A 204 (not published yet) and an empty or malformed result both fail the source and advance no cursor. `pnpm finra:probe` is read-only. The ticket after this one maps raw rows to signals; the inbox row currently records the cycle and its row count only.
 
 ## House member identity
 

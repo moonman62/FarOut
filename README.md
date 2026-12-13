@@ -111,7 +111,7 @@ Read `docs/VISION.md` for the argument and `docs/SCORING.md` for the model.
 
 ## The score
 
-AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-3` on the live desk (strength and crowding derived from the filing, and congressional strength from the reported amount band plus committee fit), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
+AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-4` on the live desk (strength and crowding derived from the filing, congressional strength from the reported amount band plus committee fit, and structural positioning strength from a threshold multiple), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
 
 ## API in one screen
 

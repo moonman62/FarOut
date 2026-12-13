@@ -1,9 +1,9 @@
 // Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
 import { fileURLToPath } from "node:url";
 
-// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-3 at the DB.
+// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-4 at the DB.
 export const METHODOLOGY_VERSION = "aix-1";
-export const LIVE_METHODOLOGY_VERSION = "aix-3";
+export const LIVE_METHODOLOGY_VERSION = "aix-4";
 
 /** The version a database of `mode` scores under. Never compare scores across versions. */
 export function methodologyFor(mode) {
@@ -54,6 +54,26 @@ export const HOUSE_BACKOFF_MS = 1000;
 export const HOUSE_BACKFILL_PAGE_SIZE = 30;
 // The official member list is a daily snapshot; a stored list younger than this is reused.
 export const MEMBERS_STALE_HOURS = 24;
+
+// FINRA equity short interest. One async bulk pull per official publication cycle, settled on the
+// 15th and last business day and published on the seventh business day after settlement. The API is
+// keyless and undocumented as to a numeric rate limit; it gets the same one-request-per-second
+// politeness as EDGAR, one cycle per run. Attribution lives in docs/SOURCES.md.
+export const FINRA_API_URL = "https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest";
+// The host sits behind Cloudflare; a browser-shaped, still-identifying UA is the safe client shape.
+export const FINRA_USER_AGENT = "Mozilla/5.0 (compatible; FarOut/0.2; personal non-commercial desk)";
+export const FINRA_MIN_REQUEST_INTERVAL_MS = 1000;
+export const FINRA_MAX_ATTEMPTS = 3;
+export const FINRA_BACKOFF_MS = 1000;
+export const FINRA_RESULT_LIMIT = 100_000;
+// An async job is polled about once a second; a full cycle completes in seconds, so a minute is a
+// generous ceiling before the cycle is left for the next run.
+export const FINRA_POLL_ATTEMPTS = 60;
+export const FINRA_POLL_INTERVAL_MS = 1000;
+// Threshold-multiple edges for the ratio strength model. One unit is the 20% change threshold, so a
+// 30% move is 1.5, 40% is 2, and an 80% move reaches the top tier. Deliberately steeper than the
+// generic fallback: a half-cycle print needs a large move to carry full strength.
+export const FINRA_RATIO_TIERS = Object.freeze([1.5, 2, 3, 4]);
 
 // Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
 // with bounded exponential backoff on 403/429 and 5xx.
