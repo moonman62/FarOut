@@ -1,4 +1,4 @@
-﻿// The one intake seam. Every discovery job fetches one candidate through `intakeCandidate`, so the
+// The one intake seam. Every discovery job fetches one candidate through `intakeCandidate`, so the
 // fetch, raw naming and content hash, the store-or-tolerated-deletion decision and the run
 // attribution exist once and could not drift between nightly, backfill and retry.
 //

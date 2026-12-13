@@ -1,9 +1,9 @@
-﻿// The calibration backfill job: twelve months of Form 4 and House PTR history, manual, resumable,
+// The calibration backfill job: twelve months of Form 4 and House PTR history, manual, resumable,
 // no ledger.
 //
 // `runBackfill(db, { transport, now })` is the seam the backfill suite drives. Each source walks its
-// own history through the same intake seam â€” EDGAR submissions pages per issuer, or House annual
-// index pages per year â€” stops at the window floor, fetches and stores documents at the transport's
+// own history through the same intake seam — EDGAR submissions pages per issuer, or House annual
+// index pages per year — stops at the window floor, fetches and stores documents at the transport's
 // polite pace, and prices the dates it stores with explicit chart windows (Yahoo cannot serve a
 // `range` older than a year; the House source does this through its pre-store `price` hook).
 // Progress is per issuer and per completed page, so a killed run resumes rather than restarting; a

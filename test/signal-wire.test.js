@@ -1,4 +1,4 @@
-﻿// The congressional wire groups by acceptance day and keeps a trade with its late-disclosure
+// The congressional wire groups by acceptance day and keeps a trade with its late-disclosure
 // sibling: both are the same accession, so they are one event on the tape, not two rows apart.
 // A day is the New York acceptance day, so an evening ET filing does not roll into tomorrow.
 
@@ -41,6 +41,12 @@ test("an evening New York acceptance groups under its own ET day, not the next U
   const [day] = acceptanceGroups([earlier, evening]);
   assert.equal(day.day, "2026-12-10");
   assert.equal(day.groups.length, 2, "different accessions stay separate within the ET day");
+});
+
+test("a date-only demo observation groups under that day, not the previous ET evening", () => {
+  const demo = row({ id: 1, accession: null, observed_at: "2026-12-02" });
+  const [day] = acceptanceGroups([demo]);
+  assert.equal(day.day, "2026-12-02");
 });
 
 test("amount bands read as printed assertions, open ends included", () => {

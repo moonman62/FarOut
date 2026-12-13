@@ -1,4 +1,4 @@
-﻿# 06: Congressional scoring
+# 06: Congressional scoring
 
 **What to build:** Congressional scoring from the descriptor: band-midpoint strength capped at 4, committee fit as the only eligibility route, relationship discount, and a separate late-disclosure kind beyond 45 days. No lens branch in the scorer.
 

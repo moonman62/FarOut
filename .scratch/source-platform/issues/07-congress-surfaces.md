@@ -1,4 +1,4 @@
-﻿# 07: Congressional surfaces
+# 07: Congressional surfaces
 
 **What to build:** The lens on screen: wire grouped by acceptance day, a member page with chamber, state, committees and relationship mix, dossier evidence with PDF provenance, and agent fields for fit, relationship and band.
 

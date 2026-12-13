@@ -1,8 +1,8 @@
-﻿// The nightly ingest job: cheap exit, bounded discovery, one store per accession, run record.
+// The nightly ingest job: cheap exit, bounded discovery, one store per accession, run record.
 //
 // `runDaily(db, { transport, now })` is the one seam the job suite drives. It is single-flight,
 // exits before any transport call on a weekend or exchange holiday, advances a per-issuer cursor
-// only after a filing is stored or rejected, and never wraps the whole run in one transaction â€”
+// only after a filing is stored or rejected, and never wraps the whole run in one transaction —
 // the intake seam owns the store and its deletion, the caller advances the cursor after the outcome.
 
 import {

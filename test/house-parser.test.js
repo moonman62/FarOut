@@ -1,4 +1,4 @@
-﻿// The House PTR document seam and its parser. Fixtures are real, recorded PDFs, so the suite is
+// The House PTR document seam and its parser. Fixtures are real, recorded PDFs, so the suite is
 // offline: the document-text seam turns bytes into positioned text items with the real pdfjs legacy
 // extractor, and the parser turns items into typed rows or a typed rejection. The scanner test
 // asserts the refusal to invent rows when a scan has no text layer.

@@ -1,4 +1,4 @@
-﻿// The SEC EDGAR Form 4 source. It is the first adapter behind the source contract: discovery is a
+// The SEC EDGAR Form 4 source. It is the first adapter behind the source contract: discovery is a
 // bounded submissions poll plus the daily company-index safety net, the document is raw XML, and
 // the parser is the existing structural Form 4 validator. Nothing here is known to the jobs.
 

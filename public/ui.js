@@ -57,7 +57,8 @@ const etDayFmt = new Intl.DateTimeFormat("en-US", {
 
 /** The ISO day of an instant in New York, where a disclosure's acceptance day is judged. */
 function etDay(iso) {
-  const parts = Object.fromEntries(etDayFmt.formatToParts(new Date(iso)).map((part) => [part.type, part.value]));
+  const at = iso.length === 10 ? `${iso}T12:00:00Z` : iso;
+  const parts = Object.fromEntries(etDayFmt.formatToParts(new Date(at)).map((part) => [part.type, part.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
@@ -111,7 +112,7 @@ export function acceptanceGroups(signals) {
   return days;
 }
 
-/* The latency axis: informed → accepted → now. The only signature. */
+/* The latency axis: informed â†’ accepted â†’ now. The only signature. */
 
 export function axis(lag, max = 14, labels = false) {
   const days = Number(lag || 0);
@@ -142,7 +143,7 @@ export function aix(value, tierId) {
     el("i", { class: "ai-bar", "aria-hidden": "true", style: { width: `${width}%` } }));
 }
 
-const ARROW = { bullish: "↑", bearish: "↓", neutral: "·" };
+const ARROW = { bullish: "â†‘", bearish: "â†“", neutral: "·" };
 const SIDE = { bullish: "up", bearish: "down", neutral: "" };
 
 export function arrow(direction) {
@@ -266,3 +267,5 @@ export function footer(meta = { demo: true }) {
       : el("span", {}, "Live EDGAR Form 4 filings. Verify the primary document."),
     el("a", { href: "#/methodology" }, "Methodology"));
 }
+
+

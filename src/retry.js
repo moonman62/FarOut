@@ -1,4 +1,4 @@
-﻿// Re-open one rejected filing and refetch it through the intake seam.
+// Re-open one rejected filing and refetch it through the intake seam.
 //
 // The retry is the third caller of `intakeAccession`: it reopens the inbox row, rewinds nothing
 // itself beyond `retryRejectedFiling`, and lets intake own the fetch, the raw document and the

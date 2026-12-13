@@ -1,4 +1,4 @@
-﻿// All SQL lives here. Routes never compose SQL.
+// All SQL lives here. Routes never compose SQL.
 
 import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
 import { clamp, entryPrice, isPriced } from "./scoring.js";

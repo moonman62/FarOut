@@ -1,4 +1,4 @@
-﻿// The congressional store writes the evidence scoring needs: the fit derived from live committee
+// The congressional store writes the evidence scoring needs: the fit derived from live committee
 // assignments, the relationship, the band, the notification date and the statutory timeliness.
 // Beyond 45 days it emits a separate late_disclosure signal of its own.
 

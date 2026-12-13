@@ -1,4 +1,4 @@
-﻿// Offline House PTR fixture cases. Each case is a recorded or synthesized Clerk-layout report with
+// Offline House PTR fixture cases. Each case is a recorded or synthesized Clerk-layout report with
 // its own price bar, so the parser states and every eligibility branch (fit, non-fit, ambiguous,
 // late, encrypted, scan, high band) run without a network. The page builder reproduces the printed
 // column geometry the parser keys on; DocIDs, filers and issuers are realistic but stable.

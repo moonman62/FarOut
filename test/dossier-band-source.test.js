@@ -1,4 +1,4 @@
-﻿// The dossier's congressional sentence is a descriptor fact, not a source id: any band-model source
+// The dossier's congressional sentence is a descriptor fact, not a source id: any band-model source
 // gets the band, owner relationship and fit framing. A second band source proves the branch.
 
 import { test } from "node:test";

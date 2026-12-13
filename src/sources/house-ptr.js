@@ -4,7 +4,7 @@
 // this adapter already fetches the document bytes, so the nightly job is never half-wired.
 //
 // DocIDs are numeric and monotonic only inside a class prefix and a year, and they are the only
-// ordering signal the index offers â€” so the cursor is the last DocID seen, keyed to the year and
+// ordering signal the index offers — so the cursor is the last DocID seen, keyed to the year and
 // the DocID class as its subject. An empty, truncated or malformed index throws before any cursor
 // moves, keeping the night closed.
 
@@ -32,7 +32,7 @@ export const descriptor = {
   id: "house-ptr",
   label: "House Clerk PTR",
   lens: "insiders",
-  // An official, signed filing â€” but self-reported, range-bounded and meaningless without identity.
+  // An official, signed filing — but self-reported, range-bounded and meaningless without identity.
   provenance_floor: 0.75,
   lag_kind: "disclosure",
   eligibility_rule: "committee_fit",
@@ -338,7 +338,7 @@ export async function parse(bytes, item, context = {}) {
 }
 
 /**
- * The printed filer is the identity input, always re-resolved against the stored official list â€”
+ * The printed filer is the identity input, always re-resolved against the stored official list —
  * a candidate's `member` is only discovery's earlier guess. A retry keeps the index filer fields
  * so it can still resolve after the candidate loses its member.
  */

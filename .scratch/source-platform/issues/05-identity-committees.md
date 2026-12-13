@@ -1,4 +1,4 @@
-﻿# 05: Member identity and committees
+# 05: Member identity and committees
 
 **What to build:** Resolve each filer to a bioguide identity through the official member list, carry chamber, state, district and committee assignments, and queue ambiguous or unmatched names for review. No fuzzy guessing reaches AIX.
 

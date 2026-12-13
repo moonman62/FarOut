@@ -1,4 +1,4 @@
-﻿// The inbox is keyed per source. One accession can exist once per source, a source without a CIK
+// The inbox is keyed per source. One accession can exist once per source, a source without a CIK
 // keeps a nullable `cik` and its own `subject`, and a retry reads the source and subject from the
 // row instead of assuming EDGAR.
 

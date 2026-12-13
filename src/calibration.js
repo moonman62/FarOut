@@ -1,5 +1,5 @@
 // Calibration evidence: what the twelve-month backfill learned about each role, and the operator
-// biases that qualify it. No cohort or pick row is created â€” the forward ledger stays empty.
+// biases that qualify it. No cohort or pick row is created — the forward ledger stays empty.
 //
 // A hit is a backfilled P/S signal whose direction-signed issuer return over the horizon is
 // positive, measured from the close of the first trading day after disclosure (the ledger's entry

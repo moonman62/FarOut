@@ -1,4 +1,4 @@
-﻿// Identity at the store seam: the PDF's printed filer is re-resolved against the official member
+// Identity at the store seam: the PDF's printed filer is re-resolved against the official member
 // list, so a stale or wrong discovery string never decides an actor. An unresolved actor keeps its
 // rows visible with an inbox queue row, and a manual resolution moves them onto the member actor.
 

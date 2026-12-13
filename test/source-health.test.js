@@ -1,4 +1,4 @@
-﻿// Per-source ingest health. A source is a stage of its own: the status payload and the desk must
+// Per-source ingest health. A source is a stage of its own: the status payload and the desk must
 // name which source failed, and a House outage must leave the EDGAR stage and its candidates alone.
 
 import { test, before, after } from "node:test";

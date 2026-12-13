@@ -1,4 +1,4 @@
-﻿// The daily company index is a safety net after submissions: a miss in submissions is recovered,
+// The daily company index is a safety net after submissions: a miss in submissions is recovered,
 // the universe bounds it, accessions dedupe and the JSON index is the fallback.
 
 import { test } from "node:test";

@@ -1,4 +1,4 @@
-﻿// A fake source is the proof that the jobs are source-agnostic: one adapter, no job edits, and both
+// A fake source is the proof that the jobs are source-agnostic: one adapter, no job edits, and both
 // nightly and backfill run it through the same intake seam. Its subject is a ticker, not a CIK, so
 // the source cursor has no CIK either. An unreadable document is typed `needs_ocr` before any real
 // parser exists.

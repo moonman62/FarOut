@@ -1,6 +1,6 @@
-﻿// The House store: rows become signals with the source contract copied on, an amendment supersedes
+// The House store: rows become signals with the source contract copied on, an amendment supersedes
 // its original through a source-scoped chain, and a rerun stores nothing twice. The intake seam is
-// the public boundary under test â€” the store is never called directly in the job cases.
+// the public boundary under test — the store is never called directly in the job cases.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
