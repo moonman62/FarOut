@@ -1,4 +1,4 @@
-// The House PTR document seam and its parser. Fixtures are real, recorded PDFs, so the suite is
+﻿// The House PTR document seam and its parser. Fixtures are real, recorded PDFs, so the suite is
 // offline: the document-text seam turns bytes into positioned text items with the real pdfjs legacy
 // extractor, and the parser turns items into typed rows or a typed rejection. The scanner test
 // asserts the refusal to invent rows when a scan has no text layer.
@@ -89,7 +89,7 @@ test("an electronic PTR parses one row with asset, type, date, band and a self o
   assert.equal(document.doc_id, "20035807");
   assert.equal(document.filings, "New");
   assert.equal(document.amended, false);
-  assert.deepEqual(document.filer, { name: "James French Hill", last: "Hill", first: "James French", state_district: "AR02" });
+  assert.deepEqual(document.filer, { name: "James French Hill", last: "Hill", first: "James French", suffix: null, state_district: "AR02" });
   assert.equal(document.rows.length, 1);
 
   const [row] = document.rows;
@@ -208,4 +208,39 @@ test("the parser accepts the member list row shape for the fixture filers", asyn
   assert.ok(rows.some((row) => row.bioguideId === "H001072" && row.lastName === "Hill"));
 });
 
+
+
+test("a printed suffix stays a suffix and the surname is the token before it", async () => {
+  const { pagesFor } = await import("./fixtures/house/cases.js");
+  const item = {
+    filer: { first: "David", last: "Rouzer", state_district: "NC07" },
+    asset: "Acme Corp (ACME) [ST]", type: "P", trade_date: "01/05/2026",
+    amount: "$1,001 - $15,000", description: "Purchase."
+  };
+  const pages = pagesFor(item);
+  const nameItem = pages[0].items.find((entry) => entry.text.startsWith("Hon."));
+  nameItem.text = "Hon. David Rouzer Jr.";
+  const result = await source().parse(NORMAL, candidate("20033759"), { extractText: fakeExtractor(pages) });
+  assert.equal(result.ok, true, JSON.stringify(result.rejection));
+  assert.equal(result.document.filer.last, "Rouzer");
+  assert.equal(result.document.filer.first, "David");
+  assert.equal(result.document.filer.suffix, "Jr");
+});
+
+test("a quoted nickname does not displace the surname", async () => {
+  const { pagesFor } = await import("./fixtures/house/cases.js");
+  const item = {
+    filer: { first: "Charles J.", last: "Fleischmann", state_district: "TN03" },
+    asset: "Acme Corp (ACME) [ST]", type: "P", trade_date: "01/05/2026",
+    amount: "$1,001 - $15,000", description: "Purchase."
+  };
+  const pages = pagesFor(item);
+  const nameItem = pages[0].items.find((entry) => entry.text.startsWith("Hon."));
+  nameItem.text = 'Hon. Charles J. "Chuck" Fleischmann';
+  const result = await source().parse(NORMAL, candidate("20040001"), { extractText: fakeExtractor(pages) });
+  assert.equal(result.ok, true, JSON.stringify(result.rejection));
+  assert.equal(result.document.filer.last, "Fleischmann");
+  assert.equal(result.document.filer.first, 'Charles J. "Chuck"');
+  assert.equal(result.document.filer.suffix, null);
+});
 
