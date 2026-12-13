@@ -1,4 +1,4 @@
-﻿// The official member list is the only committee source. A refresh replaces both the member rows
+// The official member list is the only committee source. A refresh replaces both the member rows
 // and every committee assignment, including when a member's committee set changes between snapshots.
 
 import { test } from "node:test";

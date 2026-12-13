@@ -33,9 +33,13 @@
     "test": "node --disable-warning=ExperimentalWarning --test",
     "check": "node scripts/check-syntax.js && node --disable-warning=ExperimentalWarning --test",
     "ui:probe": "node --disable-warning=ExperimentalWarning scripts/ui-probe.js",
+    "house:probe": "node --disable-warning=ExperimentalWarning scripts/house-probe.js",
+    "members:probe": "node --disable-warning=ExperimentalWarning scripts/members-probe.js",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   },
   "dependencies": {
     "pdfjs-dist": "5.4.624"
   }
 }
+
+

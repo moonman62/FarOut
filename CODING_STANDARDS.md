@@ -22,5 +22,13 @@ Read during review, not implementation.
 - `pnpm check` and `pnpm smoke` before commit; the hook enforces the former.
 - UI changes start as a prototype on `prototype/<name>` and merge only after approval.
 - Deleting a helper means deleting its CSS and call sites in the same commit.
+- A new hook needs a caller test. A new refetch or replay path needs an idempotency test.
+- A ticket's status and checkboxes move in the commit that lands the work.
+
+## External data
+
+- External shapes are fixtures: capture one real sample before trusting a parser, and keep a read-only probe (`members:probe`, `house:probe`).
+- Encoding is checkable: no BOM, no double-encoded punctuation.
+
 
 
