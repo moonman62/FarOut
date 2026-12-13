@@ -48,7 +48,8 @@ const INBOX_COLUMNS = {
   deleted_at: "TEXT",
   raw_pruned_at: "TEXT",
   source_id: "TEXT NOT NULL DEFAULT 'sec-form4'",
-  provenance_floor: "REAL"
+  provenance_floor: "REAL",
+  subject: "TEXT"
 };
 
 // Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
@@ -158,7 +159,9 @@ function addMissingColumns(db) {
 
   // Ticket 02: a source can withdraw a document as unreadable without a parse failure, and the
   // cursors are keyed per source so a source without a CIK still keeps its own position.
-  rebuildInboxForNeedsOcr(db);
+  // Ticket 03: the inbox is keyed per source and accepts a CIK-less source, so `cik` is nullable
+  // and the source's own cursor subject is stored beside it.
+  rebuildInbox(db);
   rebuildCursorPrimaryKey(db);
   rebuildBackfillProgressPrimaryKey(db);
 }
@@ -166,13 +169,16 @@ function addMissingColumns(db) {
 const INBOX_DDL = `
   CREATE TABLE filings_inbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    accession TEXT NOT NULL UNIQUE,
-    cik TEXT NOT NULL,
+    source_id TEXT NOT NULL DEFAULT 'sec-form4',
+    accession TEXT NOT NULL,
+    cik TEXT,
+    subject TEXT,
     ticker TEXT,
     form_type TEXT NOT NULL,
     filed_at TEXT,
     fetched_at TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','needs_ocr','rejected','superseded','deleted')),
+    provenance_floor REAL,
     reject_reason TEXT,
     note TEXT,
     raw_path TEXT,
@@ -184,20 +190,31 @@ const INBOX_DDL = `
     amendment_of TEXT,
     deleted_at TEXT,
     raw_pruned_at TEXT,
-    source_id TEXT NOT NULL DEFAULT 'sec-form4',
-    provenance_floor REAL
+    UNIQUE (source_id, accession)
   )`;
 
-/** An older inbox CHECK refuses `needs_ocr`; rebuild it once, keeping every row. */
-function rebuildInboxForNeedsOcr(db) {
+/**
+ * Rebuild the inbox when it predates a source-keyed one: an older CHECK refuses `needs_ocr`, an
+ * older key is `accession` alone, and an older `cik` is NOT NULL. One rebuild covers all three and
+ * keeps every row.
+ */
+function rebuildInbox(db) {
   const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'filings_inbox'").get()?.sql ?? "";
-  if (!sql || sql.includes("needs_ocr")) return;
-  const columns = db.prepare("PRAGMA table_info(filings_inbox)").all().map((row) => row.name);
+  if (!sql) return;
+  const columns = tableColumns(db, "filings_inbox");
+  const keyed = /UNIQUE\s*\(\s*source_id\s*,\s*accession\s*\)/i.test(sql);
+  const cik = columns.find((column) => column.name === "cik");
+  if (sql.includes("needs_ocr") && keyed && cik && cik.notnull === 0) return;
   transaction(db, () => {
     db.exec("ALTER TABLE filings_inbox RENAME TO filings_inbox_state_old");
     db.exec(INBOX_DDL);
-    const shared = columns.filter((column) => column !== "id").join(", ");
-    db.exec(`INSERT INTO filings_inbox(${shared}) SELECT ${shared} FROM filings_inbox_state_old`);
+    const next = new Set(tableColumns(db, "filings_inbox").map((column) => column.name));
+    const shared = columns.map((column) => column.name)
+      .filter((name) => name !== "id" && next.has(name))
+      .join(", ");
+    if (shared) {
+      db.exec(`INSERT INTO filings_inbox(${shared}) SELECT ${shared} FROM filings_inbox_state_old`);
+    }
     db.exec("DROP TABLE filings_inbox_state_old");
     db.exec("CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC)");
   });

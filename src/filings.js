@@ -48,8 +48,9 @@ function upsertInbox(db, filing, state, extra = {}) {
   upsertInboxRow(db, {
     ...filing,
     accession: filing.accession.trim(),
-    cik: padCik(filing.cik),
-    sourceUrl: extra.sourceUrl ?? filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession)
+    cik: filing.cik ? padCik(filing.cik) : null,
+    subject: filing.subject ?? filing.cik ?? null,
+    sourceUrl: extra.sourceUrl ?? filing.sourceUrl ?? (filing.cik ? directoryUrl(filing.cik, filing.accession) : null)
   }, state, extra);
 }
 
@@ -65,7 +66,7 @@ const rowSignature = (row) => `${row.table}|${row.kind}|${row.informed_at}|${row
  *
  * @returns {{original:string|null, restated:number, withdrawn:number, superseder:string|null}|null}
  */
-function applyAmendment(db, { accession, document, signals, filedAt, at }) {
+function applyAmendment(db, { accession, document, signals, filedAt, at, sourceId = null }) {
   const owners = new Set(document.owners.map((owner) => owner.cik).filter(Boolean));
   const candidates = amendmentCandidates(db, {
     cik: padCik(document.issuerCik),
@@ -99,14 +100,15 @@ function applyAmendment(db, { accession, document, signals, filedAt, at }) {
     withdrawn += candidateRows.length - matched;
     original ??= candidate.accession;
     if (candidate.accession === winner.accession) {
-      restoreAccession(db, candidate.accession);
+      restoreAccession(db, candidate.accession, sourceId);
       continue;
     }
     supersedeAccession(db, {
       accession: candidate.accession,
       supersededBy: winner.accession,
       note: `Superseded by ${winner.accession}: ${matched} row(s) restated, ${candidateRows.length - matched} withdrawn.`,
-      at
+      at,
+      sourceId
     });
   }
 
@@ -221,7 +223,8 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
     // A 4/A replaces the rows it restates; the original and any earlier amendment stay as history.
     const supersession = parsed.ok && parsed.filing.documentType === "4/A"
       ? applyAmendment(db, {
-        accession, document: parsed.filing, signals: parsed.signals, filedAt: filing.filedAt, at: filing.fetchedAt
+        accession, document: parsed.filing, signals: parsed.signals, filedAt: filing.filedAt,
+        at: filing.fetchedAt, sourceId: source?.id ?? null
       })
       : null;
     const superseder = supersession?.superseder ?? existing?.superseded_by ?? null;
@@ -240,7 +243,7 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
       periodOfReport: parsed.ok ? parsed.filing.periodOfReport : null,
       originalSubmissionDate: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
     });
-    if (parsed.ok && superseder) setInboxSupersededBy(db, accession, superseder);
+    if (parsed.ok && superseder) setInboxSupersededBy(db, accession, superseder, source?.id ?? null);
 
     if (!parsed.ok) {
       return { state: "rejected", rejection: parsed.rejection, warnings: [], row_keys: [], amendment_of: null };
@@ -310,7 +313,7 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
       }
     }
 
-    setInboxTicker(db, accession, document.ticker);
+    setInboxTicker(db, accession, document.ticker, source?.id ?? null);
     return {
       state: "parsed",
       rejection: null,
@@ -326,7 +329,7 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
  * and withdraw the accession's rows from the index; a run never fails on this.
  */
 export function recordDeletedFiling(db, {
-  accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null,
+  accession, cik = null, subject = null, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null,
   sourceId = "sec-form4", provenanceFloor = null
 }) {
   return transaction(db, () => {
@@ -335,12 +338,12 @@ export function recordDeletedFiling(db, {
     if (!fetchedAt) throw new Error("recordDeletedFiling needs a fetchedAt timestamp.");
     const note = `HTTP ${status} on re-fetch (tolerated post-acceptance deletion).`;
     upsertInbox(db, {
-      accession: trimmed, cik, ticker, formType, filedAt, fetchedAt, sourceId, provenanceFloor
+      accession: trimmed, cik, subject, ticker, formType, filedAt, fetchedAt, sourceId, provenanceFloor
     }, "deleted", {
       note,
       deletedAt: fetchedAt
     });
-    const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt });
+    const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt, sourceId });
     // No new alert for a deletion; an alert already standing for that day is recounted so the
     // withdrawn rows leave its body too.
     for (const pair of accessionAlertDays(db, trimmed)) {
@@ -368,7 +371,7 @@ function mapInbox(row) {
     original_submission_date: row.original_submission_date ?? null,
     superseded_by: row.superseded_by,
     deleted_at: row.deleted_at ?? null,
-    provenance_url: row.document_url ?? directoryUrl(row.cik, row.accession)
+    provenance_url: row.document_url ?? (row.cik ? directoryUrl(row.cik, row.accession) : null)
   };
 }
 

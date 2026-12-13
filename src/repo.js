@@ -563,12 +563,14 @@ export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
 
 export function upsertInboxRow(db, filing, state, extra = {}) {
   db.prepare(`
-    INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
-      reject_reason, note, raw_path, raw_sha256, document_url, period_of_report, original_submission_date,
-      deleted_at, amendment_of, source_id, provenance_floor)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(accession) DO UPDATE SET
-      cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
+    INSERT INTO filings_inbox(source_id, accession, cik, subject, ticker, form_type, filed_at, fetched_at,
+      state, provenance_floor, reject_reason, note, raw_path, raw_sha256, document_url, period_of_report,
+      original_submission_date, deleted_at, amendment_of)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(source_id, accession) DO UPDATE SET
+      cik = COALESCE(excluded.cik, filings_inbox.cik),
+      subject = COALESCE(excluded.subject, filings_inbox.subject),
+      ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
       form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
       state = CASE
         WHEN excluded.state = 'parsed' AND filings_inbox.superseded_by IS NOT NULL
@@ -581,20 +583,23 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
       period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
       original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
       deleted_at = excluded.deleted_at,
-      source_id = COALESCE(excluded.source_id, filings_inbox.source_id),
       provenance_floor = COALESCE(excluded.provenance_floor, filings_inbox.provenance_floor),
       amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
     .run(
-      filing.accession, filing.cik, filing.ticker ?? null, filing.formType ?? "4",
-      filing.filedAt ?? null, filing.fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
+      filing.sourceId ?? "sec-form4", filing.accession, filing.cik ?? null, filing.subject ?? null,
+      filing.ticker ?? null, filing.formType ?? "4", filing.filedAt ?? null, filing.fetchedAt, state,
+      filing.provenanceFloor ?? null, extra.rejectReason ?? null, extra.note ?? null,
       filing.rawPath ?? null, filing.rawSha256 ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
-      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null,
-      filing.sourceId ?? "sec-form4", filing.provenanceFloor ?? null
+      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null
     );
 }
 
-export function setInboxTicker(db, accession, ticker) {
-  db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(ticker, accession);
+export function setInboxTicker(db, accession, ticker, sourceId = null) {
+  if (sourceId) {
+    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE source_id = ? AND accession = ?").run(ticker, sourceId, accession);
+  } else {
+    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(ticker, accession);
+  }
 }
 
 export function filingRows(db, { state, ticker, limit = 50, offset = 0 }) {
@@ -614,6 +619,28 @@ export function filingStateCounts(db) {
     if (row.state in counts) counts[row.state] = row.n;
   }
   return counts;
+}
+
+/* --------------------------------------------------------------- members */
+
+/** The current House member list, minimal rows only. */
+export function memberRows(db) {
+  return db.prepare("SELECT * FROM members WHERE chamber = 'House' ORDER BY last_name, first_name").all();
+}
+
+/** Replace the member list with one official snapshot; the caller owns the transaction. */
+export function replaceMembers(db, members, { at }) {
+  db.prepare("DELETE FROM members").run();
+  const insert = db.prepare(`
+    INSERT INTO members(bioguide_id, first_name, last_name, name, suffix, state, district,
+      state_district, chamber, party, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+  for (const member of members) {
+    insert.run(
+      member.bioguideId, member.firstName, member.lastName, member.name, member.suffix ?? null,
+      member.state, member.district, member.stateDistrict, member.chamber, member.party ?? null, at
+    );
+  }
 }
 
 /* ----------------------------------------------------------------- ingest */
@@ -658,26 +685,33 @@ export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
   return advanceSourceCursor(db, "sec-form4", cik, { externalId: accession, acceptedAt, at });
 }
 
-export function inboxState(db, accession) {
-  return db.prepare("SELECT state FROM filings_inbox WHERE accession = ?").get(accession)?.state ?? null;
+/** One inbox row by accession, scoped to a source when one is given. */
+export function inboxRow(db, accession, sourceId = null) {
+  return (sourceId
+    ? db.prepare("SELECT * FROM filings_inbox WHERE source_id = ? AND accession = ?").get(sourceId, accession)
+    : db.prepare("SELECT * FROM filings_inbox WHERE accession = ? ORDER BY id LIMIT 1").get(accession)) ?? null;
 }
 
-export function inboxRow(db, accession) {
-  return db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession) ?? null;
+export function inboxState(db, accession, sourceId = null) {
+  return inboxRow(db, accession, sourceId)?.state ?? null;
 }
 
 /**
- * Re-open one rejected filing for a retry and rewind its issuer's cursor to the catch-up floor.
+ * Re-open one rejected filing for a retry and rewind its subject cursor to the catch-up floor.
  * The next run rediscovery must offer the accession again, which the seven-day window bounds.
+ * The source and the cursor subject come from the row, so no CIK is assumed.
  * Returns the row that was reopened, or null when it was not a rejection.
  */
-export function retryRejectedFiling(db, accession, { at, note }) {
-  const row = inboxRow(db, accession);
+export function retryRejectedFiling(db, accession, { at, note, sourceId = null }) {
+  const row = inboxRow(db, accession, sourceId);
   if (!row || row.state !== "rejected") return null;
-  db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE accession = ?")
-    .run(note, accession);
-  db.prepare("DELETE FROM ingest_cursors WHERE source_id = ? AND cik = ?")
-    .run(row.source_id ?? "sec-form4", row.cik);
+  db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE id = ?")
+    .run(note, row.id);
+  const subject = row.subject ?? row.cik;
+  if (subject) {
+    db.prepare("DELETE FROM ingest_cursors WHERE source_id = ? AND cik = ?")
+      .run(row.source_id ?? "sec-form4", subject);
+  }
   return { ...row, retried_at: at };
 }
 
@@ -718,41 +752,48 @@ export function accessionRowContent(db, accession) {
  * Put a document back at the head of its amendment chain: its rows and inbox row stop pointing at a
  * superseder. A document that was deleted stays `deleted`; only a `superseded` state is restored.
  */
-export function restoreAccession(db, accession) {
+export function restoreAccession(db, accession, sourceId = null) {
   db.prepare("UPDATE signals SET superseded_by = NULL WHERE accession = ? AND superseded_by IS NOT NULL")
     .run(accession);
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [sourceId, accession] : [accession];
   db.prepare(`UPDATE filings_inbox SET superseded_by = NULL,
       state = CASE WHEN state = 'superseded' THEN 'parsed' ELSE state END
-    WHERE accession = ?`).run(accession);
+    WHERE ${where}`).run(...params);
 }
 
 /** Date the inbox row of an older document that arrived after a newer one. */
-export function setInboxSupersededBy(db, accession, supersededBy) {
-  db.prepare("UPDATE filings_inbox SET superseded_by = ?, state = 'superseded' WHERE accession = ?")
-    .run(supersededBy, accession);
+export function setInboxSupersededBy(db, accession, supersededBy, sourceId = null) {
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [supersededBy, sourceId, accession] : [supersededBy, accession];
+  db.prepare(`UPDATE filings_inbox SET superseded_by = ?, state = 'superseded' WHERE ${where}`).run(...params);
 }
 
-export function supersedeAccession(db, { accession, supersededBy, note, at }) {
+export function supersedeAccession(db, { accession, supersededBy, note, at, sourceId = null }) {
   const changed = db.prepare(`
     UPDATE signals SET superseded_by = ?, withdrawn_at = NULL
     WHERE accession = ? AND COALESCE(superseded_by, '') <> ?`)
     .run(supersededBy, accession, supersededBy).changes;
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [supersededBy, note ?? null, sourceId, accession] : [supersededBy, note ?? null, accession];
   db.prepare(`
     UPDATE filings_inbox SET state = 'superseded', superseded_by = ?, reject_reason = NULL,
       note = COALESCE(?, note), deleted_at = NULL
-    WHERE accession = ?`).run(supersededBy, note ?? null, accession);
+    WHERE ${where}`).run(...params);
   return changed;
 }
 
 /** A tolerated post-acceptance deletion: the accession stays visible, its rows leave the index. */
-export function markAccessionDeleted(db, { accession, note, at }) {
+export function markAccessionDeleted(db, { accession, note, at, sourceId = null }) {
   const withdrawn = db.prepare(`
     UPDATE signals SET withdrawn_at = ?
     WHERE accession = ? AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(at, accession).changes;
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [note, at, sourceId, accession] : [note, at, accession];
   db.prepare(`
     UPDATE filings_inbox SET state = 'deleted', reject_reason = NULL, note = ?,
       deleted_at = ?
-    WHERE accession = ?`).run(note, at, accession);
+    WHERE ${where}`).run(...params);
   return withdrawn;
 }
 

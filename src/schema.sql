@@ -168,16 +168,20 @@ CREATE TABLE IF NOT EXISTS ingest_cursors (
   PRIMARY KEY (source_id, cik)
 );
 
+-- One stored document per source and accession. `cik` is nullable because a source need not have
+-- one; the source's own cursor `subject` (a CIK, a year, a ticker) is stored instead so retry and
+-- deletion stay source-agnostic.
 CREATE TABLE IF NOT EXISTS filings_inbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  accession TEXT NOT NULL UNIQUE,
-  cik TEXT NOT NULL,
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  accession TEXT NOT NULL,
+  cik TEXT,
+  subject TEXT,
   ticker TEXT,
   form_type TEXT NOT NULL,
   filed_at TEXT,
   fetched_at TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','needs_ocr','rejected','superseded','deleted')),
-  source_id TEXT NOT NULL DEFAULT 'sec-form4',
   provenance_floor REAL,
   reject_reason TEXT,
   note TEXT,
@@ -189,9 +193,28 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   superseded_by TEXT,
   amendment_of TEXT,
   deleted_at TEXT,
-  raw_pruned_at TEXT
+  raw_pruned_at TEXT,
+  UNIQUE (source_id, accession)
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC);
+
+-- The current House membership universe, from the official MemberData.xml. Discovery needs it to
+-- keep an index row only for someone who is actually a member; identity resolution and committees
+-- are later tickets. `state_district` is the Clerk's `CA11` form, `00` at large.
+CREATE TABLE IF NOT EXISTS members (
+  bioguide_id TEXT PRIMARY KEY,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  suffix TEXT,
+  state TEXT NOT NULL,
+  district TEXT NOT NULL,
+  state_district TEXT NOT NULL,
+  chamber TEXT NOT NULL DEFAULT 'House',
+  party TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_members_state_district ON members(last_name, state_district);
 
 CREATE TABLE IF NOT EXISTS price_bars (
   ticker TEXT NOT NULL,

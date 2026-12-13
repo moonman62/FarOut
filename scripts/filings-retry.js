@@ -10,6 +10,7 @@
 import { DB_PATH, MODE, RAW_DIR } from "../src/config.js";
 import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
+import { createHouseTransport } from "../src/house.js";
 import { retryFiling } from "../src/retry.js";
 import { createSecTransport } from "../src/sec.js";
 
@@ -26,15 +27,15 @@ try {
   if (MODE !== "live") console.log(`Running against the demo database (${DB_PATH}); the inbox is a live-desk surface.`);
   const at = new Date().toISOString();
 
-  let transport = null;
+  let transports = null;
   try {
     requireContact();
-    transport = createSecTransport();
+    transports = { "sec-form4": createSecTransport(), "house-ptr": createHouseTransport() };
   } catch (err) {
     console.warn(`${err.message.split("\n")[0]} The accession is reopened but not refetched.`);
   }
 
-  if (!transport) {
+  if (!transports) {
     const { retryRejectedFiling } = await import("../src/repo.js");
     const reopened = retryRejectedFiling(db, accession, {
       at, note: `Reopened for retry at ${at} after an operator fix.`
@@ -43,11 +44,11 @@ try {
       console.error(`Accession ${accession} is not rejected or unknown.`);
       process.exitCode = 1;
     } else {
-      console.log(`Reopened ${accession} (${reopened.ticker ?? reopened.cik}); the cursor for ${reopened.cik} was rewound.`);
+      console.log(`Reopened ${accession} (${reopened.ticker ?? reopened.cik ?? reopened.subject}); the cursor was rewound.`);
       console.log("Run `pnpm ingest` once the contact is set.");
     }
   } else {
-    const result = await retryFiling(db, accession, { transport, at, rawDir: RAW_DIR });
+    const result = await retryFiling(db, accession, { transports, at, rawDir: RAW_DIR });
     if (!result.reopened) {
       const { inboxState } = await import("../src/repo.js");
       const state = inboxState(db, accession);

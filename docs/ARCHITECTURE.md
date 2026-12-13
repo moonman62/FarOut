@@ -23,7 +23,11 @@ AI agent (JSON + API key) ─┘
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
 - `src/sources/contract.js` — the source contract: descriptor fields, loud registration validation, the eligibility-rule registry and the source registry.
 - `src/sources/form4.js` — the EDGAR Form 4 adapter: submissions and company-index discovery, raw XML fetch, parser dispatch, store.
+- `src/sources/house-ptr.js` — the House Clerk PTR adapter: one index read per run, `P` rows for sitting members past the DocID cursor. It registers `committee_fit` at import.
 - `src/sources/index.js` — the one registration point for sources; jobs list it.
+- `src/house.js` — House Clerk domain: index and member-list URLs and parsing, the paced transport, the per-Document PDF URL.
+- `src/members.js` — the official member list as minimal House rows, refreshed at most daily.
+- `src/zip.js` — the narrow single-entry ZIP reader the index archive needs.
 - `src/intake.js` — the one source-agnostic intake seam: fetch bytes, raw name and hash, parser dispatch, store or tolerated deletion, typed outcome. No assumed CIK or format.
 - `src/outcome.js` — the one outcome→report classification shared by nightly, backfill and retry.
 - `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
@@ -75,7 +79,9 @@ Signals older than three half-lives are excluded from the index but remain visib
 
 Live ingest flow (tickets 03–05): `active universe + watchlist → submissions JSON past the cursor (seven-day floor) → accession raw XML → form4.parse (non-derivative P/S only, all owners) → filings_inbox state + signal rows → cursor advance → supersession → scoring`. A parse failure is an inbox rejection with a reason and still advances the cursor; a 403/404 on a fetched accession is tolerated; a transport failure leaves the issuer's cursor where it was. A weekend or exchange holiday makes no SEC request at all. `--dry-run` lists the window and writes nothing.
 
-Transactions nest through savepoints, so `runDaily` can wrap a cursor advance and `storeFiling` (which opens its own transaction) per filing without a "transaction within a transaction" error.
+House discovery flow (ticket 03): `one GET of the year's FD.zip index → XML rows → P originals only → sitting-member filter (daily member list) → DocID past the per-year, per-class cursor → candidates → the same intake seam`. Empty, truncated or malformed index ⇒ the stage fails and no cursor moves. The current ticket fetches the PDF and stores it as a `parse_pending` rejection; ticket 04 adds the parser.
+
+Transaction nests through savepoints, so `runDaily` can wrap a cursor advance and `storeFiling` (which opens its own transaction) per filing without a "transaction within a transaction" error.
 
 Calibration backfill flow (ticket 11): `every resolved universe row, delisted included → submissions history pages newest first → window-filtered 4/4/A → chunked Yahoo history around the report dates → accession raw XML → storeFiling with calibration flags → per-page progress → role evidence`. It never calls the ledger. A completed issuer is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact.
 

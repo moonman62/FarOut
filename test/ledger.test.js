@@ -9,6 +9,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { runDaily } from "../src/run-daily.js";
 import { runLedgerDay, ledgerMetrics } from "../src/ledger-run.js";
+import { form4Source } from "../src/sources/form4.js";
 import { createApp } from "../src/server.js";
 import { currentKey, loadOrCreateKey } from "../src/auth.js";
 import { addTradingDays, nextTradingDay } from "../src/market-calendar.js";
@@ -92,7 +93,7 @@ function fakeSec() {
   };
 }
 
-const base = (prices, now) => ({ transport: fakeSec(), prices, now, rawDir: null });
+const base = (prices, now) => ({ transport: fakeSec(), sources: [form4Source], prices, now, rawDir: null });
 
 async function serve(db) {
   const server = createApp({ db });

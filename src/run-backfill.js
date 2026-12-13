@@ -78,6 +78,7 @@ function reportBase(runId, window, dryRun) {
  */
 export async function runBackfill(db, {
   transport,
+  transports = {},
   sources = listSources(),
   now = new Date(),
   dryRun = false,
@@ -158,10 +159,12 @@ export async function runBackfill(db, {
       continue;
     }
     const sourceId = source.descriptor.id;
+    const sourceTransport = transports[sourceId] ?? transport;
     report.issuers_total += universe.length;
 
     const plan = await source.discover({
-      transport,
+      db,
+      transport: sourceTransport,
       members: universe,
       progressFor: (subject) => backfillProgress(db, subject, sourceId),
       window,
@@ -183,7 +186,7 @@ export async function runBackfill(db, {
           report.filings_seen += group.candidates.length;
           for (const candidate of group.candidates) {
             const result = await intakeCandidate({
-              db, source, transport, at, runId, dryRun: true, refetchKnown: true
+              db, source, transport: sourceTransport, at, runId, dryRun: true, refetchKnown: true
             }, candidate);
             if (result.outcome !== "dry") continue;
             report.would_fetch.push({
@@ -233,7 +236,7 @@ export async function runBackfill(db, {
           // Intake owns the fetch, the raw hash and path, the store-or-deletion and the run
           // attribution. It also restores the document-URL fallback the backfill lacked.
           const result = await intakeCandidate({
-            db, source, transport, at, rawDir, runId, refetchKnown: true,
+            db, source, transport: sourceTransport, at, rawDir, runId, refetchKnown: true,
             calibration: true, calibrationRun: runId
           }, candidate);
           const entry = countOutcome(report, result);
@@ -269,7 +272,7 @@ export async function runBackfill(db, {
     for (const extra of plan.extra ?? []) {
       for (const candidate of extra.candidates ?? []) {
         const result = await intakeCandidate({
-          db, source, transport, at, runId, dryRun, refetchKnown: true,
+          db, source, transport: sourceTransport, at, runId, dryRun, refetchKnown: true,
           calibration: !dryRun, calibrationRun: dryRun ? null : runId
         }, candidate);
         const entry = countOutcome(report, result);

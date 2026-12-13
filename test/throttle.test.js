@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { getMetaValue } from "../src/repo.js";
 import { runDaily } from "../src/run-daily.js";
+import { form4Source } from "../src/sources/form4.js";
 import { ingestStatus } from "../src/ingest-status.js";
 
 const OPEN = new Date("2026-12-10T22:00:00Z"); // Thursday, 17:00 in New York
@@ -39,7 +40,7 @@ function liveDb() {
   return db;
 }
 
-const options = (transport, over = {}) => ({ transport, now: OPEN, rawDir: null, trigger: "schedule", ...over });
+const options = (transport, over = {}) => ({ transport, sources: [form4Source], now: OPEN, rawDir: null, trigger: "schedule", ...over });
 
 function throttling(transport, status = 403) {
   return {

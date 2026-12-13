@@ -41,6 +41,17 @@ export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
 // Daily indexes are dated and quarter-foldered; the text index is primary, the JSON one fallback.
 export const SEC_DAILY_INDEX_URL = "https://www.sec.gov/Archives/edgar/daily-index/";
 
+// House Clerk financial disclosure. The annual index is one ZIP with an XML and a TXT copy of the
+// same rows; no rate limit is published, so it takes the same one-request-per-second politeness as
+// EDGAR (a personal, non-commercial tool polling a few times a day is well inside observed use).
+export const HOUSE_DISCLOSURE_URL = "https://disclosures-clerk.house.gov/public_disc/";
+export const HOUSE_MEMBER_DATA_URL = "https://clerk.house.gov/xml/lists/MemberData.xml";
+export const HOUSE_MIN_REQUEST_INTERVAL_MS = 1000;
+export const HOUSE_MAX_ATTEMPTS = 3;
+export const HOUSE_BACKOFF_MS = 1000;
+// The official member list is a daily snapshot; a stored list younger than this is reused.
+export const MEMBERS_STALE_HOURS = 24;
+
 // Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
 // with bounded exponential backoff on 403/429 and 5xx.
 export const SEC_MIN_REQUEST_INTERVAL_MS = 1000;

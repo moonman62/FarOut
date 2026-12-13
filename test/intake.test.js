@@ -13,6 +13,7 @@ import { intakeAccession, INTAKE_OUTCOMES } from "../src/intake.js";
 import { advanceIngestCursor, inboxRow, startIngestRun } from "../src/repo.js";
 import { runDaily } from "../src/run-daily.js";
 import { runBackfill } from "../src/run-backfill.js";
+import { form4Source } from "../src/sources/form4.js";
 
 const OPEN = new Date("2026-12-10T22:00:00Z"); // Thursday, 17:00 in New York
 const AT = OPEN.toISOString();
@@ -246,7 +247,7 @@ test("nightly runs through the seam: hash, URL fallback and run attribution", as
     urls: false
   });
   try {
-    const report = await runDaily(db, { transport, now: OPEN, rawDir: null, trigger: "manual" });
+    const report = await runDaily(db, { transport, sources: [form4Source], now: OPEN, rawDir: null, trigger: "manual" });
     assert.equal(report.status, "ok");
     assert.equal(report.signals_stored, 1);
 
@@ -300,7 +301,7 @@ test("both jobs share one fake adapter and one store, and a rerun stays one row 
     documents: { [CVCO_ACCESSION]: CVCO_XML, [ELTK_ACCESSION]: ELTK_XML }
   });
   try {
-    const night = await runDaily(db, { transport, now: OPEN, rawDir: null, trigger: "manual" });
+    const night = await runDaily(db, { transport, sources: [form4Source], now: OPEN, rawDir: null, trigger: "manual" });
     assert.equal(night.status, "ok");
     const backfill = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: () => {} });
     assert.equal(backfill.status, "ok");

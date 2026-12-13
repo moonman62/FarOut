@@ -11,6 +11,7 @@ import { openDb } from "../src/db.js";
 import { selectBackfillFilings, backfillWindow, backfillPages, normaliseFilings } from "../src/backfill.js";
 import { storeFiling } from "../src/filings.js";
 import { runBackfill } from "../src/run-backfill.js";
+import { form4Source } from "../src/sources/form4.js";
 import { calibrationReport, computeCalibration } from "../src/calibration.js";
 
 const OPEN = new Date("2026-12-10T22:00:00Z"); // Thursday; no calendar gate on a backfill
@@ -623,7 +624,7 @@ test("a later nightly refetch keeps the calibration mark on the stored row", asy
     // priors and half-lives, so the forward ledger still opens no cohort for it.
     const { runDaily } = await import("../src/run-daily.js");
     db.prepare("DELETE FROM ingest_cursors").run();
-    await runDaily(db, { transport, now: OPEN, rawDir: null, trigger: "manual", log: noLog });
+    await runDaily(db, { transport, sources: [form4Source], now: OPEN, rawDir: null, trigger: "manual", log: noLog });
     const row = db.prepare("SELECT calibration, calibration_run, actor_role FROM signals").get();
     assert.equal(row.calibration, 1);
     assert.ok(row.calibration_run);

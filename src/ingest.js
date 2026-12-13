@@ -20,6 +20,7 @@ import {
 import { requireContact } from "./contact.js";
 import { openDb } from "./db.js";
 import { createYahooTransport } from "./prices.js";
+import { createHouseTransport } from "./house.js";
 import { runDaily } from "./run-daily.js";
 import { createSecTransport } from "./sec.js";
 import { createRotatingLog } from "./rotating-log.js";
@@ -82,6 +83,7 @@ if (MODE !== "live") {
   try {
     const report = await runDaily(db, {
       transport: createSecTransport(),
+      transports: { "house-ptr": createHouseTransport() },
       prices: createYahooTransport(),
       now: nowFor(options.date),
       dryRun: options.dryRun,

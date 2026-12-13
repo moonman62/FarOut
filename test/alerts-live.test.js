@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { runDaily } from "../src/run-daily.js";
+import { form4Source } from "../src/sources/form4.js";
 import { createApp } from "../src/server.js";
 import { loadOrCreateKey, currentKey } from "../src/auth.js";
 
@@ -128,7 +129,7 @@ function liveDb({ watch = ["ACME"], universe = [["0000000010", "ACME"]] } = {}) 
   return db;
 }
 
-const baseOptions = (transport, over = {}) => ({ transport, now: OPEN, rawDir: null, ...over });
+const baseOptions = (transport, over = {}) => ({ transport, sources: [form4Source], now: OPEN, rawDir: null, ...over });
 
 const alerts = (db) => db.prepare("SELECT * FROM alerts ORDER BY id").all();
 
