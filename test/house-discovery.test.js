@@ -133,6 +133,12 @@ const context = (db, transport, over = {}) => ({
 const docIds = (plan) => plan.subjects.flatMap((subject) => subject.groups.flatMap((group) => group.candidates))
   .map((candidate) => candidate.external_id);
 
+test("discovery reads and parses the index through one shared helper", () => {
+  const source = readFileSync(new URL("../src/sources/house-ptr.js", import.meta.url), "utf8");
+  assert.equal(source.match(/readZipEntry\(/g).length, 1, "one archive read");
+  assert.equal(source.match(/parseHouseIndex\(/g).length, 1, "one index parse");
+});
+
 /* ------------------------------------------------------------ registration */
 
 test("house-ptr is registered with an honest descriptor and the committee-fit rule", () => {

@@ -82,6 +82,14 @@ function candidate(row, member, year) {
   };
 }
 
+/** The one index read: archive entry, XML parse, and a zero-row throw both plans share. */
+async function readIndex(transport, year) {
+  const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
+  const rows = parseHouseIndex(bytes.toString("utf8"));
+  if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+  return rows;
+}
+
 /** The index row as the identity seam reads it. */
 function filerOfRow(row) {
   return {
@@ -127,9 +135,7 @@ async function nightly({ db, transport, cursorFor, now }) {
   // The member list is a second request only when the stored snapshot is stale.
   await ensureMembers(db, transport, now);
 
-  const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
-  const rows = parseHouseIndex(bytes.toString("utf8"));
-  if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+  const rows = await readIndex(transport, year);
 
   const byClass = new Map();
   for (const row of rows) {
@@ -253,9 +259,7 @@ async function backfill({ db, transport, progressFor, window, now }) {
   for (const year of yearsInWindow(window)) {
     let rows;
     try {
-      const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
-      rows = parseHouseIndex(bytes.toString("utf8"));
-      if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+      rows = await readIndex(transport, year);
     } catch (err) {
       subjects.push({
         subject: `${year}-index`, groups: [], error: { message: err.message, stage: "index", throttled: false }
