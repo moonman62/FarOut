@@ -20,6 +20,7 @@ import {
   FINRA_USER_AGENT
 } from "./config.js";
 import { isTradingDay } from "./market-calendar.js";
+import { splitCsvLine } from "./short-interest.js";
 
 export { FINRA_API_URL };
 
@@ -131,7 +132,7 @@ export function validateCycleResult(bytes, item) {
   }
 
   const lines = text.split(/\r?\n/).filter((line) => line.trim());
-  const header = lines.shift().split(",").map((name) => name.trim());
+  const header = splitCsvLine(lines.shift()).map((name) => name.trim());
   const indices = new Map();
   for (const field of REQUIRED_FIELDS) {
     const index = header.indexOf(field);
@@ -140,7 +141,7 @@ export function validateCycleResult(bytes, item) {
   }
   if (!lines.length) rejected("The FINRA cycle result has a header but no rows.");
   for (const [index, line] of lines.entries()) {
-    const fields = line.split(",");
+    const fields = splitCsvLine(line);
     if (fields.length !== header.length) {
       rejected(`The FINRA cycle result row ${index + 2} has ${fields.length} fields, not ${header.length}.`);
     }
