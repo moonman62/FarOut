@@ -329,6 +329,26 @@ export const FUTURES_QUEUE_BUILD_SHARE = 0.2;
 /** Notice kinds fire only this many days before the contract's first notice day. */
 export const FUTURES_DELIVERY_WINDOW_DAYS = 30;
 export const FUTURES_RATIO_TIERS = Object.freeze([1, 1.5, 2, 3, 4]);
+// COMEX publishes the physical reports the lens reads. The host 403s this machine by egress IP, so
+// the archive is a first-class route, not an emergency one — but a snapshot older than the bound is
+// refused rather than stored as if it were today's.
+export const COMEX_BASE = "https://www.cmegroup.com";
+export const COMEX_DELIVERY_PATH = "/delivery_reports";
+export const COMEX_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FarOut/0.2";
+export const COMEX_PACE_MS = 1000;
+export const COMEX_TIMEOUT_MS = 30_000;
+export const COMEX_SNAPSHOT_MAX_AGE_DAYS = 4;
+export const COMEX_AVAILABILITY_URL = "https://archive.org/wayback/available";
+/** Per-metal stock workbooks, in root order. The filename is the exchange's, never ours. */
+export const COMEX_STOCK_FILES = Object.freeze({ GC: "Gold_Stocks.xls", SI: "Silver_Stocks.xls", HG: "Copper_Stocks.xls" });
+export const COMEX_NOTICE_FILE = "MetalsIssuesAndStopsReport.pdf";
+/** FND calendars, one page per metal. */
+export const COMEX_CALENDARS = Object.freeze({
+  GC: "/markets/metals/precious/gold/calendar",
+  SI: "/markets/metals/precious/silver/calendar",
+  HG: "/markets/metals/base/copper/calendar"
+});
 
 /** Fallback threshold-multiple edges when a ratio row carries no descriptor tiers. */
 export const RATIO_TIERS = Object.freeze([4, 6, 8, 12]);

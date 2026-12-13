@@ -78,6 +78,29 @@ Paper interest is the contract's open interest. When the report does not carry i
 converted once at the wire. The publication-date invariant applies unchanged: `observed_at` is at or
 after `informed_at`, and neither is derived from `now`.
 
+## Source access
+
+Recon (ticket 08's probe script) established the ground truth, and it is not the obvious one:
+
+- **CME 403s the whole site from this host, per egress IP**, with
+  `{"message": "This IP address is blocked due to suspected web scraping activity…"}`. It is not a
+  UA problem and no cookie or JS fixes it. Every path — including `robots.txt` — answers 403 here.
+- Wayback serves the same artifacts raw through `https://web.archive.org/web/<stamp>id_/<url>`, and
+  the archive is fresh enough to be same-day or next-day. So the transport tries CME directly and
+  falls back to the newest archived snapshot within `COMEX_SNAPSHOT_MAX_AGE_DAYS`, refusing an older
+  one rather than storing a stale row as current.
+- Robots allows both hosts: no CME rule covers `/delivery_reports/`, `/clearing/operations-and-deliveries/`
+  or `/solutions/clearing/`, and `web.archive.org` has no `Crawl-delay`.
+- `.../delivery_reports/MetalsIssuesAndStopsReport.pdf` is one PDF for the exchange day, all metals,
+  fixed-width, with a real text layer (3 FlateDecode streams, no images). Sections carry
+  `EXCHANGE/ CONTRACT / ISSUED / STOPPED / TOTAL`. The filename carries no date.
+- `.../delivery_reports/{Gold,Silver,Copper}_Stocks.xls` are **per-metal binary BIFF** workbooks with a
+  `Report Date` / `Activity Date` header and `Registered` per depository. One binary format means one
+  new dependency (ADR-0013).
+- `https://www.cmegroup.com/markets/metals/precious/gold/calendar` (and the silver and copper
+  equivalents) is the first notice day source: an HTML table, 35 months ahead, with a `First Notice`
+  column.
+
 ## Storage
 
 Two series tables, written before any classification, both rebuildable into signals:
@@ -86,7 +109,15 @@ Two series tables, written before any classification, both rebuildable into sign
 - `delivery_notice(ticker, d, notices, stopped, PRIMARY KEY(ticker, d))`
 
 `first_notice_day` lives on the contract stub (`issuers.contract_first_notice_day`), set from the
-exchange calendar when the month is registered.
+exchange calendar when the month is registered. A contract's stub is created by the calendar
+refresh, not by a notice row, so the delivered months are already known before the window opens.
+
+## Transport
+
+`src/comex.js` owns the two routes and the pacing (one request per second, browser UA, 30s timeout).
+Direct CME first; on 403 or a network fault, the Wayback availability API then the raw snapshot.
+A 404 from CME is a real absence and does not fall back. The route that answered is recorded on the
+inbox note so a run that lived entirely on the archive is visible.
 
 ## Outcomes
 
