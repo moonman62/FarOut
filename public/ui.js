@@ -155,6 +155,32 @@ export function drift(value, direction) {
   return el("span", { class: `drift ${SIDE[direction] ?? ""}` }, fmt.pct(Number(value)));
 }
 
+/* Positioning fields are structural: the two dates read apart, the ratio is its own figure and
+   the source_ref is the attribution. The title and detail already carry the sentence, so this is
+   compact data, never a repeated sentence. */
+
+const isOcc = (signal) => signal.source_id === "occ-options" || signal.source_kind === "occ_options";
+
+function coverText(signal) {
+  const state = signal.days_to_cover_state;
+  if (state === "unavailable" || signal.days_to_cover == null) return "days to cover unavailable";
+  if (state === "sentinel" || Number(signal.days_to_cover) === 999.99) return "days to cover N/A (999.99 sentinel)";
+  return `days to cover ${Number(signal.days_to_cover)}`;
+}
+
+export function positioningMeta(signal) {
+  const ratio = Number(signal.ratio);
+  return el("span", { class: "positioning-meta" },
+    el("span", {}, "published ", signal.publication_date ?? "unknown"),
+    el("span", {}, isOcc(signal) ? "report session " : "settlement ", signal.settlement_date ?? "unknown"),
+    Number.isFinite(ratio) && signal.ratio != null ? el("span", {}, `${ratio}×`) : el("span", { class: "sub" }, "ratio unavailable"),
+    el("span", { class: signal.days_to_cover_state === "unavailable" ? "sub" : null }, coverText(signal)),
+    signal.source_ref
+      ? el("a", { class: "attr", href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
+          signal.source_ref)
+      : el("span", { class: "sub" }, "attribution unavailable"));
+}
+
 /* Labels, figures and bars. */
 
 export function label(text, cls) {

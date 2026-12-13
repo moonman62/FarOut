@@ -343,6 +343,12 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 30px 130px; outline: 0; }
 .wire-meta .fit { color: var(--cobalt); }
 .wire-meta .nonfit { color: var(--ash); }
 .wire-meta .late { color: var(--ember); }
+.wire-meta .positioning-meta, .evidence-meta .positioning-meta { flex-basis: 100%; }
+.positioning-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.positioning-meta .attr { color: var(--cobalt); text-decoration: underline; }
+.source-health { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 10px 0 14px; font: 10.5px var(--mono); color: var(--ash); }
+.source-health .health.failed { color: var(--ember); }
+.source-health .health.ok { color: var(--up); }
 .wire-group { border-left: 1px solid var(--hair); padding-left: 12px; }
 .wire-group .wire-row { padding-left: 0; }
 .wire-row.late-sibling .title { color: var(--ash); }

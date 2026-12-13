@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import {
-  el, mount, fmt, axis, skeletonRows, empty, liveEmpty, detailBlock, acceptanceGroups
+  el, mount, fmt, axis, skeletonRows, empty, liveEmpty, detailBlock, acceptanceGroups, positioningMeta
 } from "../ui.js";
 
 let provSeq = 0;
@@ -17,7 +17,7 @@ export async function renderSignals(ctx) {
   const lensSel = el("select", { class: "select-plain", "aria-label": "Lens" },
     [["", "all lenses"], ...ctx.meta.lenses.map((l) => [l.id, l.label])]
       .map(([v, t]) => el("option", { value: v, selected: state.lens === v }, t)));
-  lensSel.addEventListener("change", () => { state.lens = lensSel.value; state.kind = ""; location.hash = hash(); });
+  lensSel.addEventListener("change", () => { state.lens = lensSel.value; state.kind = ""; loadHealth(); location.hash = hash(); });
 
   const kindSel = el("select", { class: "select-plain", "aria-label": "Signal kind" },
     [["", "all kinds"], ...ctx.meta.kinds.filter((k) => !state.lens || k.lens === state.lens).map((k) => [k.id, k.label])]
@@ -42,6 +42,21 @@ export async function renderSignals(ctx) {
 
   const wire = el("div", {}, skeletonRows(6));
   const more = el("div", { class: "more" });
+  const health = el("div", { class: "source-health", "aria-label": "Positioning source health" });
+
+  async function loadHealth() {
+    if (state.lens !== "positioning") { mount(health); return; }
+    try {
+      const status = await api.ingestStatus();
+      const lines = (status.sources ?? []).filter((source) =>
+        source.source_id === "finra-short" || source.source_id === "occ-options");
+      mount(health, el("span", { class: "sub" }, "source health"),
+        lines.map((source) => el("span", { class: `health ${source.health}` },
+          `${source.label ?? source.source_id} ${source.health}`)));
+    } catch {
+      mount(health, el("span", { class: "sub" }, "source health unavailable"));
+    }
+  }
 
   async function load() {
     const data = await api.signals(state);
@@ -68,9 +83,10 @@ export async function renderSignals(ctx) {
   }
 
   load().catch((err) => mount(wire, empty("Feed failed", err.message)));
+  loadHealth();
   return el("div", {},
     el("div", { class: "filters" }, lensSel, kindSel, dirSel, strengthSel),
-    wire, more);
+    health, wire, more);
 }
 
 function wireRow(signal, { late = false } = {}) {
@@ -110,7 +126,8 @@ function wireRow(signal, { late = false } = {}) {
         signal.amount_low != null || signal.amount_high != null
           ? el("span", { class: "amount" }, fmt.amountBand(signal.amount_low, signal.amount_high))
           : null,
-        late ? el("span", { class: "late" }, "late disclosure") : null),
+        late ? el("span", { class: "late" }, "late disclosure") : null,
+        signal.lens === "positioning" ? positioningMeta(signal) : null),
       toggle),
     axis(signal.lag_days),
     el("div", { class: "ai" }, String(signal.components?.strength ?? signal.strength), el("small", {}, "strength")),

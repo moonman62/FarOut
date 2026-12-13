@@ -22,13 +22,14 @@ if (!CHROME) {
 }
 
 const ROUTES = [
-  "opportunities", "signals", "signals?lens=insiders", "actors", "watchlist", "alerts", "filings",
-  "methodology", "api", "about", "issuer/VST", "actor/fund-halcyon", "actor/pol-raman",
+  "opportunities", "signals", "signals?lens=insiders", "signals?lens=positioning", "actors", "watchlist", "alerts", "filings",
+  "methodology", "api", "about", "issuer/VST", "issuer/WAL", "actor/fund-halcyon", "actor/pol-raman",
   "actor/pol-unresolved", "ledger"
 ];
 const EXPECT = {
   "signals?lens=insiders": ["spouse owner", "committee fit", "non-fit", "late disclosure"],
-  "issuer/VST": ["assertion", "committee fit", "transaction report"],
+  "signals?lens=positioning": ["source health", "FINRA consolidated short interest", "OCC options positioning", "published", "report session", "days to cover"],
+  "issuer/VST": ["assertion", "committee fit", "transaction report", "published", "report session", "days to cover"],
   "actor/pol-raman": ["relationship mix", "Financial Services", "CA"],
   "actor/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"]
 };

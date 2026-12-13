@@ -20,6 +20,14 @@ const mapActor = (r) => ({
   queue_reason: r.queue_reason ?? null, resolved_at: r.resolved_at ?? null
 });
 
+const byPublicDay = "COALESCE(NULLIF(s.publication_date, ''), substr(s.observed_at, 1, 10))";
+
+const daysToCoverState = (row) => {
+  if (row.days_to_cover == null) return "unavailable";
+  if (Number(row.days_to_cover) === 999.99) return "sentinel";
+  return "reported";
+};
+
 const mapSignal = (r) => ({
   id: r.id, external_id: r.external_id, ticker: r.ticker, actor_id: r.actor_id, lens: r.lens,
   kind: r.kind, direction: r.direction, title: r.title, detail: r.detail, strength: r.strength,
@@ -42,6 +50,7 @@ const mapSignal = (r) => ({
   half_life_days: r.half_life_days ?? null, notification_date: r.notification_date ?? null,
   publication_date: r.publication_date ?? null, settlement_date: r.settlement_date ?? null,
   ratio: r.ratio ?? null, days_to_cover: r.days_to_cover ?? null, ratio_tiers: r.ratio_tiers_json ?? null,
+  days_to_cover_state: daysToCoverState(r), attribution: r.source_ref ?? null,
   sector: r.issuer_sector ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
@@ -202,7 +211,7 @@ export function filterSignals(db, { lens, kind, direction, ticker, since, min_st
   if (kind) { where.push("s.kind = ?"); params.push(kind); }
   if (direction) { where.push("s.direction = ?"); params.push(direction); }
   if (ticker) { where.push("s.ticker = ?"); params.push(String(ticker).toUpperCase()); }
-  if (since) { where.push("s.observed_at >= ?"); params.push(since); }
+  if (since) { where.push(`${byPublicDay} >= ?`); params.push(since); }
   if (min_strength) { where.push("s.strength >= ?"); params.push(Number(min_strength)); }
   const sql = `${SIGNAL_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY s.observed_at DESC, s.id DESC LIMIT ? OFFSET ?`;
   return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset)

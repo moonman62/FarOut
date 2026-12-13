@@ -116,7 +116,7 @@ function stories() {
       { actor: "ins-nvda-dir", kind: "open_market_buy", dir: "bullish", strength: 4, daysAgo: 6, lag: 2, crowd: 0.42, detail: "First director purchase since September; executed in two clips after a 9% drawdown.", excerpt: "Acquired 12,400 shares at $171.20. Direct holdings after: 48,900." },
       { actor: "fund-halcyon", kind: "new_position", dir: "bullish", strength: 5, daysAgo: 3, lag: 46, crowd: 0.35, detail: "New 1.2% position disclosed in the Q3 filing; the fund has not held the name before.", excerpt: "Manager reports 2,910,000 shares; prior quarter 0." },
       { actor: null, kind: "risk_factor_removed", dir: "bullish", strength: 3, daysAgo: 9, lag: 2, crowd: 0.55, detail: "The 10-Q drops the licensing-review risk paragraph present in the prior two quarters.", excerpt: "Prior: '…licensing approvals may delay shipments.' Absent this quarter." },
-      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 1, lag: 1, crowd: 0.6, detail: "25-delta call skew flipped positive for the first time in five weeks.", excerpt: "25-delta risk reversal +0.8 vol; prior −0.4." },
+      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 1, lag: 1, crowd: 0.6, ratio: 3.1, detail: "25-delta call skew flipped positive for the first time in five weeks.", excerpt: "25-delta risk reversal +0.8 vol; prior −0.4." },
       { actor: "ins-nvda-cfo", kind: "plan_exit", dir: "bearish", strength: 2, daysAgo: 14, lag: 2, crowd: 0.7, detail: "Scheduled 10b5-1 sale inside an active plan.", excerpt: "Sold 8,000 shares at $182.05 under a March 2026 plan." }
     ] },
     { ticker: "VST", signals: [
@@ -125,14 +125,14 @@ function stories() {
       { actor: "pol-bell", kind: "committee_adjacent_buy", dir: "bullish", strength: 4, daysAgo: 11, lag: 47, crowd: 0.21, accession: "20030001", relationship: "spouse", amount_low: 50_001, amount_high: 100_000, fit: 1, detail: "Energy & Commerce member reports a $50k–$100k spouse purchase; disclosure landed 47 days after the trade.", excerpt: "Spouse purchase, 11 Nov. Filed under a periodic transaction report." },
       { actor: "pol-bell", kind: "late_disclosure", dir: "bullish", strength: 4, daysAgo: 11, lag: 47, crowd: 0.21, accession: "20030001", relationship: "spouse", amount_low: 50_001, amount_high: 100_000, fit: 1, title: "Rep. Marcus Bell files a late disclosure", detail: "Filed 47 days after the statutory due date; the spouse trade itself is 58 days old.", excerpt: "Late PTR covering the 11 Nov spouse purchase." },
       { actor: null, kind: "risk_factor_removed", dir: "bullish", strength: 4, daysAgo: 7, lag: 3, crowd: 0.28, detail: "8-K removes the 'no executed data-center PPA' caveat and adds two named counterparties.", excerpt: "Item 1.01 excerpt: '…two long-dated PPAs executed with investment-grade counterparties.'" },
-      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.31, detail: "Call volume 3.1× the 20-day median, skewing to the January expiry.", excerpt: "Call/put volume 3.1:1; January 150 calls most active." },
+      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.31, ratio: 3.1, detail: "Call volume 3.1× the 20-day median, skewing to the January expiry.", excerpt: "Call/put volume 3.1:1; January 150 calls most active." },
       { actor: "fund-ardent", kind: "position_increase", dir: "bullish", strength: 2, daysAgo: 22, lag: 45, crowd: 0.5, detail: "Momentum fund adds 18% to an existing position.", excerpt: "Manager reports 1.9M shares, up from 1.6M." }
     ] },
     { ticker: "WAL", signals: [
       { actor: "pol-raman", kind: "committee_adjacent_sell", dir: "bearish", strength: 4, daysAgo: 8, lag: 47, crowd: 0.33, accession: "20030002", relationship: "spouse", amount_low: 100_001, amount_high: 250_000, fit: 1, detail: "Financial Services member's spouse sold a $100k–$250k block ahead of the CRE guidance cut.", excerpt: "Spouse sale, 26 Oct. Filed 9 Dec under a periodic transaction report." },
       { actor: "pol-raman", kind: "late_disclosure", dir: "bearish", strength: 4, daysAgo: 8, lag: 47, crowd: 0.33, accession: "20030002", relationship: "spouse", amount_low: 100_001, amount_high: 250_000, fit: 1, title: "Rep. Priya Raman files a late disclosure", detail: "Filed 47 days after the statutory due date; the spouse sale itself is 55 days old.", excerpt: "Late PTR covering the 26 Oct spouse sale." },
       { actor: "pol-unresolved", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 13, lag: 10, crowd: 0.4, accession: "20030004", relationship: "self", amount_low: 1_001, amount_high: 15_000, fit: 1, detail: "Printed filer with no exact official match; the row waits in the identity queue.", excerpt: "Purchase $1k–$15k; printed state NH-01." },
-      { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 4, daysAgo: 5, lag: 15, crowd: 0.4, detail: "Settlement-date short interest up 38% in one cycle; days-to-cover 4.9.", excerpt: "Short interest 9.8M shares, prior 7.1M. Days to cover 4.9." },
+      { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 4, daysAgo: 5, lag: 15, crowd: 0.4, ratio: 1.9, days_to_cover: 4.9, detail: "Settlement-date short interest up 38% in one cycle; days-to-cover 4.9.", excerpt: "Short interest 9.8M shares, prior 7.1M. Days to cover 4.9." },
       { actor: null, kind: "risk_factor_added", dir: "bearish", strength: 4, daysAgo: 12, lag: 2, crowd: 0.46, detail: "10-Q adds a CRE office maturity-wall paragraph and a new sub-limit disclosure.", excerpt: "New risk: '…$1.4B of office CRE maturities in the next four quarters.'" },
       { actor: "ins-wal-cfo", kind: "open_market_buy", dir: "bullish", strength: 2, daysAgo: 17, lag: 2, crowd: 0.58, detail: "Small CFO purchase, the only insider buy this quarter.", excerpt: "Acquired 1,500 shares at $91.20." }
     ] },
@@ -140,27 +140,27 @@ function stories() {
       { actor: "ins-srpt-ceo", kind: "cluster_buy", dir: "bullish", strength: 5, daysAgo: 21, lag: 2, crowd: 0.78, detail: "CEO and two officers buy ahead of the advisory committee date; the stock has since run.", excerpt: "Acquired 40,000 shares at $98.30." },
       { actor: "ins-srpt-cmo", kind: "open_market_buy", dir: "bullish", strength: 4, daysAgo: 20, lag: 2, crowd: 0.8, detail: "CMO adds a first open-market position.", excerpt: "Acquired 7,200 shares at $101.10." },
       { actor: "ins-srpt-dir", kind: "open_market_buy", dir: "bullish", strength: 3, daysAgo: 19, lag: 3, crowd: 0.82, detail: "Director follows; same week, same thesis.", excerpt: "Acquired 3,000 shares at $104.00." },
-      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 16, lag: 1, crowd: 0.85, detail: "Front-month calls still bid, but skew is below the pre-run peak.", excerpt: "Risk reversal +0.5, peaked at +1.6 on day 2 of the run." }
+      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 16, lag: 1, crowd: 0.85, ratio: 2.4, detail: "Front-month calls still bid, but skew is below the pre-run peak.", excerpt: "Risk reversal +0.5, peaked at +1.6 on day 2 of the run." }
     ] },
     { ticker: "FSLR", signals: [
       { actor: null, kind: "risk_factor_added", dir: "bearish", strength: 4, daysAgo: 10, lag: 2, crowd: 0.38, detail: "8-K adds a new tariff-remedy exposure paragraph naming two supplier countries.", excerpt: "New: '…countervailing duties on imported glass substrates may raise unit cost 4–6%.'" },
-      { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 3, daysAgo: 4, lag: 15, crowd: 0.44, detail: "Short interest up 21% and days-to-cover above 6.", excerpt: "Short interest 12.4M shares, prior 10.2M." },
+      { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 3, daysAgo: 4, lag: 15, crowd: 0.44, ratio: 1.05, days_to_cover: 6.2, detail: "Short interest up 21% and days-to-cover above 6.", excerpt: "Short interest 12.4M shares, prior 10.2M." },
       { actor: "ins-fslr-cfo", kind: "open_market_buy", dir: "bullish", strength: 2, daysAgo: 13, lag: 2, crowd: 0.5, detail: "Small CFO buy does not offset the policy read.", excerpt: "Acquired 2,000 shares at $203.50." }
     ] },
     { ticker: "CELH", signals: [
       { actor: "ins-celh-cfo", kind: "plan_exit", dir: "bearish", strength: 4, daysAgo: 12, lag: 2, crowd: 0.55, detail: "CFO sells 60% of direct holdings under a plan adopted in June.", excerpt: "Sold 44,000 shares at $56.10. Direct holdings after: 29,000." },
       { actor: null, kind: "guidance_tone_shift", dir: "bearish", strength: 4, daysAgo: 15, lag: 1, crowd: 0.62, detail: "10-Q swaps 'expect' for 'target' on shelf-space gains and adds a distributor-transition caveat.", excerpt: "Prior: 'we expect to expand shelf space.' Now: 'we target… subject to transition risk.'" },
-      { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 3, daysAgo: 6, lag: 15, crowd: 0.68, detail: "Short interest +27%, but the stock already broke down.", excerpt: "Short interest 31.2M shares, prior 24.6M." }
+      { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 3, daysAgo: 6, lag: 15, crowd: 0.68, ratio: 1.35, days_to_cover: 999.99, detail: "Short interest +27%, but the stock already broke down.", excerpt: "Short interest 31.2M shares, prior 24.6M." }
     ] },
     { ticker: "PWR", signals: [
       { actor: "fund-kestrel", kind: "position_increase", dir: "bullish", strength: 4, daysAgo: 7, lag: 45, crowd: 0.24, detail: "Fund adds 34% to a position that was opened last quarter.", excerpt: "Manager reports 1.05M shares, up from 780k." },
       { actor: null, kind: "segment_disclosure_shift", dir: "bullish", strength: 3, daysAgo: 18, lag: 2, crowd: 0.3, detail: "10-Q splits the transmission segment out of 'electric power' for the first time.", excerpt: "New segment table: Transmission $1.7B, prior combined $2.9B." },
-      { actor: null, kind: "unusual_call_volume", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.26, detail: "December 400 calls trade 4.2× normal with rising open interest.", excerpt: "4,100 contracts, OI +2,300." }
+      { actor: null, kind: "unusual_call_volume", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.26, ratio: 4.2, detail: "December 400 calls trade 4.2× normal with rising open interest.", excerpt: "4,100 contracts, OI +2,300." }
     ] },
     { ticker: "GEV", signals: [
       { actor: "fund-cedar", kind: "new_position", dir: "bullish", strength: 4, daysAgo: 9, lag: 45, crowd: 0.29, detail: "Activist-adjacent fund opens a 0.8% stake; no letter filed yet.", excerpt: "Manager reports 2.1M shares; prior 0." },
       { actor: null, kind: "customer_concentration", dir: "neutral", strength: 3, daysAgo: 16, lag: 2, crowd: 0.35, detail: "Top-customer disclosure rises to 19% of backlog from 13% — growth and concentration at once.", excerpt: "Largest customer 19% of backlog (prior 13%)." },
-      { actor: null, kind: "unusual_call_volume", dir: "bullish", strength: 4, daysAgo: 3, lag: 1, crowd: 0.32, detail: "January 360 calls active at 5.6× median; skew improves.", excerpt: "5.9k contracts, put/call 0.42." }
+      { actor: null, kind: "unusual_call_volume", dir: "bullish", strength: 4, daysAgo: 3, lag: 1, crowd: 0.32, ratio: 5.6, detail: "January 360 calls active at 5.6× median; skew improves.", excerpt: "5.9k contracts, put/call 0.42." }
     ] },
     { ticker: "CEG", signals: [
       { actor: "ins-ceg-dir", kind: "open_market_buy", dir: "bullish", strength: 3, daysAgo: 19, lag: 2, crowd: 0.48, detail: "Director adds after the nuclear PPA announcement sell-the-news dip.", excerpt: "Acquired 1,200 shares at $221.80." },
@@ -177,13 +177,13 @@ function stories() {
     ] },
     { ticker: "META", signals: [
       { actor: "pol-kessler", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 6, lag: 21, crowd: 0.72, accession: "20030005", relationship: "self", amount_low: 15_001, amount_high: 50_000, fit: 1, detail: "Armed Services senator buys; the committee has no jurisdiction over interactive media, so it is a non-fit.", excerpt: "Purchase $15k–$50k, filed 21 days late." },
-      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.75, detail: "Skew improves into the print but positioning is already one-sided.", excerpt: "Risk reversal +0.6 from −0.2." },
+      { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.75, ratio: 2.2, detail: "Skew improves into the print but positioning is already one-sided.", excerpt: "Risk reversal +0.6 from −0.2." },
       { actor: "ins-meta-dir", kind: "open_market_sell", dir: "bearish", strength: 2, daysAgo: 20, lag: 2, crowd: 0.7, detail: "Director trims 8% of holdings.", excerpt: "Sold 5,000 shares at $604.10." }
     ] },
     { ticker: "LULU", signals: [
       { actor: "ins-lulu-cfo", kind: "plan_exit", dir: "bearish", strength: 3, daysAgo: 15, lag: 2, crowd: 0.5, detail: "CFO plan sale at the top of the recent range.", excerpt: "Sold 6,500 shares at $327.40." },
       { actor: null, kind: "mdna_hedge_added", dir: "bearish", strength: 4, daysAgo: 11, lag: 1, crowd: 0.55, detail: "MD&A adds 'promotional intensity' and 'US traffic softness' qualifiers.", excerpt: "New: '…elevated promotional intensity could pressure product margin.'" },
-      { actor: null, kind: "options_skew_bearish", dir: "bearish", strength: 3, daysAgo: 4, lag: 1, crowd: 0.52, detail: "Puts bid at the front expiry; skew −0.9.", excerpt: "Put/call volume 1.7, 25-delta RR −0.9." }
+      { actor: null, kind: "options_skew_bearish", dir: "bearish", strength: 3, daysAgo: 4, lag: 1, crowd: 0.52, ratio: 2.7, detail: "Puts bid at the front expiry; skew −0.9.", excerpt: "Put/call volume 1.7, 25-delta RR −0.9." }
     ] },
     { ticker: "GOOGL", signals: [
       { actor: "fund-northgate", kind: "position_exit", dir: "bearish", strength: 4, daysAgo: 6, lag: 45, crowd: 0.6, detail: "Macro fund exits an index-adjacent sleeve position.", excerpt: "Manager reports 0 shares, prior 1.4M." },
@@ -192,7 +192,7 @@ function stories() {
     ] },
     { ticker: "SOFI", signals: [
       { actor: "pol-calloway", kind: "committee_adjacent_sell", dir: "bearish", strength: 3, daysAgo: 13, lag: 41, crowd: 0.5, detail: "Finance Committee senator's spouse sells after the deposit-cost guidance cut.", excerpt: "Spouse sale $15k–$50k, filed 41 days late." },
-      { actor: null, kind: "options_skew_bearish", dir: "bearish", strength: 3, daysAgo: 3, lag: 1, crowd: 0.62, detail: "Put skew steepens ahead of the deposit update.", excerpt: "25-delta RR −1.1, prior −0.3." },
+      { actor: null, kind: "options_skew_bearish", dir: "bearish", strength: 3, daysAgo: 3, lag: 1, crowd: 0.62, ratio: 3.4, detail: "Put skew steepens ahead of the deposit update.", excerpt: "25-delta RR −1.1, prior −0.3." },
       { actor: "ins-sofi-ceo", kind: "open_market_buy", dir: "bullish", strength: 2, daysAgo: 21, lag: 2, crowd: 0.64, detail: "CEO adds a small block.", excerpt: "Acquired 20,000 shares at $22.90." }
     ] },
     { ticker: "DPZ", signals: [
@@ -211,7 +211,7 @@ function stories() {
     ] },
     { ticker: "OXY", signals: [
       { actor: "ins-oxy-ceo", kind: "open_market_buy", dir: "bullish", strength: 2, daysAgo: 34, lag: 2, crowd: 0.6, detail: "CEO adds after the Permian guidance cut.", excerpt: "Acquired 10,000 shares at $47.80." },
-      { actor: null, kind: "short_interest_drop", dir: "bullish", strength: 2, daysAgo: 9, lag: 15, crowd: 0.58, detail: "Short interest down 9%.", excerpt: "Short interest 28.1M, prior 30.9M." }
+      { actor: null, kind: "short_interest_drop", dir: "bullish", strength: 2, daysAgo: 9, lag: 15, crowd: 0.58, ratio: 1.45, days_to_cover: 3.2, detail: "Short interest down 9%.", excerpt: "Short interest 28.1M, prior 30.9M." }
     ] },
     { ticker: "CAT", signals: [
       { actor: "ins-cat-cfo", kind: "plan_exit", dir: "bearish", strength: 2, daysAgo: 28, lag: 2, crowd: 0.35, detail: "CFO scheduled sale; dealer inventory unchanged.", excerpt: "Sold 9,000 shares at $419.30." }
@@ -235,7 +235,7 @@ function stories() {
       { actor: "ins-amd-ceo", kind: "option_exercise_hold", dir: "neutral", strength: 2, daysAgo: 23, lag: 2, crowd: 0.6, detail: "CEO exercises and holds; no sale.", excerpt: "Exercised 40,000 options at $61.00; no shares sold." }
     ] },
     { ticker: "ON", signals: [
-      { actor: null, kind: "short_interest_drop", dir: "bullish", strength: 2, daysAgo: 15, lag: 15, crowd: 0.3, detail: "Short interest down 14% from a high base.", excerpt: "Short interest 18.2M, prior 21.2M." }
+      { actor: null, kind: "short_interest_drop", dir: "bullish", strength: 2, daysAgo: 15, lag: 15, crowd: 0.3, ratio: 1.7, days_to_cover: 2.4, detail: "Short interest down 14% from a high base.", excerpt: "Short interest 18.2M, prior 21.2M." }
     ] }
   ];
 }
@@ -262,6 +262,11 @@ const sourceFor = (kind, actor) => {
   if (kind === "risk_factor_added" || kind === "risk_factor_removed" || kind === "customer_concentration") return "sec_8k";
   return "sec_10q";
 };
+
+const sourceIdFor = (source) => source === "house" ? "house-ptr"
+  : source === "senate" ? "senate-efd"
+    : source === "finra" ? "finra-short"
+      : source === "options" ? "occ-options" : "sec-form4";
 
 const sourceUrl = (source, issuer, actor) => {
   switch (source) {
@@ -406,6 +411,10 @@ export function seed(db, { now = NOW } = {}) {
         const ref = SOURCES[source].ref.replace("{acc}", acc).replace("{obs}", iso(observed));
         const url = sourceUrl(source, issuer, actor);
         const house = source === "house";
+        const positioning = meta.lens === "positioning";
+        const financial = source === "finra";
+        const publication = iso(observed);
+        const settlement = iso(informed);
         const accession = entry.accession ?? (house ? `2003${String(100 + n).padStart(4, "0")}` : null);
         const signal = {
           external_id: `demo-${issuer.ticker}-${n}`,
@@ -422,19 +431,24 @@ export function seed(db, { now = NOW } = {}) {
           source_kind: SOURCES[source].kind,
           source_ref: ref,
           source_url: url,
-          source_id: source === "house" ? "house-ptr" : source === "senate" ? "senate-efd" : "sec-form4",
-          eligibility_rule: house ? "committee_fit" : null,
-          expected_move: house ? 0.04 : null,
-          lag_kind: house ? "disclosure" : null,
-          strength_model: house ? "band_midpoint" : null,
+          source_id: sourceIdFor(source),
+          eligibility_rule: positioning ? "corroborated_or_high" : house ? "committee_fit" : null,
+          expected_move: positioning ? (financial ? 0.07 : 0.06) : house ? 0.04 : null,
+          lag_kind: positioning ? (financial ? "periodic" : "snapshot") : house ? "disclosure" : null,
+          strength_model: positioning ? "ratio_tiers" : house ? "band_midpoint" : null,
           band_cap: house ? 4 : null,
           band_unknown: house ? 3 : null,
           band_tiers: house ? JSON.stringify(HOUSE_BAND_TIERS) : null,
+          ratio_tiers: positioning ? JSON.stringify([1.5, 2, 3, 5]) : null,
           relationship_discount: house ? 0.8 : null,
-          half_life_days: house ? 14 : null,
+          half_life_days: positioning ? (financial ? 10 : 8) : house ? 14 : null,
           relationship: house ? entry.relationship ?? "self" : null,
           amount_low: entry.amount_low ?? null,
           amount_high: entry.amount_high ?? null,
+          publication_date: positioning ? publication : null,
+          settlement_date: positioning ? settlement : null,
+          ratio: positioning ? entry.ratio ?? 1 : null,
+          days_to_cover: positioning && financial ? entry.days_to_cover ?? null : null,
           accession,
           committee_fit: house ? entry.fit ?? 1 : 0,
           document_type: house ? "PTR" : null,
@@ -452,15 +466,19 @@ export function seed(db, { now = NOW } = {}) {
         db.prepare(`INSERT INTO signals(external_id,ticker,actor_id,lens,kind,direction,title,detail,strength,informed_at,observed_at,
             source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status,source,as_of,
             source_id,eligibility_rule,expected_move,lag_kind,strength_model,band_cap,band_unknown,band_tiers_json,
-            relationship_discount,half_life_days,relationship,amount_low,amount_high,accession,committee_fit,document_type)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+            relationship_discount,half_life_days,relationship,amount_low,amount_high,
+            publication_date,settlement_date,ratio,days_to_cover,ratio_tiers_json,
+            accession,committee_fit,document_type)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
           signal.external_id, signal.ticker, signal.actor_id, signal.lens, signal.kind, signal.direction, signal.title,
           signal.detail, signal.strength, signal.informed_at, signal.observed_at, signal.source_kind, signal.source_ref,
           signal.source_url, signal.excerpt, signal.provenance_quality, signal.crowding, signal.price_at_disclosure,
           signal.cluster_key, signal.status, signal.source, signal.as_of, signal.source_id, signal.eligibility_rule,
           signal.expected_move, signal.lag_kind, signal.strength_model, signal.band_cap, signal.band_unknown,
           signal.band_tiers, signal.relationship_discount, signal.half_life_days, signal.relationship,
-          signal.amount_low, signal.amount_high, signal.accession, signal.committee_fit, signal.document_type
+          signal.amount_low, signal.amount_high, signal.publication_date, signal.settlement_date,
+          signal.ratio, signal.days_to_cover, signal.ratio_tiers,
+          signal.accession, signal.committee_fit, signal.document_type
         );
         } catch (err) {
           console.error("insert failed", signal.external_id, signal.ticker, signal.actor_id,
