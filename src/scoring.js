@@ -1,14 +1,14 @@
 // Pure scoring. No I/O, no clock reads: callers pass `now`.
 //
 // Two methodologies live here. `aix-1` is the authored demo model: strength and crowding arrive
-// on the row and alpha is seeded. The live model (`aix-3`, ADR-0007 + ADR-0008) derives strength
-// and crowding from the filing, shrinks alpha toward a role prior, and reads the source descriptor
-// for the congressional band, half-life and relationship discount. A signal without a usable entry
-// price, without committee fit or on an unresolved filer stays in history but contributes nothing
-// to AIX. Versions never mix in one score.
+// on the row and alpha is seeded. The live model (`aix-4`, ADR-0007, ADR-0008 and ADR-0010) derives
+// strength and crowding from the filing, shrinks alpha toward a role prior, reads the source
+// descriptor for the congressional band, the positioning ratio, half-life and relationship
+// discount. A signal without a usable entry price, without committee fit or on an unresolved filer
+// stays in history but contributes nothing to AIX. Versions never mix in one score.
 
 import {
-  AIX2, AIX2_KINDS, AIX3_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES,
+  AIX2, AIX2_KINDS, AIX4_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES,
   TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, POSITIONING_BOOK_AIX, RATIO_TIERS, committeesForSector
 } from "./config.js";
 import { isBookEligible, isEligible } from "./sources/contract.js";
@@ -44,13 +44,13 @@ export function tradingDaysBetween(a, b) {
   return days;
 }
 
-// The live model is selected by version, never by a source id. `aix-3` is the current live model;
+// The live model is selected by version, never by a source id. `aix-4` is the current live model;
 // the alias keeps older callers that only ask "is this live?" reading the same predicate.
 export const isLiveVersion = (version) => version === LIVE_METHODOLOGY_VERSION;
 export const isAix2 = isLiveVersion;
 
-/** The late kind's own params; every other congressional kind takes the descriptor's. */
-const LIVE_KIND_TABLE = Object.freeze(AIX3_KINDS);
+/** The late kind's own params; every other structural kind takes the descriptor's. */
+const LIVE_KIND_TABLE = Object.freeze(AIX4_KINDS);
 
 export function tierFor(aix) {
   return TIERS.find((t) => aix >= t.min)?.id ?? "ambient";

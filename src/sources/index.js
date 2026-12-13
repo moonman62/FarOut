@@ -5,8 +5,10 @@
 import { registerSource } from "./contract.js";
 import { form4Source } from "./form4.js";
 import { houseSource } from "./house-ptr.js";
+import { occSource } from "./occ.js";
 
 registerSource(form4Source);
 registerSource(houseSource);
+registerSource(occSource);
 
 export { getSource, listSources } from "./contract.js";

@@ -7,7 +7,7 @@ export function register(router) {
     const data = dataMeta(db);
     const q = parseQuery(url);
     const actors = allActorsWithEvidence(db);
-    // One version per response: rows from a live database score under aix-3, demo rows under aix-1,
+    // One version per response: rows from a live database score under aix-4, demo rows under aix-1,
     // and the two are never compared in one ranking.
     const now = new Date();
     let ranked = rankIssuers(issuerSignalGroups(db, { today: now.toISOString().slice(0, 10) }), actors, now, { version: data.methodology_version });

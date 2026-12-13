@@ -4,9 +4,10 @@ A source is a module behind `src/sources/contract.js`. The job, the intake seam 
 contract, never a source id. Adding a source is a descriptor, a discovery function, a parser, a store
 and one `registerSource` call in `src/sources/index.js` — no job edit and no scorer branch.
 
-The two shipped sources are `sec-form4` (EDGAR Form 4/4-A XML) and `house-ptr` (House Clerk periodic
-transaction reports, PDF). `sec-form4` is the reference adapter; the House source is the proof that a
-different format, identity model and cadence need no job change.
+The shipped sources are `sec-form4` (EDGAR Form 4/4-A XML), `house-ptr` (House Clerk periodic
+transaction reports, PDF) and `occ-options` (OCC per-symbol volume and series open interest, JSON).
+`sec-form4` is the reference adapter; the House source is the proof that a different format, identity
+model and cadence need no job change; the OCC source is a no-actor structural snapshot.
 
 ## Module shape
 
@@ -102,12 +103,13 @@ Every field below is validated at registration. A missing or malformed field thr
 | `expected_move` | positive number | default when the kind table has no entry |
 | `cadence` | `daily` \| `weekly` \| `monthly` \| `manual` | the expected poll rhythm |
 | `kinds` | non-empty array | allowlist of `config.KINDS` for the lens |
-| `strength_model` | `value_role` \| `band_midpoint` | how strength is derived |
+| `strength_model` | `value_role` \| `band_midpoint` \| `ratio_tiers` | how strength is derived |
 | `half_life` | positive number | base decay in days when the kind has no entry |
 | `relationship_discount` | 0–1 | posterior-alpha multiplier for a spouse/dependent row |
 | `band_cap` | tier 1–5 | band model only: coarse-band ceiling |
 | `band_unknown` | tier 1–5 | band model only: strength for an unknown band |
 | `band_tiers` | ascending positive numbers | band model only: value-tier edges |
+| `ratio_tiers` | ascending positive numbers | ratio model only: threshold-multiple edges |
 
 The House descriptor, as shipped: `provenance_floor 0.75`, `lag_kind disclosure`,
 `eligibility_rule committee_fit`, `reliability_discount 0.35`, `expected_move 0.04`,
@@ -142,14 +144,16 @@ The nightly run records one `source:<id>` stage with its own status, counts and 
 /api/v1/ingest/status` exposes a `sources[]` array from those stages, and the desk names a failed
 source in the ingest line. A House outage is therefore a House stage failure: EDGAR discovery, its
 cursors and its candidates continue, and the overall run is `partial`, not `failed`, while another
-source remains healthy.
+source remains healthy. An OCC outage is the same shape and never touches the Form 4 or House
+stages.
 
 ## Calibration backfill
 
-The same contract serves the manual twelve-month backfill (`docs/live/backfill.md`). Each source walks
-its own history: `sec-form4` pages submissions per issuer, and `house-ptr` walks the annual disclosure
-indexes and pages inside each year, both paced and resumable at the unfinished unit. Every stored row
-is marked `calibration = 1`, the run writes no cohort or pick, and the forward ledger starts empty.
+The same contract serves the manual twelve-month backfill (`docs/live/backfill.md`). Each source that
+has history walks it: `sec-form4` pages submissions per issuer, and `house-ptr` walks the annual
+disclosure indexes and pages inside each year, both paced and resumable at the unfinished unit.
+`occ-options` has no free history, so it plans no subject in backfill mode. Every stored row is marked
+`calibration = 1`, the run writes no cohort or pick, and the forward ledger starts empty.
 
 The backfill is calibration-only, so its pricing is deliberately frozen: the optional `price` hook
 prices a House document before its store, and the nightly pass skips calibration rows, so it cannot
@@ -158,6 +162,27 @@ that row. A scan, a malformed PDF and an unresolved filer are counted per-row ba
 abort a page. A source-wide index failure leaves that year's progress untouched and other years
 continue. A House outage that outlasts the cursor window is recovered with `pnpm backfill`, not with
 `pnpm ingest:resume`.
+
+## OCC options access policy
+
+- `marketdata.theocc.com` is free, keyless and serves a completed session's report the next business
+  day. The source asks for the prior trading session, not today's, so the nightly desk never races
+  the publication.
+- Three requests per symbol: call volume, put volume and the series list, paced at one per second and
+  retried with exponential backoff on `429`/`5xx`. `volume-query` is CSV; `series-search` is
+  tab-delimited text. Both raw bodies are wrapped in one JSON cache file per symbol and report day,
+  so a rerun spends no request.
+- The raw JSON is cached under `data/occ-cache/<report-date>/<SYMBOL>.json`; the intake seam also
+  writes a hashed raw copy under `data/raw/`. A `404` and a malformed or thin body are typed
+  rejections and the pass continues. A missing spot is not a failure: the observation stores volume
+  and series open interest only.
+- Options are forward-only. The twelve-month backfill plans no OCC subject and stores no
+  calibration option rows.
+- Terms: OCC market data is free to fetch keyless for a local personal desk; the redistribution line
+  and any per-IP throttle were unread behind Cloudflare, so treat the use as personal until confirmed.
+  Attribution: OCC, Market Data Reports (`https://www.theocc.com/market-data/market-data-reports`).
+  The volume and series endpoints are
+  `https://marketdata.theocc.com/volume-query` and `https://marketdata.theocc.com/series-search`.
 
 ## House PTR access policy
 
@@ -181,4 +206,6 @@ fixtures) and the HTTP seam. House fixtures live in `test/fixtures/house/` with 
 state and eligibility branch, each carrying its own price bar; `test/house-fixtures.test.js` drives
 them all offline. `test/house-backfill.test.js` covers the backfill walk, the pre-store `price` hook
 and the explicit unpriced expectation; `test/source-jobs.test.js` proves a fake source runs through
-nightly and backfill with no job edit.
+nightly and backfill with no job edit. OCC fixtures live in `test/fixtures/occ/`; `test/occ-source.test.js`
+covers the paced cache, the typed `not_found`/`malformed_body`/`thin_symbol` failures, the spot
+degradation and the observation upsert, and `pnpm occ:probe [SYMBOL]` is the read-only live check.

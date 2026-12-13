@@ -375,7 +375,7 @@ test("an agent reads the ledger books, cohorts and the pre-registered success re
     assert.equal(empty.status, 200);
     assert.equal(empty.json.source, "live");
     assert.equal(empty.json.demo, false);
-    assert.equal(empty.json.methodology_version, "aix-3");
+    assert.equal(empty.json.methodology_version, "aix-4");
     assert.equal(empty.json.success_read.status, "pending");
     assert.equal(empty.json.success_read.ready, false);
     assert.equal(empty.json.success_read.thresholds.length, 5);

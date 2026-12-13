@@ -1,8 +1,18 @@
 # Scoring model
 
-Two versions exist. **Live mode uses `aix-3`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
+Two versions exist. **Live mode uses `aix-4`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
 
-## AIX-3 (live, current)
+## AIX-4 (live, current)
+
+AIX-4 keeps the AIX-2 insider model and the AIX-3 congressional model and adds the structural positioning lens. A source's descriptor declares `strength_model`, `half_life`, `relationship_discount` and, for the band model, its band cap, unknown base and tier edges, and for the ratio model its threshold edges. Scoring reads those fields off the row; it never branches on a source id. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-4"`.
+
+### Positioning strength
+
+A positioning print arrives without an actor. The options descriptor declares `strength_model: "ratio_tiers"`, half-life 8 days, expected move 7%, provenance floor 0.7 and edges `[4, 6, 8, 12]`. The ratio is the threshold multiple (for volume, against the 20-day median) and each ascending edge it reaches adds a tier, base 1–5; an unknown ratio holds the midpoint 3. The source also declares an 8-day half-life so a week-old options print is history: the options kinds are deliberately absent from the live kind table, so the descriptor is the only source of decay and expected move.
+
+A positioning row is index-eligible alone but reaches a book only through `corroborated_or_high`: a same-direction second lens inside the corroboration window, or AIX ≥ 72. A lone structural print is therefore visible and scored without owning a book slot. The signals themselves are ticket 05's; ticket 04 stores the parsed OCC aggregate and wires this model.
+
+## AIX-3 (live, superseded by AIX-4)
 
 AIX-3 keeps the AIX-2 insider model (derived value strength, inferred crowding, learned alpha, the unpriced gate) and adds descriptor-driven congressional scoring. A source's descriptor declares `strength_model`, `half_life`, `relationship_discount` and, for the band model, its band cap, unknown base and tier edges. Scoring reads those fields off the row; it never branches on a source id. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-3"`.
 

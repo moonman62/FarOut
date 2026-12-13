@@ -72,7 +72,7 @@ test("a fresh live database reports live metadata through the API", async () => 
     assert.equal(meta.json.demo, false);
     assert.equal(meta.json.source, "live");
     assert.equal(meta.json.as_of, null);
-    assert.equal(meta.json.methodology_version, "aix-3");
+    assert.equal(meta.json.methodology_version, "aix-4");
   } finally {
     await stop(server, db);
   }

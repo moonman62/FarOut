@@ -19,9 +19,10 @@ Read this before registering the task, and again after any failed night.
 5. The run is recorded in `ingest_runs`; the health strip and `GET /api/v1/ingest/status` read it.
 
 Wall time is dominated by politeness, not work: roughly one second per issuer and one second per
-priced symbol (universe plus benchmarks), so a ~500-name universe is around 20 minutes. The task
-limit is 27 hours, which leaves room for a wrapper that waits for 23:30 ET from a distant time zone.
-A dry run proves discovery only: it fetches no XML, skips prices and skips the ledger.
+priced symbol (universe plus benchmarks), plus three paced requests per name for the OCC options
+stage, plus the bar fill for a symbol with no cached close, so a ~500-name universe is around an hour. The task limit is 27 hours, which leaves room for
+a wrapper that waits for 23:30 ET from a distant time zone. A dry run proves discovery only: it fetches
+no XML, skips prices and skips the ledger.
 
 ## 2. Go-live checklist
 
@@ -116,6 +117,24 @@ day heals from the same index on the next run.
    explicit history chunks before its store, and marks every row `calibration = 1`. The run creates
    no ledger cohort or pick, and the nightly pass will not later re-price those rows, so treat a
    missing backfill bar as a pending expectation that only a backfill retry clears.
+
+### OCC source outage
+
+The OCC stage is independent of both filing sources. A `404` or a malformed body is one typed symbol
+rejection with its inbox reason, not a stage failure; a transport that keeps failing, or every symbol
+failing, marks `occ-options` `failed` in `sources[]` and leaves `sec-form4` and `house-ptr` alone.
+
+1. Confirm the failing source in the strip or `sources[]`. An OCC failure beside a healthy filing
+   source is not an EDGAR throttle: do not run `pnpm ingest:resume` for it.
+2. Run `pnpm occ:probe` (or `pnpm occ:probe <SYMBOL>`) once by hand. A typed `not_found` or
+   `thin_symbol` for a single name is normal; a run of transport failures points at the host.
+3. The report day is always the prior completed session, so the nightly never depends on today's
+   publication landing. A missed night is recovered on the next run of that same day, or by running
+   `pnpm ingest` again; the raw JSON cache makes that rerun free for the symbols it already fetched.
+4. A missing spot bar is not a failure: the observation stores volume only and ticket 05 sees no
+   spot. Repair the bar with `pnpm prices --day <report-date>` if a later read needs it.
+5. The raw cache lives under `data/occ-cache/<report-date>/`; deleting one file forces that symbol
+   to be fetched again without touching the stored observation.
 
 ## 6. Parser failures and the reject path
 
@@ -255,6 +274,7 @@ on the next run. To run one night by hand without the task: `pnpm ingest`.
 | `pnpm ledger [--json]` | Read the verdict; read-only |
 | `pnpm filings:retry <accession>` | Re-open one rejected filing |
 | `pnpm members:refresh` | Refresh the official member list and committees now |
+| `pnpm occ:probe [SYMBOL]` | Read-only OCC volume + series check for one symbol |
 | `pnpm resolve --actor=<id> --bioguide=<id>` | Promote one queued unresolved filer onto the official member |
 | `pnpm schedule` / `pnpm schedule:show` / `pnpm schedule:unregister` | Manage the task |
 | `pnpm nightly` | Run the wrapper once, no wait (still exits on a closed market) |

@@ -153,7 +153,7 @@ test("an unresolved actor's signal is out of AIX even when it is committee-fit",
       informed_at: "2026-12-01", source: "live", price_usd: 10, value_usd: 20_000,
       eligibility_rule: "committee_fit", committee_fit: 1, provenance_quality: 0.75, source_id: SOURCE
     };
-    const score = scoreSignal(signal, actor, NOW, 10, { version: "aix-3", peers: [signal] });
+    const score = scoreSignal(signal, actor, NOW, 10, { version: "aix-4", peers: [signal] });
     assert.equal(score.inIndex, false);
     assert.equal(score.weight, 0);
     assert.ok(score.reasons.some((reason) => /unresolved/i.test(reason)));

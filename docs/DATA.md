@@ -32,7 +32,7 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 
 - `insiders`: `open_market_buy`, `open_market_sell`, `cluster_buy`, `cluster_sell`, `plan_exit`, `option_exercise_hold`
 - `disclosures`: `risk_factor_added`, `risk_factor_removed`, `guidance_tone_shift`, `customer_concentration`, `segment_disclosure_shift`, `mdna_hedge_added`
-- `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`
+- `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`, `unusual_put_volume`
 
 ## Source classes and quality
 
@@ -42,6 +42,7 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 | `house_stock_act`, `senate_stock_act` | 0.90 | filing portal link |
 | `finra_short_interest` | 0.85 | semi-monthly settlement date |
 | `exchange_options_summary` | 0.80 | daily aggregate |
+| `occ_options` | 0.70 | keyless clearing-house print, no actor |
 | `aggregator` | 0.60 | must link the primary source too |
 | `social` | 0.40 | actor alpha must carry the weight |
 
@@ -117,6 +118,23 @@ A post-acceptance deletion (a 403/404 on an accession discovery offered again, f
 A `4/A` supersedes the filing it restates. Candidates must agree on issuer, period, owner CIK set and `dateOfOriginalSubmission` and share at least one row; every candidate in the chain is retained, marked `superseded` with a `superseded_by` accession, and the amendment points back through `amendment_of`. Rows the amendment does not repeat are withdrawn. Scoring and ledger builds read only rows with `superseded_by` and `withdrawn_at` both null, so an original plus its amendment never sum into extra conviction. A same-owner, same-period `4/A` without a matching row does not supersede, and a brief states how many amended or withdrawn rows are excluded from the index.
 
 House access is personal, non-commercial under 5 U.S.C. app. § 105(c), with the declared contact User-Agent and one index request per run; the boundary and the pacing rule are recorded in `docs/SOURCES.md`.
+
+## OCC options observations
+
+`occ-options` pulls the prior completed session for every active universe symbol after the close:
+call volume, put volume and the per-series call/put open interest, three paced requests behind a raw
+JSON cache keyed by symbol and report day. Volume is summed across account types and exchanges and
+kept beside the per-account breakdown; the series list is kept in full so a later moneyness read has
+its contracts. Spot is the report session's cached close. No signal row is written yet: ticket 05
+classifies the aggregate, so this source currently emits only an inbox row and one
+`occ_observations` row.
+
+`occ_observations` is unique on `(symbol, report_date)` and carries `publication_date`, the volume
+and open-interest totals, `series_json`, `spot`/`spot_source`, the raw path and hash, the source id
+and the calibration flag. A rerun of the same symbol and day updates that row rather than
+duplicating it. A `404`, a malformed body and a symbol with no volume or series are typed inbox
+rejections; a symbol with volume but thin series coverage is stored and leaves `spot` null when no
+bar exists. Options are forward-only and take no part in the calibration backfill.
 
 `GET /api/v1/ingest/status` exposes the last run, the last success, per-source health (`sources[]`), live signal count, run counts, the current errors and the throttle cooldown with its `resume_command`. A source is its own health line, so a House failure is distinguishable from an EDGAR one and a House outage degrades only the House stage. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only. The desk rail shows the same last-run health with a link to the inbox.
 

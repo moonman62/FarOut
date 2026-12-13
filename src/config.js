@@ -1,9 +1,9 @@
 // Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
 import { fileURLToPath } from "node:url";
 
-// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-3 at the DB.
+// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-4 at the DB.
 export const METHODOLOGY_VERSION = "aix-1";
-export const LIVE_METHODOLOGY_VERSION = "aix-3";
+export const LIVE_METHODOLOGY_VERSION = "aix-4";
 
 /** The version a database of `mode` scores under. Never compare scores across versions. */
 export function methodologyFor(mode) {
@@ -54,6 +54,18 @@ export const HOUSE_BACKOFF_MS = 1000;
 export const HOUSE_BACKFILL_PAGE_SIZE = 30;
 // The official member list is a daily snapshot; a stored list younger than this is reused.
 export const MEMBERS_STALE_HOURS = 24;
+
+// OCC options positioning. Two volume sides plus the per-symbol series list are three keyless
+// requests; the source keeps them at one per second and caches the raw JSON by symbol and report
+// day, so a rerun spends no request. The report day is the prior session, because OCC publishes
+// after the close and serves a completed session's file the next business day.
+export const OCC_BASE_URL = "https://marketdata.theocc.com";
+export const OCC_BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FarOut/0.2";
+export const OCC_PACE_MS = 1000;
+export const OCC_RETRIES = 3;
+export const OCC_TIMEOUT_MS = 30_000;
+export const OCC_CACHE_DIR = fileURLToPath(new URL("../data/occ-cache", import.meta.url));
 
 // Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
 // with bounded exponential backoff on 403/429 and 5xx.
@@ -209,13 +221,17 @@ export const AIX2_KINDS = {
 };
 
 /**
- * AIX-3 adds one kind of its own, the late STOCK Act disclosure, and otherwise inherits AIX-2.
- * A congressional source's regular kinds are absent from this table on purpose: its descriptor
- * supplies their half-life and expected move, so no source id has to appear in the scorer.
+ * AIX-1 and AIX-2 are untouched. AIX-3 adds the late STOCK Act disclosure; AIX-4 adds the
+ * positioning lens. A positioning descriptor supplies its own half-life and expected move, so the
+ * options kinds are deliberately absent here and can move without a table edit.
  */
 export const AIX3_KINDS = {
   ...AIX2_KINDS,
   late_disclosure: { halfLife: 14, expected: 0.03 }
+};
+
+export const AIX4_KINDS = {
+  ...AIX3_KINDS
 };
 
 /**

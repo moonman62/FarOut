@@ -7,6 +7,7 @@ Terms are normative. Code must use these names.
 | **Asymmetry** | A state where one party plausibly knows more than the market, or acted on information before it became consensus. |
 | **AIX (Asymmetry Index)** | 0–100 issuer-level score of unexploited informed activity. Formula in `docs/SCORING.md`. Not a price forecast. |
 | **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction or one reported congressional trade row. |
+| **Options observation** | One OCC report for a symbol and session: call and put volume, per-series open interest and the session's spot when a cached bar exists. Stored before any signal classification. |
 | **Source mode** | `live` or `demo`; determines which database served a payload. |
 | **Success read** | The 60-trading-day ledger verdict against pre-registered thresholds. |
 | **Unpriced day** | A ledger date with no usable close; outcomes wait rather than guess. |
@@ -59,4 +60,4 @@ Terms are normative. Code must use these names.
 | **Desk note** | Human-authored note with provenance and confidence, attached to an issuer. |
 | **Watchlist** | Locally tracked issuers; new signals create alerts. |
 | **Adapter** | Module mapping one provider's payloads onto the signal contract. |
-| **Methodology version** | Version string of the scoring formula, included in every score. |
+| **Methodology version** | Version string of the scoring formula, included in every score. Live is `aix-4`; demo stays `aix-1`. |

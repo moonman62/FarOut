@@ -140,12 +140,12 @@ test("status names each source's own health and keeps the House failure off EDGA
   }
 });
 
-test("an empty history lists both registered sources as never run", async () => {
+test("an empty history lists every registered source as never run", async () => {
   const db = liveDb();
   const { server, base } = await serve(db);
   try {
     const res = await status(base);
-    assert.deepEqual(res.json.sources.map((entry) => entry.source_id).sort(), ["house-ptr", "sec-form4"]);
+    assert.deepEqual(res.json.sources.map((entry) => entry.source_id).sort(), ["house-ptr", "occ-options", "sec-form4"]);
     assert.ok(res.json.sources.every((entry) => entry.health === "never"));
   } finally {
     await stop(server, db);

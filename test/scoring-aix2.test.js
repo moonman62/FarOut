@@ -1,4 +1,4 @@
-// aix-3: derived strength, inferred crowding, learned alpha and the unpriced gate.
+// aix-4: derived strength, inferred crowding, learned alpha and the unpriced gate.
 // Fixture signals and a fake price context only; no network, no database.
 
 import { test } from "node:test";
@@ -308,14 +308,14 @@ test("a cluster raises derived strength and conviction for the same evidence", (
   assert.ok(clustered.components.crowding > alone.components.crowding);
 });
 
-test("crowding never raises AIX under aix-3", () => {
+test("crowding never raises AIX under aix-4", () => {
   const calm = scoreIssuer(issuer, [signal()], NOW, 100, one, opts());
   const ran = scoreIssuer(issuer, [signal()], NOW, 130, one, opts());
   assert.ok(ran.components.crowding > calm.components.crowding);
   assert.ok(ran.aix < calm.aix);
 });
 
-test("aix-3 stamps its own version and derives strength while aix-1 keeps the row", () => {
+test("aix-4 stamps its own version and derives strength while aix-1 keeps the row", () => {
   const row = signal({ strength: 5, value_usd: 40_000 });
   const legacy = scoreSignal(row, actor(), NOW, 100, { version: METHODOLOGY_VERSION });
   const live = scoreSignal(row, actor(), NOW, 100, opts());
