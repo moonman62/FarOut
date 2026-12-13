@@ -340,9 +340,12 @@ export const COMEX_USER_AGENT =
 export const COMEX_PACE_MS = 1000;
 export const COMEX_TIMEOUT_MS = 30_000;
 export const COMEX_SNAPSHOT_MAX_AGE_DAYS = 4;
+/** The archive rate-limits by burst far harder than CME does; its own pace is one request per two seconds. */
+export const COMEX_ARCHIVE_PACE_MS = 2000;
+export const COMEX_ARCHIVE_ATTEMPTS = 2;
 export const COMEX_AVAILABILITY_URL = "https://archive.org/wayback/available";
 /** Per-metal stock workbooks, in root order. The filename is the exchange's, never ours. */
-export const COMEX_STOCK_FILES = Object.freeze({ GC: "Gold_Stocks.xls", SI: "Silver_Stocks.xls", HG: "Copper_Stocks.xls" });
+export const COMEX_STOCK_FILES = Object.freeze({ GC: "Gold_Stocks.xls", SI: "Silver_stocks.xls", HG: "Copper_Stocks.xls" });
 export const COMEX_NOTICE_FILE = "MetalsIssuesAndStopsReport.pdf";
 /** FND calendars, one page per metal. */
 export const COMEX_CALENDARS = Object.freeze({

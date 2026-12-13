@@ -120,10 +120,9 @@ export function store(db, record) {
   const document = record.parsed.document;
   const day = document.activity_date;
   const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
-  if (!document.matches_expected) {
-    // A snapshot is fetched by day; one describing another day would stamp the wrong date.
-    throw new Error(`The workbook is as of ${day} but ${String(item.external_id).split("|")[1]} was requested; the cursor was not moved.`);
-  }
+  // A fixed filename can only serve the newest snapshot, which runs a day behind on the archive. The
+  // file keeps its own activity date; the request is a note and the next run rewrites the newer day.
+  const late = document.matches_expected ? "" : ` (requested ${String(item.external_id).split("|")[1]})`;
   const base = rejectionBase(item, record);
 
   upsertContractStub(db, {
@@ -184,7 +183,7 @@ export function store(db, record) {
 
   upsertInboxRow(db, base, "parsed", {
     note: `${metal} as of ${day}: ${document.registered} registered, ${document.withdrawn} withdrawn, `
-      + `${emitted.length} signal(s), via ${route}${document.matches_expected ? "" : ` (requested ${String(item.external_id).split("|")[1]})`}.`,
+      + `${emitted.length} signal(s), via ${route}${late}.`,
     periodOfReport: day
   });
   return { state: "parsed", rejection: null, row_keys: emitted, alert_days: [{ ticker: document.contract, day }] };

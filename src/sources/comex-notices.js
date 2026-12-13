@@ -108,10 +108,12 @@ export async function parse(bytes, item, context = {}) {
 /** Write the tape and one inbox row. Signals are derived later, from these rows. */
 export function store(db, record) {
   const item = record.candidate;
-  const day = String(item.external_id);
+  // The fixed filename serves only the newest report, so a requested day can arrive late. The document
+  // keeps its own date and the request is only a note; the inbox accession stays the requested day.
+  const requested = String(item.external_id);
   const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
   const base = {
-    accession: day,
+    accession: requested,
     cik: null,
     subject: SUBJECT,
     formType: item.form ?? "COMEX-NOTICES",
@@ -126,15 +128,17 @@ export function store(db, record) {
 
   if (!record.parsed?.ok) {
     const why = record.parsed?.rejection ?? { code: "malformed_document", message: "unreadable report" };
-    upsertInboxRow(db, base, "rejected", { rejectReason: `${why.code}: ${why.message}`, periodOfReport: day });
+    upsertInboxRow(db, base, "rejected", { rejectReason: `${why.code}: ${why.message}`, periodOfReport: requested });
     // Thrown, not returned: a rejected day must keep its cursor so the next run retries it.
     throw new Error(`The ${day} notice report was rejected (${why.code}); the cursor was not moved.`);
   }
   const document = record.parsed.document;
+  const day = document.business_date;
+  const late = day === requested ? "" : ` (requested ${requested})`;
 
   if (document.empty) {
     // The inbox has no `skipped` state; an empty publication is a parsed document with an empty note.
-    upsertInboxRow(db, base, "parsed", { note: `no notices published for ${day} (${route}).`, periodOfReport: day });
+    upsertInboxRow(db, base, "parsed", { note: `no notices published for ${day} (${route})${late}.`, periodOfReport: day });
     return { state: "parsed", rejection: null, row_keys: [] };
   }
   if (document.business_date !== day) {
@@ -190,7 +194,7 @@ export function store(db, record) {
   const issued = document.rows.reduce((sum, row) => sum + row.notices, 0);
   upsertInboxRow(db, base, "parsed", {
     note: `${document.rows.length} tracked contract(s), ${issued} notice(s), ${stopped} stopped, ${emitted.length} signal(s), `
-      + `${suppressed} row(s) outside the delivery window${noNoticeDay ? `, ${noNoticeDay} with no first notice day` : ""}, via ${route}`
+      + `${suppressed} row(s) outside the delivery window${noNoticeDay ? `, ${noNoticeDay} with no first notice day` : ""}, via ${route}${late}`
       + `${untracked.length ? `; untracked: ${untracked.join("; ")}` : ""}.`,
     periodOfReport: day
   });

@@ -69,7 +69,7 @@ export function queueBuildSignal({ notices, openInterest }) {
 export function insideDeliveryWindow(day, firstNoticeDay) {
   if (!firstNoticeDay || !day) return false;
   const remaining = daysBetween(day, firstNoticeDay);
-  return Number.isFinite(remaining) && remaining >= 0 && remaining <= FUTURES_DELIVERY_WINDOW_DAYS;
+  return Number.isFinite(remaining) && remaining <= FUTURES_DELIVERY_WINDOW_DAYS;
 }
 
 export { FUTURES_REGISTERED_DRAIN_SESSIONS };

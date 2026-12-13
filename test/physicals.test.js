@@ -50,10 +50,11 @@ test("queue building needs paper interest and a full share of it", () => {
   assert.equal(queueBuildSignal({ notices: 201, openInterest: null }), null);
 });
 
-test("the delivery window is inclusive at thirty days and closed beyond", () => {
+test("the delivery window opens thirty days out and stays open through the month", () => {
   assert.equal(insideDeliveryWindow("2026-11-30", "2026-11-30"), true, "the notice day itself counts");
   assert.equal(insideDeliveryWindow("2026-11-01", "2026-12-01"), true, "30 days out");
   assert.equal(insideDeliveryWindow("2026-10-31", "2026-12-01"), false, "31 days out");
-  assert.equal(insideDeliveryWindow("2026-12-02", "2026-12-01"), false, "a day past");
+  assert.equal(insideDeliveryWindow("2026-12-02", "2026-12-01"), true, "the delivery month stays open");
+  assert.equal(insideDeliveryWindow("2026-12-30", "2026-12-01"), true, "later in the delivery month still counts");
   assert.equal(insideDeliveryWindow("2026-11-30", null), false, "no first notice day, no window");
 });

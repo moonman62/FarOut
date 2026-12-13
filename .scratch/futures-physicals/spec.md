@@ -67,7 +67,7 @@ Thresholds are named `config.js` constants. Strength uses `ratio_tiers` against 
 multiple (`[1, 1.5, 2, 3, 4]` → strength 1–5).
 
 `registered_cover_low` and `registered_withdrawal_surge` are ungated and tagged `anticipatory = 1`;
-`notice_unstopped` and `notice_queue_build` fire only inside the 30 days before first notice day.
+`notice_unstopped` and `notice_queue_build` fire only from 30 days before first notice day through the delivery month.
 
 Paper interest is the contract's open interest. When the report does not carry it, cover is
 `unavailable` — a named state, never zero.

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  FUTURES_CANCEL_SHARE, FUTURES_COVER_LOW_DAYS, FUTURES_DELIVERY_WINDOW_DAYS, FUTURES_QUEUE_BUILD_SHARE,
+  COMEX_STOCK_FILES, FUTURES_CANCEL_SHARE, FUTURES_COVER_LOW_DAYS, FUTURES_DELIVERY_WINDOW_DAYS, FUTURES_QUEUE_BUILD_SHARE,
   FUTURES_RATIO_TIERS, FUTURES_REGISTERED_DRAIN_RATIO, FUTURES_UNSTOPPED_SHARE, KINDS, LENSES
 } from "../src/config.js";
 import { openDb } from "../src/db.js";
@@ -96,4 +96,8 @@ test("a contract signal never enters an issuer's components", () => {
   } finally {
     db.close();
   }
+});
+
+test("the stock filenames are the exchange's exact case, which the archive is case-sensitive about", () => {
+  assert.deepEqual({ ...COMEX_STOCK_FILES }, { GC: "Gold_Stocks.xls", SI: "Silver_stocks.xls", HG: "Copper_Stocks.xls" });
 });

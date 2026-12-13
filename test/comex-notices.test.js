@@ -99,12 +99,15 @@ test("a published day with no deliveries is skipped, and a rerun overwrites rath
   }
 });
 
-test("a report dated differently from the candidate throws so the cursor holds", () => {
+test("a late report keeps its own date and notes the day that was asked for", () => {
   const db = openDb(":memory:", { mode: "live" });
   try {
-    const parsed = { ok: true, document: { business_date: DAY, rows: [], untracked: [] } };
-    assert.throws(() => store(db, record(db, parsed, { external_id: "2026-12-10" })), /dated 2026-12-11/);
-    assert.equal(inboxState(db, DAY, descriptor.id), null);
+    const parsed = { ok: true, document: { business_date: DAY, rows: [{ contract: "GCZ26", root: "GC", month: "Z26", notices: 1, stopped: 1 }], untracked: [] } };
+    store(db, record(db, parsed, { external_id: "2026-12-10" }));
+    assert.deepEqual(deliveryNotice(db, "GCZ26", DAY), { notices: 1, stopped: 1 }, "stored under the document date");
+    assert.ok(inboxState(db, "2026-12-10", descriptor.id), "the accession stays the requested day");
+    const note = db.prepare("SELECT note FROM filings_inbox WHERE accession = ? AND source_id = ?").get("2026-12-10", descriptor.id).note;
+    assert.match(note, /requested 2026-12-10/);
   } finally {
     db.close();
   }
