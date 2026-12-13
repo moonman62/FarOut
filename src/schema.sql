@@ -105,6 +105,13 @@ CREATE TABLE IF NOT EXISTS signals (
   band_tiers_json TEXT,
   relationship_discount REAL,
   half_life_days REAL,
+  -- Structural positioning facts: the print's publication and settlement dates, the threshold
+  -- multiple and the days-to-cover state. No actor is required for any of them.
+  publication_date TEXT,
+  settlement_date TEXT,
+  ratio REAL,
+  days_to_cover REAL,
+  ratio_tiers_json TEXT,
   notification_date TEXT,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,

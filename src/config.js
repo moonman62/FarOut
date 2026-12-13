@@ -133,7 +133,8 @@ export const KINDS = {
   short_interest_drop:   { lens: "positioning", halfLife: 10, expected: 0.07, label: "Short covering" },
   options_skew_bearish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bearish skew flip" },
   options_skew_bullish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bullish skew flip" },
-  unusual_call_volume:   { lens: "positioning", halfLife: 7,  expected: 0.08, label: "Unusual call volume" }
+  unusual_call_volume:   { lens: "positioning", halfLife: 7,  expected: 0.08, label: "Unusual call volume" },
+  unusual_put_volume:    { lens: "positioning", halfLife: 7,  expected: 0.07, label: "Unusual put volume" }
 };
 
 export const DIRECTIONS = ["bullish", "bearish", "neutral"];
@@ -261,6 +262,12 @@ export const SECTOR_COMMITTEES = Object.freeze({
 export function committeesForSector(sector) {
   return SECTOR_COMMITTEES[String(sector ?? "").trim().toLowerCase()] ?? [];
 }
+
+/** A structural positioning print needs a same-direction second lens or this AIX to reach a book. */
+export const POSITIONING_BOOK_AIX = 72;
+
+/** Fallback threshold-multiple edges when a ratio row carries no descriptor tiers. */
+export const RATIO_TIERS = Object.freeze([4, 6, 8, 12]);
 
 export const CORROBORATION_WINDOW_DAYS = 45;
 export const MAX_INDEX_AGE_HALFLIVES = 3;
