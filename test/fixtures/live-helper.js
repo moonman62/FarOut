@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, unlinkSync } from "node:fs";
 import { openDb } from "../../src/db.js";
 import { createApp } from "../../src/server.js";
+import { form4Source } from "../../src/sources/form4.js";
 import { loadOrCreateKey, currentKey } from "../../src/auth.js";
 
 export const OPEN = new Date("2026-12-10T22:00:00Z"); // Thursday, 17:00 in New York
@@ -138,7 +139,7 @@ export function liveDb({ watch = ["ACME"], universe = [[ACME, "ACME"]] } = {}) {
   return db;
 }
 
-export const baseOptions = (transport, over = {}) => ({ transport, now: OPEN, rawDir: null, ...over });
+export const baseOptions = (transport, over = {}) => ({ transport, sources: [form4Source], now: OPEN, rawDir: null, ...over });
 
 /** An authenticated loopback client bound to one in-memory database. */
 export async function serve(db) {

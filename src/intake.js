@@ -76,7 +76,7 @@ export async function intakeCandidate(context, candidate) {
 
   const accession = String(candidate.external_id);
   const fields = source.descriptor;
-  const known = inboxState(db, accession);
+  const known = inboxState(db, accession, fields.id);
   if (!refetchKnown && !REFETCHABLE.has(known)) return { outcome: "skipped", accession };
   if (dryRun) return { outcome: "dry", accession };
 
@@ -94,7 +94,8 @@ export async function intakeCandidate(context, candidate) {
       const record = source.recordDeleted ?? recordDeletedFiling;
       transaction(db, () => record(db, {
         accession,
-        cik: candidate.issuer?.cik ?? null,
+        cik: candidate.issuer?.cik ?? candidate.cik ?? null,
+        subject: candidate.subject ?? null,
         ticker: candidate.issuer?.ticker ?? null,
         formType: candidate.form ?? null,
         filedAt: candidate.acceptedAt ?? null,

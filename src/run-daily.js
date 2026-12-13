@@ -62,12 +62,13 @@ function reportBase(runId, dryRun) {
  *
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{transport: {submissions:Function, fetchAccession:Function, companyIndex?:Function,
- *          dailyIndexJson?:Function}, sources?: object[], now?: Date, dryRun?: boolean, trigger?: string,
- *          rawDir?: string|null, log?: Function, staleMinutes?: number, resume?: boolean,
- *          prune?: Function}} options
+ *          dailyIndexJson?:Function}, transports?: Record<string, object>, sources?: object[],
+ *          now?: Date, dryRun?: boolean, trigger?: string, rawDir?: string|null, log?: Function,
+ *          staleMinutes?: number, resume?: boolean, prune?: Function}} options
  */
 export async function runDaily(db, {
   transport,
+  transports = {},
   sources = listSources(),
   prices = null,
   now = new Date(),
@@ -179,7 +180,9 @@ export async function runDaily(db, {
    * discovery, `error` stops the subject, everything else continues.
    */
   const ingestCandidate = async (source, candidate, stageName = "issuer") => {
-    const result = await intakeCandidate({ db, source, transport, at, rawDir, runId, dryRun }, candidate);
+    const result = await intakeCandidate({
+      db, source, transport: transports[source.descriptor.id] ?? transport, at, rawDir, runId, dryRun
+    }, candidate);
     const entry = countOutcome(report, result);
     if (entry.kind === "dry") {
       report.would_fetch.push({
@@ -214,7 +217,8 @@ export async function runDaily(db, {
     }
     const sourceId = source.descriptor.id;
     const discovered = await stage("discovery", () => source.discover({
-      transport,
+      db,
+      transport: transports[sourceId] ?? transport,
       members: universe,
       cursorFor: (subject) => sourceCursor(db, sourceId, subject),
       now,

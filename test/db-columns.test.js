@@ -23,9 +23,10 @@ test("an older database gains the amendment and withdrawal columns on open", () 
     first.exec("ALTER TABLE filings_inbox DROP COLUMN raw_sha256");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN original_submission_date");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN deleted_at");
-    first.exec("ALTER TABLE filings_inbox DROP COLUMN source_id");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN provenance_floor");
-    // The old inbox CHECK refused `needs_ocr`; rebuild it the way an older build left it.
+    first.exec("ALTER TABLE filings_inbox DROP COLUMN subject");
+    // The old inbox CHECK refused `needs_ocr`, keyed on accession alone and demanded a CIK;
+    // rebuild it the way an older build left it. (`source_id` is left for the rebuild to drop.)
     first.exec("ALTER TABLE filings_inbox RENAME TO filings_inbox_old");
     first.exec(`CREATE TABLE filings_inbox (
       id INTEGER PRIMARY KEY AUTOINCREMENT, accession TEXT NOT NULL UNIQUE, cik TEXT NOT NULL,
