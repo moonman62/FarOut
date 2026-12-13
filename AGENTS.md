@@ -9,6 +9,7 @@ FAROUT_MODE=demo pnpm start
 pnpm check        # syntax + full suite; the pre-commit hook runs it
 pnpm smoke
 pnpm ui:probe     # headless routes, both themes and widths, screenshots
+pnpm doctor       # read-only go-live checks: aliases, float coverage, dates
 pnpm members:probe # read-only check of the live member list
 pnpm house:probe  # read-only index + one PTR parse
 pnpm finra:probe  # read-only FINRA cycle fetch and hash
@@ -58,6 +59,7 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 ## Local rules
 
 - Bind loopback. Never log the API key.
+- Run `pnpm doctor` before a go-live change; an unknown input must be surfaced, not skipped silently.
 - Keep the demo disclaimer in `meta`, footer and briefs.
 - `pnpm check` must pass before commit. Enable the hook once per clone: `git config core.hooksPath .githooks`.
 
@@ -74,6 +76,7 @@ Five canonical roles. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Single-context. Glossary at `GLOSSARY.md`, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
 
 
 

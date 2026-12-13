@@ -25,10 +25,15 @@ Read during review, not implementation.
 - A new hook needs a caller test. A new refetch or replay path needs an idempotency test.
 - A ticket's status and checkboxes move in the commit that lands the work.
 
+## Unknowns
+
+- An unknown input must surface in components or copy. A gate that silently skips on missing data is a defect.
+
 ## External data
 
 - External shapes are fixtures: capture one real sample before trusting a parser, and keep a read-only probe (`members:probe`, `house:probe`).
 - Encoding is checkable: no BOM, no double-encoded punctuation.
+
 
 
 
