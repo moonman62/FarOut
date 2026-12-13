@@ -29,6 +29,7 @@ registerEligibilityRule("committee_fit", (signal) => signal.committee_fit === 1 
 
 export const descriptor = {
   id: "house-ptr",
+  label: "House Clerk PTR",
   lens: "insiders",
   // An official, signed filing — but self-reported, range-bounded and meaningless without identity.
   provenance_floor: 0.75,

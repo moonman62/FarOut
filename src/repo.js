@@ -1125,6 +1125,25 @@ export function recentIngestErrors(db, limit = 5) {  return db.prepare(`
     ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 50));
 }
 
+/**
+ * The recent runs with their stage map, for per-source health. A source's health is read back from
+ * its own `source:<id>` stage, so the status payload can separate an EDGAR failure from a House one
+ * without a second run table.
+ */
+export function recentRunStages(db, limit = 100) {
+  return db.prepare(`
+    SELECT id, started_at, finished_at, status, error, stages_json FROM ingest_runs
+    WHERE COALESCE(dry_run, 0) = 0 ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 200))
+    .map((row) => ({
+      id: row.id,
+      started_at: row.started_at,
+      finished_at: row.finished_at,
+      status: row.status,
+      error: row.error,
+      stages: parseStages(row.stages_json)
+    }));
+}
+
 export function ingestRunCounts(db) {
   const counts = { running: 0, ok: 0, partial: 0, failed: 0, skipped: 0 };
   for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM ingest_runs GROUP BY status").all()) {

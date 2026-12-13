@@ -53,6 +53,7 @@ function reportBase(runId, dryRun) {
     resume_command: null,
     retention_error: null,
     stages: {},
+    sources: {},
     would_fetch: [],
     errors: []
   };
@@ -184,7 +185,7 @@ export async function runDaily(db, {
     const result = await intakeCandidate({
       db, source, transport: transports[source.descriptor.id] ?? transport, at, rawDir, runId, dryRun
     }, candidate);
-    const entry = countOutcome(report, result);
+    const entry = { ...countOutcome(report, result), result };
     if (entry.kind === "dry") {
       report.would_fetch.push({
         cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
@@ -207,17 +208,33 @@ export async function runDaily(db, {
     return entry;
   };
 
-  // Each source owns its own discovery and cursor subject; the job never names one.
+  // Each source owns its own discovery and cursor subject; the job never names one. Health is kept
+  // per source, so a House outage leaves the EDGAR stage and its candidates untouched.
   discovery: for (const registered of sources) {
     let source;
     try {
       source = validateSource(registered);
     } catch (err) {
-      report.errors.push({ stage: "discovery", message: err.message });
+      report.errors.push({ stage: "discovery", source: registered?.descriptor?.id ?? null, message: err.message });
       continue;
     }
     const sourceId = source.descriptor.id;
-    const discovered = await stage("discovery", () => source.discover({
+    const sourceReport = report.sources[sourceId] = {
+      source_id: sourceId,
+      label: source.descriptor.label ?? sourceId,
+      status: "running",
+      polled: 0,
+      subjects: 0,
+      subject_errors: 0,
+      fetched: 0,
+      stored: 0,
+      rejects: 0,
+      needs_ocr: 0,
+      deletions: 0,
+      throttled: false,
+      error: null
+    };
+    const discovered = await stage(`source:${sourceId}`, () => source.discover({
       db,
       transport: transports[sourceId] ?? transport,
       members: universe,
@@ -225,15 +242,26 @@ export async function runDaily(db, {
       now,
       mode: "nightly"
     }));
-    if (!discovered.ok) continue;
+    if (!discovered.ok) {
+      sourceReport.status = "failed";
+      sourceReport.error = discovered.error?.message ?? "Discovery failed.";
+      Object.assign(report.stages[`source:${sourceId}`], {
+        status: "failed", error: sourceReport.error, polled: 0
+      });
+      continue;
+    }
 
     const plan = discovered.value;
+    sourceReport.polled += plan.polled;
     report.issuers_polled += plan.polled;
 
     subjects: for (const subject of plan.subjects) {
+      sourceReport.subjects += 1;
       if (subject.error) {
+        sourceReport.subject_errors += 1;
         report.errors.push({
-          stage: subject.error.stage ?? "issuer", cik: subject.error.cik ?? subject.subject,
+          stage: subject.error.stage ?? "issuer", source: sourceId,
+          cik: subject.error.cik ?? subject.subject,
           ticker: subject.issuer?.ticker ?? null, message: subject.error.message
         });
         if (subject.error.throttled) { markThrottled(); break discovery; }
@@ -242,24 +270,59 @@ export async function runDaily(db, {
       for (const group of subject.groups) {
         for (const candidate of group.candidates) {
           const entry = await ingestCandidate(source, candidate);
-          if (entry.kind === "throttled") { markThrottled(); break discovery; }
-          if (entry.kind === "error") continue subjects;
+          sourceReport.fetched += entry.fetched ?? 0;
+          sourceReport.stored += entry.result?.row_keys?.length ?? 0;
+          sourceReport.rejects += entry.rejects ?? 0;
+          sourceReport.needs_ocr += entry.needsOcr ?? 0;
+          sourceReport.deletions += entry.deletions ?? 0;
+          if (entry.kind === "throttled") { sourceReport.throttled = true; markThrottled(); break discovery; }
+          if (entry.kind === "error") { sourceReport.subject_errors += 1; continue subjects; }
         }
       }
     }
 
     // A source's day-level safety net (EDGAR's company index) follows its member discovery.
     for (const extra of plan.extra ?? []) {
-      if (extra.error) report.errors.push({ stage: extra.error.stage ?? "index", message: extra.error.message });
+      if (extra.error) {
+        sourceReport.subject_errors += 1;
+        report.errors.push({ stage: extra.error.stage ?? "index", source: sourceId, message: extra.error.message });
+      }
       for (const candidate of extra.candidates ?? []) {
         const entry = await ingestCandidate(source, candidate, extra.error?.stage ?? "index");
-        if (entry.kind === "throttled") { markThrottled(); break discovery; }
+        sourceReport.fetched += entry.fetched ?? 0;
+        sourceReport.stored += entry.result?.row_keys?.length ?? 0;
+        sourceReport.rejects += entry.rejects ?? 0;
+        sourceReport.needs_ocr += entry.needsOcr ?? 0;
+        sourceReport.deletions += entry.deletions ?? 0;
+        if (entry.kind === "throttled") { sourceReport.throttled = true; markThrottled(); break discovery; }
       }
     }
+
+    sourceReport.status = sourceReport.throttled
+      || (sourceReport.subjects && sourceReport.subject_errors === sourceReport.subjects)
+      ? "failed"
+      : "ok";
+    if (sourceReport.status === "failed" && !sourceReport.error) {
+      sourceReport.error = sourceReport.throttled
+        ? "Throttled by EDGAR during this source."
+        : `${sourceReport.subject_errors} of ${sourceReport.subjects} subject(s) failed.`;
+    }
+    Object.assign(report.stages[`source:${sourceId}`], {
+      status: sourceReport.status,
+      polled: sourceReport.polled,
+      fetched: sourceReport.fetched,
+      stored: sourceReport.stored,
+      rejects: sourceReport.rejects,
+      needs_ocr: sourceReport.needs_ocr,
+      deletions: sourceReport.deletions,
+      error: sourceReport.error
+    });
   }
 
   report.fetch_planned = report.would_fetch.length;
-  report.stages.discovery = { stage: "discovery", status: report.throttled ? "failed" : "ok" };
+  const sourceStates = Object.values(report.sources);
+  const allSourcesFailed = sourceStates.length > 0 && sourceStates.every((state) => state.status === "failed");
+  report.stages.discovery = { stage: "discovery", status: report.throttled || allSourcesFailed ? "failed" : "ok" };
 
   // The ledger runs after discovery so a filing accepted tonight is in tonight's snapshot, and
   // after the price stage so the day's closes exist. Its entry fills always use the *next* close,
@@ -302,17 +365,18 @@ export async function runDaily(db, {
   const issuerErrors = report.errors.filter((error) => error.stage === "issuer").length;
   const stageErrors = report.errors.filter((error) => error.stage !== "issuer").length;
   const failed = issuerErrors > 0 && issuerErrors === report.issuers_polled;
+  const failedSources = sourceStates.filter((state) => state.status === "failed").length;
   const detail = report.errors
-    .map((e) => `${e.ticker ?? "issuer"} (${e.cik ?? e.stage}): ${e.message}`)
+    .map((e) => `${e.source ?? e.ticker ?? "issuer"} (${e.cik ?? e.stage}): ${e.message}`)
     .join("; ");
   const errorText = report.throttled
     ? `Throttled by EDGAR. ${detail ? `${detail}. ` : ""}Resume after the cooldown with: ${INGEST_RESUME_COMMAND}`
     : detail || null;
-  const status = report.throttled
+  const status = report.throttled || (failedSources && failedSources === sourceStates.length)
     ? "failed"
-    : stageErrors
+    : failedSources || stageErrors
       ? "partial"
-      : issuerErrors ? (failed ? "failed" : "partial") : "ok";
+      : failed ? "failed" : issuerErrors ? "partial" : "ok";
   log(
     dryRun
       ? `Dry run: ${report.fetch_planned} filing(s) would be fetched and stored across ${report.issuers_polled} issuer(s).`

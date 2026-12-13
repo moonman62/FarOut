@@ -10,6 +10,7 @@
 //
 // Descriptor fields:
 //   id                  stable kebab-case source id, unique in the registry
+//   label               optional short human label for health and the desk (defaults to the id)
 //   lens                one of config.LENSES; every allowed kind must share it
 //   provenance_floor    0–1 minimum provenance quality of the artifact class
 //   lag_kind            filing | disclosure | periodic | snapshot — how lag is produced
@@ -89,6 +90,9 @@ export function validateDescriptor(descriptor) {
     if (!(field in descriptor)) fail(field, "is missing");
   }
   if (typeof descriptor.id !== "string" || !ID.test(descriptor.id)) fail("id", "must be kebab-case");
+  if ("label" in descriptor && (typeof descriptor.label !== "string" || !descriptor.label.trim())) {
+    fail("label", "must be a non-empty string");
+  }
   if (!(descriptor.lens in LENSES)) fail("lens", `must be one of ${Object.keys(LENSES).join(", ")}`);
   if (!ratio(descriptor.provenance_floor)) fail("provenance_floor", "must be a number from 0 to 1");
   if (!LAG_KINDS.includes(descriptor.lag_kind)) fail("lag_kind", `must be one of ${LAG_KINDS.join(", ")}`);

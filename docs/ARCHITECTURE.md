@@ -2,7 +2,7 @@
 
 ## Shape
 
-Single Node.js process, zero runtime dependencies, SQLite via the built-in `node:sqlite`.
+Single Node.js process, one pinned runtime dependency (`pdfjs-dist`, isolated behind the document-text seam), SQLite via the built-in `node:sqlite`.
 
 ```
 browser (vanilla ESM SPA) ─┐
@@ -25,6 +25,7 @@ AI agent (JSON + API key) ─┘
 - `src/sources/form4.js` — the EDGAR Form 4 adapter: submissions and company-index discovery, raw XML fetch, parser dispatch, store.
 - `src/sources/house-ptr.js` — the House Clerk PTR adapter: one index read per run, `P` rows past the DocID cursor, re-resolving every printed filer at store time. It registers `committee_fit` at import.
 - `src/sources/index.js` — the one registration point for sources; jobs list it.
+- `src/document-text.js` — the PDF text seam over `pdfjs-dist`: positioned text items, typed errors for an encrypted or malformed document, and no text for a scan. The only runtime package lives here.
 - `src/house.js` — House Clerk domain: index and member-list URLs and parsing, the paced transport, the per-Document PDF URL.
 - `src/members.js` — the official member list and committees, refreshed at most daily or on demand.
 - `src/identity.js` — exact official-list filer matching, the unresolved actor and inbox identity queue, and manual promotion.
@@ -40,9 +41,9 @@ AI agent (JSON + API key) ─┘
 - `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
 - `src/company-index.js` — pure parsing of the daily company index and its JSON fallback; the post-submissions safety net.
-- `src/run-daily.js` — the single-flight ingest job: cheap exit, per-source discovery, store, cursor, run record.
+- `src/run-daily.js` — the single-flight ingest job: cheap exit, one `source:<id>` stage per source, store, cursor, run record.
 - `src/ingest.js` — the `pnpm ingest` entry: option parsing, contact check, transport wiring, dry run, resume and exit code.
-- `src/ingest-status.js` — health payload: health, last run, last success, last bad night, counts, current errors.
+- `src/ingest-status.js` — health payload: overall health, per-source health, last run, last success, last bad night, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
 - `src/retention.js` — raw-XML retention: prunes past 90 days unless an open cohort or pick still cites the document.
@@ -93,6 +94,7 @@ Calibration backfill flow (ticket 11): `every resolved universe row, delisted in
 - Weekend or exchange holiday → the run records a `skipped` row and returns before any transport call.
 - No resolved universe → the run skips and points at `pnpm universe`; it does not guess CIKs.
 - An issuer fetch fails → the run is `partial` or `failed`, the error is on the run and the status payload, and that issuer's cursor stays put for the next run.
+- A source discovery fails → only that source's stage is `failed`; other sources still discover and store, the run is `partial`, and the failed source's cursors stay put. Every source failing discovery makes the run `failed`.
 - Existing DB without live columns → additive migration runs on open; fixture semantics are unchanged.
 - Yahoo bar absent or throttled → the day is recorded in `price_unpriced_days`, shown in the desk meta and never filled with an older close; a same-day rerun reuses the cache.
 - Corrupt key file → regenerated with a warning; existing agent clients must re-read the key.
