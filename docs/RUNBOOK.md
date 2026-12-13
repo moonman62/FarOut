@@ -160,6 +160,22 @@ failing, marks `occ-options` `failed` in `sources[]` and leaves `sec-form4` and 
 5. The raw cache lives under `data/occ-cache/<report-date>/`; deleting one file forces that symbol
    to be fetched again without touching the stored observation.
 
+### COMEX physical source outage
+
+The two futures sources read CME's own delivery reports. CME blocks whole egress IPs with a 403 and a
+JSON apology — including `robots.txt` — so the transport tries the live host and falls back to the
+Wayback copy, refusing a snapshot older than four days rather than storing it as today's metal.
+
+1. Confirm the failing source in the strip or `sources[]`. A block is a `503` on the document, so it
+   fails only that source and holds its cursor; a `404` is a real absence for that day.
+2. Run `pnpm comex:probe` once by hand. It is read-only, writes nothing, and prints which route
+   answered (`cme` or `archive`). Everything on `archive` means the egress IP is blocked.
+3. A stale-snapshot refusal reads `no archive snapshot ... newer than 4 days`. Nothing to repair: the
+   next run retries. Do not hand-copy an old workbook in as current.
+4. Everything on `cme` after being blocked means the block lifted. No action either way.
+5. The report day is always a completed session; a missed night is caught up in order on the next run
+   within the ten-day cap.
+
 ## 6. Parser failures and the reject path
 
 A rejection is not a crash: the accession stays in the inbox with a stable reason and the run

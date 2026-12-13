@@ -51,7 +51,7 @@ test("a contract stub and an issuer stub can share the table without colliding",
     const before = listIssuers(db, { subjectClass: "issuer", limit: 100 }).length;
     upsertIssuerStub(db, { ticker: "ZZTEST", name: "Stub Co", cik: "" });
     upsertContractStub(db, { ticker: "SIZ26", name: "Silver December 2026", root: "SI", month: "Z26" });
-    assert.equal(listIssuers(db, { subjectClass: "contract", limit: 100 }).length, 1);
+    assert.equal(listIssuers(db, { subjectClass: "contract", limit: 100 }).length, 4, "the three seeded contracts plus this one");
     assert.equal(listIssuers(db, { subjectClass: "issuer", limit: 100 }).length, before + 1);
   } finally {
     db.close();

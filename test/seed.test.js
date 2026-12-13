@@ -22,7 +22,8 @@ test("seed is deterministic", () => {
 
 test("seed produces the promised universe shape", () => {
   const db = fresh();
-  assert.equal(db.prepare("SELECT COUNT(*) n FROM issuers").get().n, 26);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM issuers WHERE subject_class = 'issuer'").get().n, 26);
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM issuers WHERE subject_class = 'contract'").get().n, 3);
   assert.ok(db.prepare("SELECT COUNT(*) n FROM signals").get().n >= 60);
   assert.ok(db.prepare("SELECT COUNT(*) n FROM actors").get().n >= 40);
   db.close();
@@ -56,9 +57,9 @@ test("every lens and at least three corroborated clusters exist", () => {
   db.close();
 });
 
-test("prices are positive, history is present and 5-day price matches history", () => {
+test("issuer prices are positive, history is present and 5-day price matches history", () => {
   const db = fresh();
-  for (const i of db.prepare("SELECT * FROM issuers").all()) {
+  for (const i of db.prepare("SELECT * FROM issuers WHERE subject_class = 'issuer'").all()) {
     assert.ok(i.price > 0);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM price_points WHERE ticker = ?").get(i.ticker).n, 70);
     const five = db.prepare("SELECT close FROM price_points WHERE ticker = ? ORDER BY d DESC LIMIT 1 OFFSET 5").get(i.ticker).close;

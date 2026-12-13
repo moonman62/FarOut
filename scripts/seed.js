@@ -281,6 +281,92 @@ const sourceUrl = (source, issuer, actor) => {
   }
 };
 
+/**
+ * The futures desk: three COMEX months, one squeeze told in full, one flat, one withdrawal. Dates
+ * derive from the fixture epoch, so a reseed moves the story with it and stays deterministic.
+ */
+function seedFutures(db, now) {
+  const day = (back) => iso(dateAgo(back));
+  const delivery = new Date(now.getTime() + 40 * DAY);
+  const monthCode = "FGHJKMNQUVXZ"[delivery.getUTCMonth()];
+  const month = `${monthCode}${String(delivery.getUTCFullYear()).slice(2)}`;
+  const firstNotice = day(-5);
+  const contracts = { SI: "Silver", GC: "Gold", HG: "Copper" };
+
+  const stub = (root) => {
+    const key = `${root}${month}`;
+    db.prepare(`INSERT INTO issuers(ticker,name,sector,industry,cik,market_cap,float_shares,avg_volume,
+        price,price_5d_ago,description,subject_class,contract_root,contract_month,contract_first_notice_day)
+      VALUES(?,?,'Futures',?,'',0,0,0,0,0,'A COMEX delivery month, not an issuer.','contract',?,?,?)`)
+      .run(key, `${contracts[root]} ${delivery.toLocaleString("en-US", { month: "long", timeZone: "UTC" })} ${delivery.getUTCFullYear()}`,
+        contracts[root], root, month, firstNotice);
+    return key;
+  };
+
+  const save = (ticker, { kind, day: on, ratio, title, detail, sourceKind }) => {
+    const tiers = [1, 1.5, 2, 3, 4];
+    const strength = Math.min(5, 1 + tiers.filter((edge) => ratio >= edge).length);
+    db.prepare(`INSERT INTO signals(external_id,ticker,lens,kind,direction,title,detail,strength,informed_at,
+        observed_at,source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,
+        source,as_of,source_id,eligibility_rule,expected_move,lag_kind,strength_model,half_life_days,
+        ratio,ratio_tiers_json,publication_date,anticipatory)
+      VALUES(?,?,'futures',?,'bullish',?,?,?,?,?,?,?,?,'{}',0.95,0.1,0,?,?,?, 'always',0.08,'snapshot','ratio_tiers',10,?,?,?,?)`)
+      .run(`${kind}|${ticker}|${on}`, ticker, kind, title, detail, strength, on, `${on}T22:00:00.000Z`,
+        sourceKind, `${ticker} ${on}`, "https://www.cmegroup.com/delivery_reports/", "demo", now.toISOString(),
+        sourceKind === "comex_notice" ? "comex-notices" : "comex-registrar", ratio, JSON.stringify(tiers), on,
+        sourceKind === "comex_registrar" ? 1 : 0);
+  };
+
+  const series = (ticker, rows) => {
+    for (const [offset, registered, withdrawn] of rows) {
+      db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
+        .run(ticker, day(offset), registered, withdrawn);
+    }
+  };
+
+  // Silver: 35% of the stack gone in ten sessions, and the notices get left on the table.
+  const silver = stub("SI");
+  const drain = [1200000, 1180000, 1150000, 1120000, 1090000, 1050000, 1000000, 950000, 880000, 820000, 780000];
+  series(silver, drain.map((stock, index) => [drain.length - 1 - index, stock, Math.round(stock * 0.03)]));
+  for (let back = 4; back >= 1; back--) {
+    db.prepare("INSERT INTO delivery_notice(ticker,d,notices,stopped) VALUES(?,?,?,?)")
+      .run(silver, day(back), 12 - back * 2, 2);
+  }
+  save(silver, {
+    kind: "registered_cover_low", day: day(0), ratio: 0.35 / 0.3,
+    title: "Registered Silver cover thin",
+    detail: `Silver: registered down 35.0% over 10 sessions; 780000 registered against unknown paper interest, `
+      + `report of ${day(0)} published ${day(0)}.`,
+    sourceKind: "comex_registrar"
+  });
+  save(silver, {
+    kind: "notice_unstopped", day: day(1), ratio: 10 / 12 / 0.5,
+    title: "Delivery notices left unmatched",
+    detail: `${silver}: 10 of 12 notices unmatched (83.3%), 2 stopped, first notice day ${firstNotice}.`,
+    sourceKind: "comex_notice"
+  });
+
+  // Gold: the quiet one.
+  const gold = stub("GC");
+  for (let back = 20; back >= 0; back--) {
+    db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
+      .run(gold, day(back), 2600000, 0);
+  }
+
+  // Copper: no notices, but a quarter of the stack was withdrawn in one session.
+  const copper = stub("HG");
+  for (let back = 20; back >= 0; back--) {
+    db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
+      .run(copper, day(back), 450000, back === 0 ? 112500 : 0);
+  }
+  save(copper, {
+    kind: "registered_withdrawal_surge", day: day(0), ratio: 0.25 / 0.2,
+    title: "Registered Copper withdrawn",
+    detail: `Copper: 112500 withdrawn against 450000 registered (25.0%), report of ${day(0)} published ${day(0)}.`,
+    sourceKind: "comex_registrar"
+  });
+}
+
 function titleFor(kind, actor, issuer) {
   const a = actor?.name ?? "Market";
   switch (kind) {
@@ -494,6 +580,8 @@ export function seed(db, { now = NOW } = {}) {
         n++;
       }
     }
+
+    seedFutures(db, now);
 
     const nowIso = now.toISOString();
     for (const ticker of WATCH) {
