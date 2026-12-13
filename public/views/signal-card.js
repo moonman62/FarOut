@@ -4,6 +4,10 @@ function unpriced(signal) {
   return signal.components?.priced === false || signal.priced === false;
 }
 
+function nonFit(signal) {
+  return signal.components?.strength_model === "band_midpoint" && signal.components?.committee_fit === false;
+}
+
 const SOURCE_LABEL = {
   sec_form4: "Form 4", sec_13f: "13F-HR", sec_8k: "8-K", sec_10q: "10-Q", sec_10k: "10-K",
   house_stock_act: "House STOCK Act", senate_stock_act: "Senate STOCK Act",
@@ -22,6 +26,12 @@ export function signalDetail(signal) {
     el("blockquote", { class: "excerpt" }, `“${signal.excerpt}”`),
     el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)} · ${evidence.lag_days ?? signal.lag_days} day lag · provenance ${Number(signal.provenance_quality).toFixed(2)} · crowding ${crowding == null ? "—" : `${Math.round(crowding * 100)}%`}`),
     el("div", {}, `signal #${signal.id} · ${SOURCE_LABEL[signal.source_kind] ?? signal.source_kind} · weight ${evidence.weight ?? "—"}`),
+    signal.components?.strength_model === "band_midpoint"
+      ? el("div", {},
+          `assertion ${fmt.amountBand(signal.amount_low, signal.amount_high)} · ${signal.relationship ?? "self"} owner · ` +
+          `${signal.components.committee_fit ? "committee fit" : "non-fit"}`
+            + (signal.components.priced ? "" : " · unpriced"))
+      : null,
     ...(signal.reasons ?? []).map((reason) => el("div", {}, reason)));
 }
 
@@ -38,7 +48,15 @@ export function signalRow(signal, { showTicker = true } = {}) {
     showTicker ? el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(signal.ticker)}` }, signal.ticker) : null,
     el("div", {},
       el("div", { class: "evidence-title" }, signal.title),
-      el("div", { class: "evidence-detail" }, signal.detail)),
+      el("div", { class: "evidence-detail" }, signal.detail),
+      signal.components?.strength_model === "band_midpoint"
+        ? el("div", { class: "evidence-meta" },
+            `${signal.relationship ?? "self"} owner`,
+            ` · ${fmt.amountBand(signal.amount_low, signal.amount_high)}`,
+            signal.components.committee_fit
+              ? el("span", { class: "fit" }, " · committee fit")
+              : el("span", { class: "nonfit" }, " · non-fit"))
+        : null),
     el("span", {}, arrow(signal.direction)),
     `${strength}/5`,
     `${signal.lag_days}d`,
@@ -49,7 +67,8 @@ export function signalRow(signal, { showTicker = true } = {}) {
       : "—",
     el("div", {},
       crowding == null ? "" : `${Math.round(crowding * 100)}% public`,
-      unpriced(signal) ? el("div", { class: "up" }, "unpriced") : null)
+      unpriced(signal) ? el("div", { class: "up" }, "unpriced") : null,
+      nonFit(signal) ? el("div", { class: "sub" }, "non-fit") : null)
   ];
   const cellClass = ["", "", "", "", "num", "num", "num", "", "num"];
   if (!showTicker) { cells.splice(1, 1); cellClass.splice(1, 1); }

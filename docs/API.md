@@ -62,7 +62,15 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 }
 ```
 
-`methodology_version` follows the database: `aix-3` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count` and `unpriced_count`. A congressional signal additionally reports `committee_fit`, `fit_bonus`, `band_midpoint`, `band_low`, `band_high`, `band_cap`, `relationship`, `relationship_discount`, `late`, `late_disclosure`, `due_date` and `timeliness`; `in_index` is false for a non-fit, unresolved or unpriced row.
+`methodology_version` follows the database: `aix-3` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count` and `non_fit_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count`, `unpriced_count`, `non_fit_count` and `unresolved_count`. A congressional signal additionally reports `source_id`, `committee_fit` (derived from the actor's live assignments, never the stored snapshot), `fit_bonus`, `band_midpoint`, `band_low`, `band_high`, `band_cap`, `relationship`, `relationship_discount`, `late`, `late_disclosure`, `due_date` and `timeliness`; `in_index` is false for a non-fit, unresolved or unpriced row, and `components.priced` stays true for a priced non-fit row. The reasons name the gate that held it; only a missing price is called unpriced.
+
+## Signal object
+
+`{ id, external_id, ticker, actor, lens, kind, direction, title, detail, strength, observed_at, informed_at, lag_days, source_kind, source_id, source_ref, source_url, excerpt, provenance_quality, provenance_floor, reliability_discount, eligibility_rule, relationship, committee_fit, amount_low, amount_high, components, reasons, evidence, methodology_version }`. `source_id` and the provenance floor carry the source's trust contract; a House row's `source_url` is the Clerk PDF and its `accession` is the DocID. A trade and its `late_disclosure` sibling share the accession, so a client can group them as one accepted event.
+
+## Actor object
+
+`GET /api/v1/actors/:id` returns the profile plus `chamber`, `state`, `district`, `committees[]` (`{ comcode, rank, name }`), `relationship_mix` (`{ self, spouse, dependent, joint, total }`), recent `signals[]` (scored as on the wire) and `queue_url`. An unresolved filer carries `status: "unresolved"`, its `queue_reason` and `queue_url: "#/filings"`; its rows stay out of AIX.
 
 ## Brief object
 

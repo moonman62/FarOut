@@ -33,6 +33,9 @@ const mapSignal = (r) => ({
   accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
   asset: r.asset ?? null, relationship: r.relationship ?? null,
   committee_fit: Boolean(r.committee_fit), amount_low: r.amount_low ?? null, amount_high: r.amount_high ?? null,
+  source_id: r.source_id ?? null, provenance_floor: r.provenance_floor ?? null,
+  reliability_discount: r.reliability_discount ?? null, eligibility_rule: r.eligibility_rule ?? null,
+  expected_move: r.expected_move ?? null, lag_kind: r.lag_kind ?? null,
   strength_model: r.strength_model ?? null, band_cap: r.band_cap ?? null, band_unknown: r.band_unknown ?? null,
   band_tiers: r.band_tiers_json ?? null, relationship_discount: r.relationship_discount ?? null,
   half_life_days: r.half_life_days ?? null, notification_date: r.notification_date ?? null,
@@ -224,8 +227,35 @@ export function getActor(db, id) {
   if (!row) return null;
   const signals = db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.observed_at DESC LIMIT 20`).all(id).map(mapSignal);
   const actor = mapActor(row);
-  if (actor.bioguide_id) actor.committees = memberCommittees(db, actor.bioguide_id);
+  actor.committees = committeesOf(db, actor);
   return { ...actor, signals };
+}
+
+/**
+ * Committee labels for an actor: the official assignments when the actor is a member, otherwise a
+ * demo actor's authored committee name. A live unresolved filer has no official answer yet.
+ */
+function committeesOf(db, actor) {
+  if (actor.bioguide_id) return memberCommittees(db, actor.bioguide_id);
+  if (!actor.committee) return [];
+  return String(actor.committee).split(",").map((name) => ({
+    comcode: null, rank: null, name: name.trim()
+  })).filter((entry) => entry.name);
+}
+
+/** Owner-relationship mix across an actor's current rows, for the member page. */
+export function relationshipMix(db, actorId) {
+  const counts = { self: 0, spouse: 0, dependent: 0, joint: 0, total: 0 };
+  const rows = db.prepare(`
+    SELECT s.relationship AS relationship, COUNT(*) AS n
+    FROM signals s WHERE s.actor_id = ? AND s.relationship IS NOT NULL AND ${CURRENT_SIGNAL}
+    GROUP BY s.relationship`).all(actorId);
+  for (const row of rows) {
+    if (!(row.relationship in counts)) continue;
+    counts[row.relationship] = row.n;
+    counts.total += row.n;
+  }
+  return counts;
 }
 
 /**
