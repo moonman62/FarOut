@@ -133,6 +133,23 @@ export async function intakeCandidate(context, candidate) {
     return { outcome: "error", accession, error: err };
   }
 
+  // A source may need to prepare data the store reads (the House trade-date close). It runs after
+  // the parse, before the store transaction, and its failures are the caller's price errors rather
+  // than a lost document. The seam stays source-agnostic: only a declared hook is called.
+  let priceErrors = [];
+  let unpriced = [];
+  if (typeof source.price === "function") {
+    try {
+      const prepared = await source.price({
+        db, candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl
+      });
+      priceErrors = prepared?.errors ?? [];
+      unpriced = prepared?.unpriced ?? [];
+    } catch (err) {
+      priceErrors = [{ ticker: null, message: err.message }];
+    }
+  }
+
   try {
     const stored = transaction(db, () => {
       const result = source.store(db, {
@@ -168,7 +185,9 @@ export async function intakeCandidate(context, candidate) {
       outcome,
       accession,
       rejection: stored.rejection ?? null,
-      row_keys: stored.row_keys ?? []
+      row_keys: stored.row_keys ?? [],
+      price_errors: priceErrors,
+      unpriced
     };
   } catch (err) {
     return { outcome: "error", accession, error: err };

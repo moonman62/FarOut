@@ -49,6 +49,9 @@ export const HOUSE_MEMBER_DATA_URL = "https://clerk.house.gov/xml/lists/MemberDa
 export const HOUSE_MIN_REQUEST_INTERVAL_MS = 1000;
 export const HOUSE_MAX_ATTEMPTS = 3;
 export const HOUSE_BACKOFF_MS = 1000;
+// A resumed House backfill advances one page at a time; the page is a DocID-class slice of one year
+// so an interruption loses at most one page's work.
+export const HOUSE_BACKFILL_PAGE_SIZE = 30;
 // The official member list is a daily snapshot; a stored list younger than this is reused.
 export const MEMBERS_STALE_HOURS = 24;
 

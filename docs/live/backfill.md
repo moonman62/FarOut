@@ -1,13 +1,15 @@
 # Calibration backfill
 
-A one-off, manual job that walks twelve months of Form 4 history for the resolved universe and
-stores the parsed `P`/`S` rows as calibration evidence. It exists so strength, half-lives and role
-priors can be inspected against a year of real filings **before go-live**. It creates no ledger
-pick and no cohort: the forward record must start empty.
+A one-off, manual job that walks twelve months of Form 4 history for the resolved universe and the
+same twelve months of House Clerk PTR history, and stores the parsed rows as calibration evidence.
+It exists so strength, half-lives and role priors can be inspected against a year of real filings
+**before go-live**. It creates no ledger pick and no cohort: the forward record must start empty.
 
-The window is the twelve months before the run, not the nightly seven-day floor. The job keeps its
-own progress table, so the nightly cursor is untouched and a completed name is not refetched unless
-`--restart` is given.
+The window is the twelve months before the run, not the nightly seven-day floor. Each source keeps
+its own progress table, so the nightly cursor is untouched and a completed name or page is not
+refetched unless `--restart` is given. The House walk is the annual index of every year the window
+touches, one paced index request per year, then candidate pages within the year; a resumed run starts
+at the unfinished page.
 
 ## Run
 
@@ -15,31 +17,47 @@ Live desk only; the command refuses the demo database.
 
 ```
 $env:FAROUT_MODE="live"
-pnpm backfill:dry      # walk the history pages and count what would be fetched; stores nothing
+pnpm backfill:dry      # walk the history years/pages and count what would be fetched; stores nothing
 pnpm backfill          # fetch, parse and store calibration rows, then price the dates
 pnpm backfill:report   # read the role evidence and biases; no network
 ```
 
-`--limit N` narrows the run to the first N universe names; `--months N` changes the window. A run
-that is interrupted resumes at the unfinished page on the next invocation. `--restart` clears
-progress and walks completed names again; stored rows are idempotent, so this does not duplicate.
+`--limit N` narrows the run to the first N universe names (and the first N House subjects);
+`--months N` changes the window. A run that is interrupted resumes at the unfinished page on the
+next invocation. `--restart` clears progress and walks completed work again; stored rows are
+idempotent, so this does not duplicate.
 
-Politeness is the normal transport: one SEC request per second, a declared contact User-Agent and
+Politeness is the normal transport: one request per second, a declared contact User-Agent and
 exponential backoff. Price history is requested in explicit chunks under Yahoo's one-year chart
-range and each covered chunk is remembered, so a resume does not spend the rate again.
+range and each covered chunk is remembered, so a resume does not spend the rate again. A House
+document is priced from its own parsed tickers and trade dates, ten days before and forty after,
+before the store transaction.
 
 ## What is stored
 
 - Every parsed row is marked `calibration = 1` and linked to the backfill run. `observed_at` is the
-  acceptance timestamp and `informed_at` is the transaction date.
+  filing date and `informed_at` is the transaction date.
 - A missing reported price falls back to that day's cached close with `price_fallback` set, exactly
   as the nightly ingest does.
+- A missing historical bar is not filled from an older close. It is recorded in
+  `price_unpriced_days` and listed in the run report as an explicit unpriced expectation.
+- A House scan is typed `needs_ocr`, a malformed PDF is typed `rejected`, and a filer the official
+  list cannot resolve still stores on an unresolved actor with a queue row. None of the three
+  aborts the page; all are counted in the run report.
 - A 403/404 on a re-offered accession is a tolerated post-acceptance deletion: the row leaves the
   index and stays in history.
 - No cohort, pick, position or outcome row is written. The backfill leaves the ledger empty, but
   the next nightly ledger day will open cohorts for every current backfilled signal (the ledger's
   designed settlement of a past entry). Run the backfill before go-live so that settlement is
   deliberate; the picks a later nightly makes are still next-close, never retroactive.
+
+## The nightly pass does not re-price calibration rows
+
+The nightly ledger stage re-prices a forward signal from cached history, but it skips
+`calibration = 1` rows. A calibration row the backfill called unpriced stays unpriced and keeps its
+`price_unpriced_days` expectation until a later backfill retry prices it; the nightly pass cannot
+quietly change the evidence a completed calibration run reported. A `price_unpriced_days` key shared
+with a forward row is cleared only when no unpriced signal on that ticker/day remains.
 
 ## Biases to hold while reading the calibration
 
@@ -53,9 +71,13 @@ These are reproduced in the generated operator notes (`data/backfill/notes.md`) 
 - **Amendment bias.** EDGAR serves the current document set. A 4/A supersedes its original, so a
   restated row counts once and a withdrawn row counts zero. A correction accepted after the run is
   only seen if that accession is fetched again; the nightly re-offers recent accessions, older
-  history does not.
+  history does not. House PTRs carry no original Filing ID, so an amendment is matched on filer,
+  asset, trade date and direction: a wholly rewritten row can miss and store beside its original.
 - **Schema drift.** Filings before the 2023 schema carry no `aff10b5One`, so historical plan exits
   are undercounted and old sales read slightly stronger than they were.
+- **House identity and scans.** A historical PTR whose printed filer no longer matches the current
+  member list stores on an unresolved actor and stays out of AIX until promoted; a historical scan
+  is `needs_ocr` and contributes no rows. Both are counted gaps, never silent drops.
 - **Price provider.** Yahoo serves at most one year per chart request and is unofficial. Bars older
   than the cache are only as complete as the provider's history; a missing bar is pending, never
   filled.

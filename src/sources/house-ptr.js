@@ -12,13 +12,14 @@ import { etDate } from "../market-calendar.js";
 import { houseDocumentUrl, parseHouseIndex } from "../house.js";
 import { parsePtrPages } from "../house-ptr.js";
 import { extractPdfText } from "../document-text.js";
+import { ensurePriceHistory, isTradingDay } from "../prices.js";
 import { ensureMembers } from "../members.js";
 import { ensureFilerActor, matchMember } from "../identity.js";
-import { AIX2, HOUSE_BAND_TIERS } from "../config.js";
+import { AIX2, HOUSE_BACKFILL_PAGE_SIZE, HOUSE_BAND_TIERS } from "../config.js";
 import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
-  houseAmendmentCandidates, ingestSignal, rawClose, restoreAccession, setInboxTicker,
-  supersedeAccession, upsertInboxRow, upsertIssuerStub
+  clearUnpricedDay, houseAmendmentCandidates, ingestSignal, rawClose, recordUnpricedDay, restoreAccession,
+  setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
 import { registerEligibilityRule } from "./contract.js";
@@ -79,8 +80,6 @@ function candidate(row, member, year) {
   };
 }
 
-const emptyPlan = () => ({ polled: 0, throttled: false, subjects: [], extra: [] });
-
 /** The calendar year's index filtered to unseen PTR originals by sitting members, in DocID order. */
 async function nightly({ db, transport, cursorFor, now }) {
   if (typeof transport?.indexZip !== "function") {
@@ -134,8 +133,159 @@ async function nightly({ db, transport, cursorFor, now }) {
 }
 
 export async function discover(context) {
-  // The House backfill is its own ticket; the nightly plan is the only one built here.
-  return context.mode === "backfill" ? emptyPlan() : nightly(context);
+  return context.mode === "backfill" ? backfill(context) : nightly(context);
+}
+
+const DAY_MS = 86_400_000;
+const dayOf = (instant) => String(instant).slice(0, 10);
+const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+
+/** Every calendar year the window touches, oldest first. The index is published per year. */
+function yearsInWindow(window) {
+  const first = Number(dayOf(window.from).slice(0, 4));
+  const last = Number(dayOf(window.to).slice(0, 4));
+  const years = [];
+  for (let year = first; year <= last; year++) years.push(String(year));
+  return years;
+}
+
+/** Cursor subject per page unit: a year and the DocID class, so a scan class is never hidden. */
+const backfillSubject = (year, docClass) => `${year}-${docClass}`;
+
+const PRICE_LEAD_DAYS = 10;
+const PRICE_TAIL_DAYS = 40;
+
+/**
+ * Prepare the trade-date closes the store reads. A PTR's tickers and dates only exist after the
+ * parse, so the history is requested per ticker in explicit chunks around each trade date (ten
+ * days before, forty after, capped at the run instant) before the store transaction. A missing bar
+ * stays missing: it is recorded as an explicit unpriced expectation, never filled from an older
+ * close. Returns errors for the caller's report instead of throwing, like the daily price path.
+ */
+export async function price({ db, parsed, prices, at }) {
+  if (!parsed?.ok || typeof prices?.getDailyBars !== "function") return { errors: [], unpriced: [] };
+  const rows = parsed.document.rows.filter((row) => row.ticker && row.trade_date);
+  const cap = String(at).slice(0, 10);
+  const errors = [];
+
+  const byTicker = new Map();
+  for (const row of rows) {
+    if (!byTicker.has(row.ticker)) byTicker.set(row.ticker, new Set());
+    byTicker.get(row.ticker).add(row.trade_date);
+  }
+  for (const [ticker, dates] of byTicker) {
+    const ordered = [...dates].sort();
+    const from = addDays(ordered[0], -PRICE_LEAD_DAYS);
+    const tail = addDays(ordered.at(-1), PRICE_TAIL_DAYS);
+    const to = tail > cap ? cap : tail;
+    try {
+      const report = await ensurePriceHistory(db, ticker, { from, to, transport: prices, now: new Date(at) });
+      if (!report.ok) {
+        errors.push({ ticker, message: `Price history failed for ${report.failed} chunk(s) ${from}..${to}.` });
+      }
+    } catch (err) {
+      errors.push({ ticker, message: err.message });
+    }
+  }
+
+  const unpriced = [];
+  for (const row of rows) {
+    const close = rawClose(db, row.ticker, row.trade_date);
+    if (close != null && close > 0) {
+      // The bar also settles any older unpriced row on the same ticker/day, calibration included.
+      db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
+        WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
+          AND (price_usd IS NULL OR price_usd <= 0)`)
+        .run(close, close, String(row.ticker).toUpperCase(), row.trade_date);
+      clearUnpricedDay(db, row.ticker, row.trade_date);
+      continue;
+    }
+    const reason = isTradingDay(row.trade_date) ? "absent_bar" : "non_trading_day";
+    recordUnpricedDay(db, {
+      ticker: row.ticker, d: row.trade_date, reason, recorded_at: at
+    });
+    unpriced.push({ ticker: row.ticker, d: row.trade_date, reason });
+  }
+  return { errors, unpriced };
+}
+
+/**
+ * The calibration plan: walk each index year the window touches, one page at a time per DocID class.
+ * The cursor for the walk is the backfill progress table (subject = `{year}-{class}`), so a kill
+ * resumes at the unfinished page and a completed class costs no PDF. Rows are the same `P` originals
+ * the nightly wants inside the window; a scan or an unresolved filer is a row-level barrier the job
+ * counts and steps over. A bad index leaves that year's progress untouched and the other years run.
+ */
+async function backfill({ db, transport, progressFor, window, now }) {
+  if (typeof transport?.indexZip !== "function") {
+    throw new Error("House backfill discovery needs a transport with indexZip().");
+  }
+  // The store re-resolves every printed filer against the official list; the queue needs it too.
+  await ensureMembers(db, transport, now);
+
+  const floor = dayOf(window.from);
+  const ceiling = dayOf(window.to);
+  const subjects = [];
+
+  for (const year of yearsInWindow(window)) {
+    let rows;
+    try {
+      const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
+      rows = parseHouseIndex(bytes.toString("utf8"));
+      if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+    } catch (err) {
+      subjects.push({
+        subject: `${year}-index`, groups: [], error: { message: err.message, stage: "index", throttled: false }
+      });
+      continue;
+    }
+
+    const byClass = new Map();
+    for (const row of rows) {
+      if (row.filingType !== "P") continue;
+      if (!row.filingDate || row.filingDate < floor || row.filingDate > ceiling) continue;
+      const docClass = row.docId[0];
+      if (!byClass.has(docClass)) byClass.set(docClass, []);
+      byClass.get(docClass).push(row);
+    }
+
+    for (const docClass of [...byClass.keys()].sort()) {
+      const subject = backfillSubject(year, docClass);
+      const progress = progressFor(subject);
+      if (progress?.finished_at) {
+        subjects.push({ subject, finished: true, groups: [] });
+        continue;
+      }
+      const ordered = byClass.get(docClass).sort((a, b) => Number(a.docId) - Number(b.docId));
+      const pages = [];
+      for (let index = 0; index < ordered.length; index += HOUSE_BACKFILL_PAGE_SIZE) {
+        pages.push(ordered.slice(index, index + HOUSE_BACKFILL_PAGE_SIZE));
+      }
+      const start = Math.min(progress?.pages_done ?? 0, pages.length);
+      const groups = [];
+      for (let pageIndex = start; pageIndex < pages.length; pageIndex++) {
+        const candidates = pages[pageIndex].map((row) => {
+          const filer = {
+            last: row.last,
+            first: row.first,
+            state_district: row.stateDst,
+            name: [row.first, row.last].filter(Boolean).join(" ")
+          };
+          const match = matchMember(db, filer);
+          if (match.status !== "resolved") {
+            ensureFilerActor(db, {
+              sourceId: descriptor.id, accession: row.docId, filer, at: now.toISOString()
+            });
+          }
+          return candidate(row, match.member, year);
+        });
+        groups.push({ pageIndex, pagesTotal: pages.length, candidates });
+      }
+      subjects.push({ subject, groups });
+    }
+  }
+
+  return { polled: subjects.length, throttled: false, subjects, extra: [] };
 }
 
 /** The filing year, which a retried row no longer carries: the subject is `{year}-{class}`. */
@@ -431,6 +581,7 @@ export const houseSource = Object.freeze({
   discover,
   fetch,
   parse,
+  price,
   store,
   documentUrl,
   actorKey,

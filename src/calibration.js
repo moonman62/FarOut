@@ -27,8 +27,9 @@ export const CALIBRATION_USABLE_N = AIX2.alphaUsableCohorts;
 
 export const OPERATOR_BIASES = [
   "Survivorship: the universe is today's resolved snapshot plus watchlist. Names that left before it was resolved are absent; delisted names still in `universe` are included, but their price series stop, so late-window returns are measured on short or missing history.",
-  "Amendment bias: EDGAR serves the current document set. A 4/A supersedes its original, so a restated row counts once and a withdrawn row counts zero; a correction accepted after the run is only seen if that accession is fetched again.",
+  "Amendment bias: EDGAR serves the current document set. A 4/A supersedes its original, so a restated row counts once and a withdrawn row counts zero; a correction accepted after the run is only seen if that accession is fetched again. House PTRs carry no original Filing ID, so an amendment is matched on filer, asset, trade date and direction and a wholly rewritten row can miss.",
   "Schema drift: filings before the 2023 schema carry no aff10b5One, so historical plan exits are undercounted and old sales read slightly stronger than they were.",
+  "House identity and scans: a historical PTR whose printed filer no longer matches the current member list stores on an unresolved actor and stays out of AIX until promoted; a historical scan is needs_ocr and contributes no rows. Both are counted gaps, never silent drops.",
   "Price provider: Yahoo serves at most one year per chart request, so historical windows are requested as explicit period chunks; bars older than the cache are only as complete as the provider's history.",
   "No ledger: calibration creates no cohorts and no picks. Role evidence here informs priors and half-lives; it is not a forward ledger result."
 ];

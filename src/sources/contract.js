@@ -5,7 +5,8 @@
 // A candidate is source-agnostic: a stable `external_id`, a cursor `subject` (a CIK for EDGAR, a
 // name or bioguide id elsewhere), an optional `issuer`, and whatever locations the source's own
 // `fetch` needs. The source declares its document kind; the intake seam derives the raw extension
-// from that, writes bytes, and dispatches the parser.
+// from that, writes bytes, and dispatches the parser. An optional `price(db, context)` hook runs
+// after the parse and before the store for document-only tickers it must price from history.
 //
 // Descriptor fields:
 //   id                  stable kebab-case source id, unique in the registry
@@ -146,6 +147,9 @@ export function validateSource(source) {
   if (!source || typeof source !== "object") throw new Error("A source must be an object.");
   for (const method of REQUIRED_METHODS) {
     if (typeof source[method] !== "function") throw new Error(`Source "${source.descriptor?.id ?? "?"}" needs a ${method}() function.`);
+  }
+  if (source.price !== undefined && typeof source.price !== "function") {
+    throw new Error(`Source "${source.descriptor?.id ?? "?"}" has a price hook that is not a function.`);
   }
   const descriptor = validateDescriptor(source.descriptor);
   const kind = source.document?.kind;
