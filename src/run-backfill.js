@@ -16,11 +16,14 @@ import {
   RAW_DIR
 } from "./config.js";
 import { transaction } from "./db.js";
-import { backfillPages, backfillWindow, selectBackfillFilings } from "./backfill.js";
+import { backfillWindow } from "./backfill.js";
 import { computeCalibration, calibrationNotes } from "./calibration.js";
 import { writeBackfillNotes } from "./backfill-notes.js";
 import { ensurePriceHistory } from "./prices.js";
-import { intakeAccession } from "./intake.js";
+import { intakeCandidate } from "./intake.js";
+import { countOutcome } from "./outcome.js";
+import { listSources } from "./sources/index.js";
+import { validateSource } from "./sources/contract.js";
 import {
   accessionPriceCounts,
   advanceBackfillPage,
@@ -51,6 +54,7 @@ function reportBase(runId, window, dryRun) {
     filings_seen: 0,
     filings_fetched: 0,
     signals_stored: 0,
+    needs_ocr: 0,
     rejects: 0,
     deletions: 0,
     priced: 0,
@@ -68,12 +72,13 @@ function reportBase(runId, window, dryRun) {
  *
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{transport: {submissions:Function, submissionsPage:Function, fetchAccession:Function,
- *          getDailyBars:Function}, now?: Date, dryRun?: boolean, restart?: boolean,
+ *          getDailyBars:Function}, sources?: object[], now?: Date, dryRun?: boolean, restart?: boolean,
  *          months?: number, limit?: number, trigger?: string, rawDir?: string|null,
  *          notesPath?: string|null, log?: Function, staleMinutes?: number}} options
  */
 export async function runBackfill(db, {
   transport,
+  sources = listSources(),
   now = new Date(),
   dryRun = false,
   restart = false,
@@ -140,129 +145,142 @@ export async function runBackfill(db, {
 
   const all = backfillUniverse(db);
   const universe = Number.isFinite(limit) && limit > 0 ? all.slice(0, limit) : all;
-  report.issuers_total = universe.length;
   if (!universe.length) return skip("The universe is empty; run pnpm universe before the backfill.");
 
-  for (const issuer of universe) {
-    const progress = backfillProgress(db, issuer.cik);
-    if (progress?.finished_at) { report.issuers_done += 1; continue; }
-
-    let submissions;
+  // Each source walks its own plan; the job keeps page progress and pricing, the source keeps
+  // discovery and the cursor shape (which need not be a CIK).
+  for (const registered of sources) {
+    let source;
     try {
-      submissions = await transport.submissions(issuer.cik);
+      source = validateSource(registered);
     } catch (err) {
-      report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
+      report.errors.push({ cik: null, ticker: null, message: err.message });
       continue;
     }
+    const sourceId = source.descriptor.id;
+    report.issuers_total += universe.length;
 
-    const pages = backfillPages(submissions, window);
-    const startIndex = Math.min(progress?.pages_done ?? 0, pages.length);
-    const seen = new Set();
-    const groups = [];
+    const plan = await source.discover({
+      transport,
+      members: universe,
+      progressFor: (subject) => backfillProgress(db, subject, sourceId),
+      window,
+      mode: "backfill"
+    });
 
-    for (let index = startIndex; index < pages.length; index++) {
-      let body;
-      try {
-        body = pages[index].kind === "recent" ? submissions : await transport.submissionsPage(issuer.cik, pages[index].name);
-      } catch (err) {
-        groups.push({ index, selected: [], error: err.message });
-        break;
+    for (const subject of plan.subjects) {
+      const issuer = subject.issuer ?? { cik: subject.subject, ticker: subject.subject, name: subject.subject };
+      const progressKey = subject.subject;
+      if (subject.finished) { report.issuers_done += 1; continue; }
+      if (subject.error) {
+        report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: subject.error.message });
+        continue;
       }
-      groups.push({ index, ...selectBackfillFilings(body, { window, seen }) });
-    }
 
-    if (dryRun) {
-      for (const group of groups) {
-        if (group.error) report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: group.error });
-        report.filings_seen += group.selected.length;
-        for (const candidate of group.selected) {
-          const result = await intakeAccession({
-            db, transport, issuer, at, runId, dryRun: true, refetchKnown: true
-          }, candidate);
-          if (result.outcome !== "dry") continue;
-          report.would_fetch.push({
-            cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
-            form: candidate.form, accepted_at: candidate.acceptedAt
-          });
+      if (dryRun) {
+        for (const group of subject.groups) {
+          if (group.error) report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: group.error.message });
+          report.filings_seen += group.candidates.length;
+          for (const candidate of group.candidates) {
+            const result = await intakeCandidate({
+              db, source, transport, at, runId, dryRun: true, refetchKnown: true
+            }, candidate);
+            if (result.outcome !== "dry") continue;
+            report.would_fetch.push({
+              cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
+              accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.acceptedAt ?? null
+            });
+          }
+        }
+        report.issuers_done += 1;
+        continue;
+      }
+
+      startBackfillIssuer(db, progressKey, at, sourceId);
+
+      const candidates = subject.groups.flatMap((group) => group.candidates);
+      if (candidates.length) {
+        const dates = candidates.map((candidate) => candidate.reportDate).filter(Boolean).sort();
+        if (dates.length) {
+          const from = addDays(dates[0], -10);
+          const cap = at.slice(0, 10);
+          const wanted = addDays(dates.at(-1), 40) > cap ? cap : addDays(dates.at(-1), 40);
+          try {
+            const priced = await ensurePriceHistory(db, issuer.ticker, { from, to: wanted, transport, now });
+            if (!priced.ok) report.price_errors.push({ ticker: issuer.ticker, failed: priced.failed, from, to: wanted });
+          } catch (err) {
+            report.price_errors.push({ ticker: issuer.ticker, message: err.message, from, to: wanted });
+          }
         }
       }
-      report.issuers_done += 1;
-      continue;
-    }
 
-    startBackfillIssuer(db, issuer.cik, at);
-
-    const candidates = groups.flatMap((group) => group.selected);
-    if (candidates.length) {
-      const dates = candidates.map((candidate) => candidate.reportDate).sort();
-      const from = addDays(dates[0], -10);
-      const cap = at.slice(0, 10);
-      const wanted = addDays(dates.at(-1), 40) > cap ? cap : addDays(dates.at(-1), 40);
-      try {
-        const priced = await ensurePriceHistory(db, issuer.ticker, { from, to: wanted, transport, now });
-        if (!priced.ok) report.price_errors.push({ ticker: issuer.ticker, failed: priced.failed, from, to: wanted });
-      } catch (err) {
-        report.price_errors.push({ ticker: issuer.ticker, message: err.message, from, to: wanted });
-      }
-    }
-
-    let aborted = false;
-    for (const group of groups) {
-      if (group.error) {
-        report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: group.error });
-        aborted = true;
-        break;
-      }
-
-      let fetched = 0;
-      let stored = 0;
-      let rejects = 0;
-      let deletions = 0;
-
-      for (const candidate of group.selected) {
-        report.filings_seen += 1;
-
-        // Intake owns the fetch, the raw hash and path, the store-or-deletion and the run
-        // attribution. It also restores the document-URL fallback the backfill lacked.
-        const result = await intakeAccession({
-          db, transport, issuer, at, rawDir, runId, refetchKnown: true,
-          calibration: true, calibrationRun: runId
-        }, candidate);
-
-        if (result.outcome === "error" || result.outcome === "throttled") {
-          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: result.error.message });
+      let aborted = false;
+      for (const group of subject.groups) {
+        if (group.error) {
+          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: group.error.message });
           aborted = true;
           break;
         }
-        if (result.outcome === "deleted") {
-          deletions += 1;
-          report.deletions += 1;
-          continue;
-        }
-        if (result.outcome === "skipped") continue;
 
-        fetched += 1;
-        stored += result.row_keys.length;
-        if (result.outcome === "rejected") rejects += 1;
-        const prices = accessionPriceCounts(db, candidate.accession);
-        report.priced += prices.priced;
-        report.unpriced += prices.unpriced;
+        let fetched = 0;
+        let stored = 0;
+        let rejects = 0;
+        let deletions = 0;
+
+        for (const candidate of group.candidates) {
+          report.filings_seen += 1;
+
+          // Intake owns the fetch, the raw hash and path, the store-or-deletion and the run
+          // attribution. It also restores the document-URL fallback the backfill lacked.
+          const result = await intakeCandidate({
+            db, source, transport, at, rawDir, runId, refetchKnown: true,
+            calibration: true, calibrationRun: runId
+          }, candidate);
+          const entry = countOutcome(report, result);
+
+          if (entry.kind === "error" || entry.kind === "throttled") {
+            report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: result.error.message });
+            aborted = true;
+            break;
+          }
+          if (entry.fetched) fetched += 1;
+          if (entry.rejects) rejects += 1;
+          if (entry.deletions) deletions += 1;
+          if (entry.kind === "skipped") continue;
+          stored += entry.rows ? (result.row_keys?.length ?? 0) : 0;
+          const prices = accessionPriceCounts(db, candidate.external_id);
+          report.priced += prices.priced;
+          report.unpriced += prices.unpriced;
+        }
+
+        if (aborted) break;
+        transaction(db, () => advanceBackfillPage(db, progressKey, {
+          at, seen: group.candidates.length, fetched, stored, rejects, deletions
+        }, sourceId));
+        log(`${issuer.ticker}: page ${group.pageIndex + 1}/${group.pagesTotal} done (${fetched} fetched, ${stored} stored).`);
       }
 
-      if (aborted) break;
-      report.filings_fetched += fetched;
-      report.signals_stored += stored;
-      report.rejects += rejects;
-      transaction(db, () => advanceBackfillPage(db, issuer.cik, {
-        at, seen: group.selected.length, fetched, stored, rejects, deletions
-      }));
-      log(`${issuer.ticker}: page ${group.index + 1}/${pages.length} done (${fetched} fetched, ${stored} stored).`);
+      if (aborted) continue;
+      report.issuers_done += 1;
+      finishBackfillIssuer(db, progressKey, at, sourceId);
+      log(`${issuer.ticker}: backfill complete.`);
     }
 
-    if (aborted) continue;
-    finishBackfillIssuer(db, issuer.cik, at);
-    report.issuers_done += 1;
-    log(`${issuer.ticker}: backfill complete.`);
+    for (const extra of plan.extra ?? []) {
+      for (const candidate of extra.candidates ?? []) {
+        const result = await intakeCandidate({
+          db, source, transport, at, runId, dryRun, refetchKnown: true,
+          calibration: !dryRun, calibrationRun: dryRun ? null : runId
+        }, candidate);
+        const entry = countOutcome(report, result);
+        if (entry.kind === "dry") {
+          report.would_fetch.push({
+            cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
+            accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.acceptedAt ?? null
+          });
+        }
+      }
+    }
   }
 
   let calibration = null;

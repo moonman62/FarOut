@@ -21,6 +21,11 @@ AI agent (JSON + API key) ─┘
 - `src/repo.js` — all SQL. Routes never build SQL strings.
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
+- `src/sources/contract.js` — the source contract: descriptor fields, loud registration validation, the eligibility-rule registry and the source registry.
+- `src/sources/form4.js` — the EDGAR Form 4 adapter: submissions and company-index discovery, raw XML fetch, parser dispatch, store.
+- `src/sources/index.js` — the one registration point for sources; jobs list it.
+- `src/intake.js` — the one source-agnostic intake seam: fetch bytes, raw name and hash, parser dispatch, store or tolerated deletion, typed outcome. No assumed CIK or format.
+- `src/outcome.js` — the one outcome→report classification shared by nightly, backfill and retry.
 - `src/filings.js` — inbox store: one row per fetched accession with parse state, signals written idempotently.
 - `src/alerts.js` — live watchlist rule: one append-only alert per ticker and observed day, recounted from stored rows inside the ingest transaction.
 - `src/ledger.js` — pure ledger rules: eligibility, book selection, signed net return, excess, hit, IC, drawdown. No I/O.
@@ -30,7 +35,7 @@ AI agent (JSON + API key) ─┘
 - `src/sec.js` — paced SEC transport: declared User-Agent, submissions JSON, raw accession XML, bounded retries.
 - `src/discovery.js` — pure selection of new `4`/`4/A` filings by cursor and seven-day floor.
 - `src/company-index.js` — pure parsing of the daily company index and its JSON fallback; the post-submissions safety net.
-- `src/run-daily.js` — the single-flight ingest job: cheap exit, discovery, store, cursor, run record.
+- `src/run-daily.js` — the single-flight ingest job: cheap exit, per-source discovery, store, cursor, run record.
 - `src/ingest.js` — the `pnpm ingest` entry: option parsing, contact check, transport wiring, dry run, resume and exit code.
 - `src/ingest-status.js` — health payload: health, last run, last success, last bad night, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.

@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS signals (
   source_kind TEXT NOT NULL,
   source_ref TEXT NOT NULL,
   source_url TEXT NOT NULL,
+  -- The declaring source and its trust contract, copied onto every row so scoring reads the row.
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  provenance_floor REAL,
+  reliability_discount REAL,
+  eligibility_rule TEXT,
+  expected_move REAL,
+  lag_kind TEXT,
   excerpt TEXT NOT NULL,
   provenance_quality REAL NOT NULL CHECK (provenance_quality BETWEEN 0 AND 1),
   crowding REAL NOT NULL CHECK (crowding BETWEEN 0 AND 1),
@@ -149,12 +156,16 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_ingest_runs_started ON ingest_runs(started_at DESC);
 
+-- One cursor per source and subject. `subject` is stored in `cik`: a reporting CIK for EDGAR, and
+-- any stable source key elsewhere, so a source without a CIK still has a cursor of its own.
 CREATE TABLE IF NOT EXISTS ingest_cursors (
-  cik TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  cik TEXT NOT NULL,
   last_accession TEXT,
   last_acceptance_at TEXT,
   updated_at TEXT NOT NULL,
-  tolerated_deletion_at TEXT
+  tolerated_deletion_at TEXT,
+  PRIMARY KEY (source_id, cik)
 );
 
 CREATE TABLE IF NOT EXISTS filings_inbox (
@@ -165,7 +176,9 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   form_type TEXT NOT NULL,
   filed_at TEXT,
   fetched_at TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','rejected','superseded','deleted')),
+  state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','needs_ocr','rejected','superseded','deleted')),
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  provenance_floor REAL,
   reject_reason TEXT,
   note TEXT,
   raw_path TEXT,
@@ -408,7 +421,8 @@ CREATE TABLE IF NOT EXISTS backfill_runs (
 CREATE INDEX IF NOT EXISTS idx_backfill_runs_started ON backfill_runs(started_at DESC);
 
 CREATE TABLE IF NOT EXISTS backfill_progress (
-  cik TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  cik TEXT NOT NULL,
   pages_done INTEGER NOT NULL DEFAULT 0,
   filings_seen INTEGER NOT NULL DEFAULT 0,
   filings_fetched INTEGER NOT NULL DEFAULT 0,
@@ -417,7 +431,8 @@ CREATE TABLE IF NOT EXISTS backfill_progress (
   deletions INTEGER NOT NULL DEFAULT 0,
   started_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  finished_at TEXT
+  finished_at TEXT,
+  PRIMARY KEY (source_id, cik)
 );
 
 -- Per-role empirical evidence from backfilled signals, inspectable before go-live. This is not a

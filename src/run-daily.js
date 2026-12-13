@@ -12,30 +12,26 @@ import {
   SEC_THROTTLE_COOLDOWN_MINUTES
 } from "./config.js";
 import { transaction } from "./db.js";
-import { parseCompanyIndex, parseDailyIndexJson, selectIndexFilings } from "./company-index.js";
-import { selectNewFilings } from "./discovery.js";
-import { intakeAccession } from "./intake.js";
+import { intakeCandidate } from "./intake.js";
+import { countOutcome } from "./outcome.js";
+import { listSources } from "./sources/index.js";
+import { validateSource } from "./sources/contract.js";
 import { runLedgerDay } from "./ledger-run.js";
 import { etDate, marketClosedReason } from "./market-calendar.js";
 import { priceLedgerDay } from "./prices.js";
 import { pruneRawXml } from "./retention.js";
 import {
-  advanceIngestCursor,
+  advanceSourceCursor,
   clearMetaValue,
   dataMeta,
   finishIngestRun,
   getMetaValue,
-  ingestCursor,
   ingestUniverse,
   latestIngestRun,
   setMetaValue,
+  sourceCursor,
   startIngestRun
 } from "./repo.js";
-
-const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
-// EDGAR's fair-access answers: 403 (no or rejected identity) and 429 (too fast). Both mean
-// "stop and come back later", unlike a 403 on one accession, which is a tolerated deletion.
-const throttledStatus = (status) => status === 403 || status === 429;
 
 function reportBase(runId, dryRun) {
   return {
@@ -47,6 +43,7 @@ function reportBase(runId, dryRun) {
     filings_fetched: 0,
     fetch_planned: 0,
     signals_stored: 0,
+    needs_ocr: 0,
     rejects: 0,
     deletions: 0,
     pruned_raw: 0,
@@ -65,12 +62,13 @@ function reportBase(runId, dryRun) {
  *
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{transport: {submissions:Function, fetchAccession:Function, companyIndex?:Function,
- *          dailyIndexJson?:Function}, now?: Date, dryRun?: boolean, trigger?: string,
+ *          dailyIndexJson?:Function}, sources?: object[], now?: Date, dryRun?: boolean, trigger?: string,
  *          rawDir?: string|null, log?: Function, staleMinutes?: number, resume?: boolean,
  *          prune?: Function}} options
  */
 export async function runDaily(db, {
   transport,
+  sources = listSources(),
   prices = null,
   now = new Date(),
   dryRun = false,
@@ -178,101 +176,81 @@ export async function runDaily(db, {
   /**
    * Fetch, store and cursor one candidate through the intake seam. The outcome is the only source
    * of classification; the caller owns the cursor and the dry-run list. `throttled` stops
-   * discovery, `error` stops the issuer, everything else continues.
+   * discovery, `error` stops the subject, everything else continues.
    */
-  const ingestCandidate = async (candidate, issuer) => {
-    const result = await intakeAccession({ db, transport, issuer, at, rawDir, runId, dryRun }, candidate);
-    const advance = () => {
-      if (dryRun) return;
-      transaction(db, () => advanceIngestCursor(db, issuer.cik, {
-        accession: candidate.accession, acceptedAt: candidate.acceptedAt, at
-      }));
-    };
-
-    switch (result.outcome) {
-      case "skipped":
-        // A parsed accession is fetched again only when discovery offers it (a rewound cursor or the
-        // backfill), so a post-acceptance deletion is detectable; the row key makes that idempotent.
-        advance();
-        return "skipped";
-      case "dry":
-        report.would_fetch.push({
-          cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
-          form: candidate.form, accepted_at: candidate.acceptedAt
-        });
-        return "dry";
-      case "deleted":
-        report.deletions++;
-        advance();
-        return "deleted";
-      case "rejected":
-        report.filings_fetched++;
-        report.rejects++;
-        advance();
-        return "stored";
-      case "parsed":
-        report.filings_fetched++;
-        report.signals_stored += result.row_keys.length;
-        advance();
-        return "stored";
-      default:
-        report.errors.push({
-          stage: "issuer", cik: issuer.cik, ticker: issuer.ticker, message: result.error.message
-        });
-        return result.outcome;
+  const ingestCandidate = async (source, candidate, stageName = "issuer") => {
+    const result = await intakeCandidate({ db, source, transport, at, rawDir, runId, dryRun }, candidate);
+    const entry = countOutcome(report, result);
+    if (entry.kind === "dry") {
+      report.would_fetch.push({
+        cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
+        accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.acceptedAt ?? null
+      });
     }
+    // A skipped parsed candidate is fetched again only when discovery offers it (a rewound cursor
+    // or the backfill), so a post-acceptance deletion is detectable; the row key keeps it idempotent.
+    if (entry.advance && !dryRun && candidate.subject) {
+      transaction(db, () => advanceSourceCursor(db, source.descriptor.id, candidate.subject, {
+        externalId: candidate.external_id, acceptedAt: candidate.acceptedAt ?? null, at
+      }));
+    }
+    if (entry.kind === "error") {
+      report.errors.push({
+        stage: stageName, cik: candidate.issuer?.cik ?? null,
+        ticker: candidate.issuer?.ticker ?? null, message: result.error.message
+      });
+    }
+    return entry;
   };
 
-  // Accessions submissions already offered, so the index safety net never fetches one twice.
-  const seen = new Set();
-  const issuersByCik = new Map(universe.map((issuer) => [padCik(issuer.cik), issuer]));
-
-  discovery: for (const issuer of universe) {
-    report.issuers_polled++;
-    let submissions;
+  // Each source owns its own discovery and cursor subject; the job never names one.
+  discovery: for (const registered of sources) {
+    let source;
     try {
-      submissions = await transport.submissions(issuer.cik);
+      source = validateSource(registered);
     } catch (err) {
-      report.errors.push({ stage: "issuer", cik: issuer.cik, ticker: issuer.ticker, message: err.message });
-      if (throttledStatus(err.status)) {
-        markThrottled();
-        break discovery;
-      }
+      report.errors.push({ stage: "discovery", message: err.message });
       continue;
     }
+    const sourceId = source.descriptor.id;
+    const discovered = await stage("discovery", () => source.discover({
+      transport,
+      members: universe,
+      cursorFor: (subject) => sourceCursor(db, sourceId, subject),
+      now,
+      mode: "nightly"
+    }));
+    if (!discovered.ok) continue;
 
-    const { selected } = selectNewFilings(submissions, { cursor: ingestCursor(db, issuer.cik), now });
+    const plan = discovered.value;
+    report.issuers_polled += plan.polled;
 
-    for (const candidate of selected) {
-      seen.add(candidate.accession);
-      const outcome = await ingestCandidate(candidate, issuer);
-      if (outcome === "throttled") {
-        markThrottled();
-        break discovery;
+    subjects: for (const subject of plan.subjects) {
+      if (subject.error) {
+        report.errors.push({
+          stage: subject.error.stage ?? "issuer", cik: subject.error.cik ?? subject.subject,
+          ticker: subject.issuer?.ticker ?? null, message: subject.error.message
+        });
+        if (subject.error.throttled) { markThrottled(); break discovery; }
+        continue;
       }
-      if (outcome === "error") break;
+      for (const group of subject.groups) {
+        for (const candidate of group.candidates) {
+          const entry = await ingestCandidate(source, candidate);
+          if (entry.kind === "throttled") { markThrottled(); break discovery; }
+          if (entry.kind === "error") continue subjects;
+        }
+      }
     }
-  }
 
-  // The daily company index is the safety net for a submissions miss. It runs after submissions,
-  // keeps only universe CIKs and forms 4/4A, and dedupes accessions already offered. The JSON index
-  // is the fallback when the text index has not been built. A missing index is not an error.
-  if (typeof transport.companyIndex === "function") {
-    await stage("index", async () => {
-      const day = etDate(now);
-      const text = await transport.companyIndex(day);
-      const rows = text == null
-        ? (typeof transport.dailyIndexJson === "function" ? parseDailyIndexJson(await transport.dailyIndexJson(day)) : [])
-        : parseCompanyIndex(text);
-      for (const row of selectIndexFilings(rows, { universeCiks: issuersByCik.keys(), exclude: seen })) {
-        const issuer = issuersByCik.get(row.cik);
-        seen.add(row.accession);
-        const outcome = await ingestCandidate({
-          accession: row.accession, form: row.form, acceptedAt: `${row.filedAt}T23:59:59.000Z`
-        }, issuer);
-        if (outcome === "throttled") markThrottled();
+    // A source's day-level safety net (EDGAR's company index) follows its member discovery.
+    for (const extra of plan.extra ?? []) {
+      if (extra.error) report.errors.push({ stage: extra.error.stage ?? "index", message: extra.error.message });
+      for (const candidate of extra.candidates ?? []) {
+        const entry = await ingestCandidate(source, candidate, extra.error?.stage ?? "index");
+        if (entry.kind === "throttled") { markThrottled(); break discovery; }
       }
-    });
+    }
   }
 
   report.fetch_planned = report.would_fetch.length;

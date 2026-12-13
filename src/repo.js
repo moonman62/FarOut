@@ -481,12 +481,13 @@ export function topSignalTitle(db, ticker) {
 export function ingestSignal(db, signal) {
   db.prepare(`
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
-      informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
+      informed_at, observed_at, source_kind, source_ref, source_url, source_id, provenance_floor,
+      reliability_discount, eligibility_rule, expected_move, lag_kind, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
@@ -498,11 +499,20 @@ export function ingestSignal(db, signal) {
       ingest_run_id = COALESCE(excluded.ingest_run_id, signals.ingest_run_id),
       calibration = MAX(signals.calibration, excluded.calibration),
       calibration_run = COALESCE(excluded.calibration_run, signals.calibration_run),
-      actor_role = COALESCE(excluded.actor_role, signals.actor_role)`)
+      actor_role = COALESCE(excluded.actor_role, signals.actor_role),
+      source_id = COALESCE(excluded.source_id, signals.source_id),
+      provenance_floor = COALESCE(excluded.provenance_floor, signals.provenance_floor),
+      reliability_discount = COALESCE(excluded.reliability_discount, signals.reliability_discount),
+      eligibility_rule = COALESCE(excluded.eligibility_rule, signals.eligibility_rule),
+      expected_move = COALESCE(excluded.expected_move, signals.expected_move),
+      lag_kind = COALESCE(excluded.lag_kind, signals.lag_kind)`)
     .run(
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
-      signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url, signal.excerpt,
+      signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url,
+      signal.source_id ?? "sec-form4", signal.provenance_floor ?? null, signal.reliability_discount ?? null,
+      signal.eligibility_rule ?? null, signal.expected_move ?? null, signal.lag_kind ?? null,
+      signal.excerpt,
       signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null,
       signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null,
       signal.withdrawn_at ?? null, signal.row_key ?? null,
@@ -555,8 +565,8 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
   db.prepare(`
     INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
       reject_reason, note, raw_path, raw_sha256, document_url, period_of_report, original_submission_date,
-      deleted_at, amendment_of)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      deleted_at, amendment_of, source_id, provenance_floor)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(accession) DO UPDATE SET
       cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
       form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
@@ -571,12 +581,15 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
       period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
       original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
       deleted_at = excluded.deleted_at,
+      source_id = COALESCE(excluded.source_id, filings_inbox.source_id),
+      provenance_floor = COALESCE(excluded.provenance_floor, filings_inbox.provenance_floor),
       amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
     .run(
       filing.accession, filing.cik, filing.ticker ?? null, filing.formType ?? "4",
       filing.filedAt ?? null, filing.fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
       filing.rawPath ?? null, filing.rawSha256 ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
-      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null
+      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null,
+      filing.sourceId ?? "sec-form4", filing.provenanceFloor ?? null
     );
 }
 
@@ -616,22 +629,33 @@ export function ingestUniverse(db) {
     ORDER BY u.ticker`).all();
 }
 
-export function ingestCursor(db, cik) {
-  return db.prepare("SELECT * FROM ingest_cursors WHERE cik = ?").get(String(cik)) ?? null;
+/** One source cursor by subject. `subject` is a reporting CIK for EDGAR, any stable key otherwise. */
+export function sourceCursor(db, sourceId, subject) {
+  return db.prepare("SELECT * FROM ingest_cursors WHERE source_id = ? AND cik = ?")
+    .get(String(sourceId), String(subject)) ?? null;
 }
 
-/** Advance the cursor forward only; a late older acceptance never winds it back. */
-export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
+/** Advance a source cursor forward only; a late older acceptance never winds it back. */
+export function advanceSourceCursor(db, sourceId, subject, { externalId, acceptedAt, at }) {
   db.prepare(`
-    INSERT INTO ingest_cursors(cik, last_accession, last_acceptance_at, updated_at)
-    VALUES(?,?,?,?)
-    ON CONFLICT(cik) DO UPDATE SET
+    INSERT INTO ingest_cursors(source_id, cik, last_accession, last_acceptance_at, updated_at)
+    VALUES(?,?,?,?,?)
+    ON CONFLICT(source_id, cik) DO UPDATE SET
       last_accession = CASE
         WHEN ingest_cursors.last_acceptance_at IS NULL OR excluded.last_acceptance_at >= ingest_cursors.last_acceptance_at
         THEN excluded.last_accession ELSE ingest_cursors.last_accession END,
       last_acceptance_at = MAX(COALESCE(ingest_cursors.last_acceptance_at, excluded.last_acceptance_at), excluded.last_acceptance_at),
       updated_at = excluded.updated_at`)
-    .run(String(cik), accession, acceptedAt, at);
+    .run(String(sourceId), String(subject), externalId, acceptedAt, at);
+}
+
+/** The EDGAR Form 4 cursor for a CIK; the default source keeps its historical call shape. */
+export function ingestCursor(db, cik) {
+  return sourceCursor(db, "sec-form4", cik);
+}
+
+export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
+  return advanceSourceCursor(db, "sec-form4", cik, { externalId: accession, acceptedAt, at });
 }
 
 export function inboxState(db, accession) {
@@ -652,7 +676,8 @@ export function retryRejectedFiling(db, accession, { at, note }) {
   if (!row || row.state !== "rejected") return null;
   db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE accession = ?")
     .run(note, accession);
-  db.prepare("DELETE FROM ingest_cursors WHERE cik = ?").run(row.cik);
+  db.prepare("DELETE FROM ingest_cursors WHERE source_id = ? AND cik = ?")
+    .run(row.source_id ?? "sec-form4", row.cik);
   return { ...row, retried_at: at };
 }
 
@@ -811,31 +836,32 @@ export function backfillUniverse(db) {
   return db.prepare("SELECT cik, ticker, name, delisted_at FROM universe ORDER BY ticker").all();
 }
 
-export function backfillProgress(db, cik) {
-  return db.prepare("SELECT * FROM backfill_progress WHERE cik = ?").get(String(cik)) ?? null;
+export function backfillProgress(db, cik, sourceId = "sec-form4") {
+  return db.prepare("SELECT * FROM backfill_progress WHERE source_id = ? AND cik = ?")
+    .get(String(sourceId), String(cik)) ?? null;
 }
 
-export function startBackfillIssuer(db, cik, at) {
+export function startBackfillIssuer(db, cik, at, sourceId = "sec-form4") {
   db.prepare(`
-    INSERT INTO backfill_progress(cik, started_at, updated_at) VALUES(?,?,?)
-    ON CONFLICT(cik) DO UPDATE SET started_at = COALESCE(backfill_progress.started_at, excluded.started_at),
+    INSERT INTO backfill_progress(source_id, cik, started_at, updated_at) VALUES(?,?,?,?)
+    ON CONFLICT(source_id, cik) DO UPDATE SET started_at = COALESCE(backfill_progress.started_at, excluded.started_at),
       updated_at = excluded.updated_at, finished_at = NULL`)
-    .run(String(cik), at, at);
+    .run(String(sourceId), String(cik), at, at);
 }
 
 /** Record a completed page and its counters; this is the resume point. */
-export function advanceBackfillPage(db, cik, { at, seen = 0, fetched = 0, stored = 0, rejects = 0, deletions = 0 }) {
+export function advanceBackfillPage(db, cik, { at, seen = 0, fetched = 0, stored = 0, rejects = 0, deletions = 0 }, sourceId = "sec-form4") {
   db.prepare(`
     UPDATE backfill_progress SET pages_done = pages_done + 1,
       filings_seen = filings_seen + ?, filings_fetched = filings_fetched + ?,
       signals_stored = signals_stored + ?, rejects = rejects + ?, deletions = deletions + ?,
-      updated_at = ? WHERE cik = ?`)
-    .run(seen, fetched, stored, rejects, deletions, at, String(cik));
+      updated_at = ? WHERE source_id = ? AND cik = ?`)
+    .run(seen, fetched, stored, rejects, deletions, at, String(sourceId), String(cik));
 }
 
-export function finishBackfillIssuer(db, cik, at) {
-  db.prepare("UPDATE backfill_progress SET finished_at = ?, updated_at = ? WHERE cik = ?")
-    .run(at, at, String(cik));
+export function finishBackfillIssuer(db, cik, at, sourceId = "sec-form4") {
+  db.prepare("UPDATE backfill_progress SET finished_at = ?, updated_at = ? WHERE source_id = ? AND cik = ?")
+    .run(at, at, String(sourceId), String(cik));
 }
 
 export function resetBackfillProgress(db) {

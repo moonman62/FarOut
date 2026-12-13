@@ -9,6 +9,7 @@ import {
   AIX2, AIX2_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES, TIERS,
   METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION
 } from "./config.js";
+import { isEligible } from "./sources/contract.js";
 
 const DAY_MS = 86_400_000;
 
@@ -65,6 +66,20 @@ export function roleKey(role) {
 
 export function priorForRole(role) {
   return AIX2.rolePriors[roleKey(role)] ?? AIX2.rolePriorDefault;
+}
+
+/** Provenance of the artifact class, never below the source's declared floor. */
+export function effectiveProvenance(signal) {
+  const floor = Number(signal.provenance_floor);
+  const quality = Number(signal.provenance_quality) || 0;
+  return Number.isFinite(floor) ? Math.max(quality, floor) : quality;
+}
+
+/** The source's reliability discount, as a 0–1 multiplier. */
+export function reliabilityFactor(signal) {
+  const discount = Number(signal.reliability_discount);
+  const value = Number.isFinite(discount) ? clamp(discount, 0, 1) : 0;
+  return 1 - value;
 }
 
 /** The price an entry is scored against: the reported transaction price, else the cached close. */
@@ -254,7 +269,9 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
   const live = isAix2(version);
   const params = kindParams(signal.kind, version);
   const halfLife = params.halfLife;
-  const expected = params.expected;
+  // The kind table dictates the move where it has an entry; the source descriptor is the fallback.
+  const kindHasMove = !live || Object.hasOwn(AIX2_KINDS, signal.kind);
+  const expected = !kindHasMove && Number(signal.expected_move) > 0 ? Number(signal.expected_move) : params.expected;
 
   const ageDays = Math.max(0, daysBetween(observed, t));
   const lagDays = Math.max(0, daysBetween(informed, observed));
@@ -264,11 +281,11 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
 
   const posterior = live ? posteriorAlpha({ role: actor?.role ?? null, cohorts: actor?.cohort_n, hits: actor?.cohort_hits }) : null;
   const alpha = live ? posterior.alpha : actor ? actor.alpha : null;
-  const reliability = actor && alpha != null
+  const reliability = (actor && alpha != null
     ? WEIGHTS.reliabilityFloor + WEIGHTS.reliabilitySpan * alpha
-    : WEIGHTS.structuralReliability;
+    : WEIGHTS.structuralReliability) * reliabilityFactor(signal);
 
-  const quality = (strength / 5) * signal.provenance_quality * reliability;
+  const quality = (strength / 5) * effectiveProvenance(signal) * reliability;
   const recency = 0.5 ** (ageDays / halfLife);
   const lagValue = clamp(Math.log1p(lagDays) / Math.log1p(WEIGHTS.lagSaturationDays), 0, 1);
 
@@ -283,7 +300,9 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
   const edgeRemaining = priced ? clamp(1 - realized / expected, 0, 1) : 0.5;
   const repeats = live ? sameDirectionFilings(signal, peers, "repeat") : 1;
   const crowding = live ? inferCrowding({ driftRatio, repeatFilings: repeats }) : signal.crowding;
-  const inIndex = live ? priced : true;
+  // The source's eligibility rule decides index membership; a source with no rule is always eligible.
+  const eligibleByRule = signal.eligibility_rule ? isEligible(signal.eligibility_rule, signal) : true;
+  const inIndex = (live ? priced : true) && eligibleByRule;
 
   const base = quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue);
 
@@ -310,6 +329,7 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
       kind: derived.kind,
       half_life_days: halfLife,
       expected_move: expected,
+      eligible_by_rule: eligibleByRule,
       alpha: posterior.alpha,
       alpha_prior: posterior.prior,
       alpha_cohorts: posterior.cohorts,
@@ -318,6 +338,7 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
       split_adjustment: signal.split_factor ?? 1
     });
     components.reasons = strengthReasons(derived, { priced, crowding, driftRatio, repeats });
+    if (!eligibleByRule) components.reasons.push(`excluded by the source eligibility rule "${signal.eligibility_rule}"`);
     if (posterior.usable) {
       components.reasons.push(`actor alpha ${posterior.alpha} from ${posterior.cohorts} cohorts against a ${posterior.prior} prior`);
     } else {
@@ -395,7 +416,7 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
   const crowdingValue = weightedMean("crowding");
   const edge = dominant.length ? weightedMean("edgeRemaining") : 0.5;
   const lensCompleteness = new Set(scored.map((s) => s.signal.lens)).size / 3;
-  const meanProvenance = scored.length ? scored.reduce((n, s) => n + s.signal.provenance_quality, 0) / scored.length : 0;
+  const meanProvenance = scored.length ? scored.reduce((n, s) => n + effectiveProvenance(s.signal), 0) / scored.length : 0;
 
   const confidence = clamp(0.5 * meanProvenance + 0.3 * Math.min(1, actors.size / 3) + 0.2 * lensCompleteness, 0, 1);
 
@@ -496,7 +517,7 @@ function buildReasons({
     const orgs = new Set(dominant.filter((s) => s.actor?.org).map((s) => s.actor.org));
     reasons.push(`${actors.size} independent actors${orgs.size ? ` (${[...orgs].slice(0, 2).join(", ")})` : ""} point the same way within ${CORROBORATION_WINDOW_DAYS} days`);
   }
-  const primary = scored.filter((s) => s.signal.provenance_quality >= 0.85).length;
+  const primary = scored.filter((s) => effectiveProvenance(s.signal) >= 0.85).length;
   if (primary) reasons.push(`${primary} primary-source ${primary === 1 ? "filing" : "filings"} back the read`);
   const avgLag = dominant.length ? dominant.reduce((n, s) => n + s.lagDays, 0) / dominant.length : 0;
   if (avgLag >= 14) reasons.push(`average disclosure lag ${Math.round(avgLag)}d — the market learned late`);
