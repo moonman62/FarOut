@@ -9,7 +9,7 @@
 // moves, keeping the night closed.
 
 import { etDate } from "../market-calendar.js";
-import { houseDocumentUrl, parseHouseIndex } from "../house.js";
+import { houseDocumentUrl, normalizeName, parseHouseIndex } from "../house.js";
 import { parsePtrPages } from "../house-ptr.js";
 import { extractPdfText } from "../document-text.js";
 import { ensurePriceHistory, isTradingDay } from "../prices.js";
@@ -18,8 +18,8 @@ import { ensureFilerActor, matchMember } from "../identity.js";
 import { AIX2, HOUSE_BACKFILL_PAGE_SIZE, HOUSE_BAND_TIERS } from "../config.js";
 import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
-  clearUnpricedDay, houseAmendmentCandidates, inboxRow, ingestSignal, rawClose, recordUnpricedDay,
-  restoreAccession, setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
+  allMemberRows, clearUnpricedDay, houseAmendmentCandidates, inboxRow, ingestSignal, rawClose,
+  recordUnpricedDay, restoreAccession, setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
 import { registerEligibilityRule } from "./contract.js";
@@ -81,6 +81,41 @@ function candidate(row, member, year) {
   };
 }
 
+/** The index row as the identity seam reads it. */
+function filerOfRow(row) {
+  return {
+    last: row.last,
+    first: row.first,
+    state_district: row.stateDst,
+    name: [row.first, row.last].filter(Boolean).join(" ")
+  };
+}
+
+/**
+ * Is the printed surname one an official member carries? A delegate row, a nickname or a district
+ * that moved can miss the exact match but still deserves a fetch and a review, not a silent drop.
+ */
+function surnameMatchesMember(db, last) {
+  const surname = normalizeName(last);
+  return Boolean(surname) && allMemberRows(db).some((member) => normalizeName(member.last_name) === surname);
+}
+
+/**
+ * Discovery identity: an exact member match keeps the row without review; a plausible surname keeps
+ * it and queues the unresolved filer; an unrelated surname is queued but not fetched.
+ */
+function discoveryIdentity(db, row, at) {
+  const filer = filerOfRow(row);
+  const match = matchMember(db, filer);
+  if (match.status !== "resolved") {
+    ensureFilerActor(db, { sourceId: descriptor.id, accession: row.docId, filer, at });
+  }
+  return {
+    member: match.member,
+    keep: match.status === "resolved" || surnameMatchesMember(db, row.last)
+  };
+}
+
 /** The calendar year's index filtered to unseen PTR originals by sitting members, in DocID order. */
 async function nightly({ db, transport, cursorFor, now }) {
   if (typeof transport?.indexZip !== "function") {
@@ -109,22 +144,11 @@ async function nightly({ db, transport, cursorFor, now }) {
     const afterDocId = Number.parseInt(cursorFor(subject)?.last_accession ?? "0", 10) || 0;
     const candidates = byClass.get(docClass)
       .filter((row) => Number(row.docId) > afterDocId)
-      .map((row) => {
-        // The index is the first identity evidence, never the answer: a row without a clean match
-        // still becomes a candidate, and the queue row keeps it reviewable before any PDF lands.
-        const filer = {
-          last: row.last,
-          first: row.first,
-          state_district: row.stateDst,
-          name: [row.first, row.last].filter(Boolean).join(" ")
-        };
-        const match = matchMember(db, filer);
-        if (match.status !== "resolved") {
-          ensureFilerActor(db, {
-            sourceId: descriptor.id, accession: row.docId, filer, at: now.toISOString()
-          });
-        }
-        return candidate(row, match.member, year);
+      .flatMap((row) => {
+        // The index is the first identity evidence, never the answer: a plausible surname keeps the
+        // row reviewable before any PDF lands, and an unrelated one waits unresolved in the queue.
+        const identity = discoveryIdentity(db, row, now.toISOString());
+        return identity.keep ? [candidate(row, identity.member, year)] : [];
       })
       .sort((a, b) => Number(a.doc_id) - Number(b.doc_id));
     if (candidates.length) subjects.push({ subject, groups: [{ candidates }] });
@@ -265,20 +289,9 @@ async function backfill({ db, transport, progressFor, window, now }) {
       const start = Math.min(progress?.pages_done ?? 0, pages.length);
       const groups = [];
       for (let pageIndex = start; pageIndex < pages.length; pageIndex++) {
-        const candidates = pages[pageIndex].map((row) => {
-          const filer = {
-            last: row.last,
-            first: row.first,
-            state_district: row.stateDst,
-            name: [row.first, row.last].filter(Boolean).join(" ")
-          };
-          const match = matchMember(db, filer);
-          if (match.status !== "resolved") {
-            ensureFilerActor(db, {
-              sourceId: descriptor.id, accession: row.docId, filer, at: now.toISOString()
-            });
-          }
-          return candidate(row, match.member, year);
+        const candidates = pages[pageIndex].flatMap((row) => {
+          const identity = discoveryIdentity(db, row, now.toISOString());
+          return identity.keep ? [candidate(row, identity.member, year)] : [];
         });
         groups.push({ pageIndex, pagesTotal: pages.length, candidates });
       }

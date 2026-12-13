@@ -1,4 +1,4 @@
-// House PTR calibration backfill: annual index years inside the twelve-month window, candidate
+﻿// House PTR calibration backfill: annual index years inside the twelve-month window, candidate
 // pages that resume at the unfinished page, typed scan/unresolved barriers that never abort the
 // page, calibration marks dated by trade and filing, chunked history pricing before the store, and
 // explicit unpriced expectations when a historical bar is missing. No ledger pick or cohort.
@@ -430,7 +430,7 @@ test("a dry run walks both years, counts candidates and fetches no PDF", async (
   }
 });
 
-test("a scan and an unresolved filer are barriers for their row, never for the page", async () => {
+test("a scan and a filtered non-member never abort the page", async () => {
   const db = liveDb();
   const transport = fakeHouse({
     documents: { "20035807": PDF.normal, "9116257": PDF.scan, "20034740": PDF.normal, "20036867": PDF.normal },
@@ -452,9 +452,9 @@ test("a scan and an unresolved filer are barriers for their row, never for the p
       now: OPEN, rawDir: null, log: () => {}
     });
     assert.equal(report.status, "ok", JSON.stringify(report.errors));
-    assert.equal(report.filings_fetched, 4, "all four PDFs are attempted");
+    assert.equal(report.filings_fetched, 3, "the three candidate PDFs are attempted");
     assert.equal(report.needs_ocr, 1);
-    assert.equal(report.signals_stored, 3, "the two normal rows plus the unresolved store");
+    assert.equal(report.signals_stored, 2, "both normal rows are stored");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM filings_inbox WHERE state = 'needs_ocr'").get().n, 1);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM identity_queue WHERE reason = 'unmatched'").get().n, 1);
     assert.equal(db.prepare("SELECT pages_done FROM backfill_progress WHERE cik = '2026-2'").get().pages_done, 1);
@@ -463,3 +463,4 @@ test("a scan and an unresolved filer are barriers for their row, never for the p
     db.close();
   }
 });
+

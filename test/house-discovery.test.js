@@ -174,7 +174,7 @@ test("one index request yields only P rows for current members past the cursor",
   try {
     cursorAt(db, "20033725");
     const plan = await getSource(SOURCE).discover(context(db, transport));
-    assert.deepEqual(docIds(plan), ["20034473", "20034740", "20036867", "9116249"], "P, past the cursor, DocID order; non-members kept");
+    assert.deepEqual(docIds(plan), ["20034473", "20036867", "9116249"], "P, past the cursor, DocID order; a non-member is filtered");
     assert.equal(transport.calls.index, 1, "one index request per run");
     assert.equal(transport.calls.indexYear, YEAR);
     assert.deepEqual(transport.calls.documents, [], "discovery fetches no PDF");
@@ -207,16 +207,15 @@ test("a candidate carries the DocID-encoded external identity and the filer", as
   }
 });
 
-test("an unmatched filer stays a candidate and is queued for review, not dropped", async () => {
+test("a filer with no member surname is queued but not fetched", async () => {
   const db = liveDb();
   const transport = fakeHouse({
     zip: indexZip([row({ last: "Pappas", first: "Chris", stateDst: "NH01", docId: "20034740" })])
   });
   try {
     const plan = await getSource(SOURCE).discover(context(db, transport));
-    assert.deepEqual(docIds(plan), ["20034740"]);
-    const [candidate] = plan.subjects[0].groups[0].candidates;
-    assert.equal(candidate.member, null);
+    assert.deepEqual(docIds(plan), [], "the non-member is not a candidate");
+    assert.equal(plan.subjects.length, 0);
 
     const actor = db.prepare("SELECT * FROM actors WHERE status = 'unresolved'").get();
     assert.ok(actor, "an unresolved actor exists");
@@ -224,6 +223,24 @@ test("an unmatched filer stays a candidate and is queued for review, not dropped
     const queued = db.prepare("SELECT * FROM identity_queue").get();
     assert.equal(queued.accession, "20034740");
     assert.equal(queued.actor_id, actor.id);
+    assert.equal(queued.reason, "unmatched");
+  } finally {
+    db.close();
+  }
+});
+
+test("a member surname with a mismatched district stays a candidate and is queued", async () => {
+  const db = liveDb();
+  const transport = fakeHouse({
+    zip: indexZip([row({ last: "Pelosi", first: "Nancy", stateDst: "CA12", docId: "20034741" })])
+  });
+  try {
+    const plan = await getSource(SOURCE).discover(context(db, transport));
+    assert.deepEqual(docIds(plan), ["20034741"], "the surname plausibly matches a member");
+    const [candidate] = plan.subjects[0].groups[0].candidates;
+    assert.equal(candidate.member, null, "the district mismatch still needs review");
+    const queued = db.prepare("SELECT * FROM identity_queue").get();
+    assert.equal(queued.accession, "20034741");
     assert.equal(queued.reason, "unmatched");
   } finally {
     db.close();
