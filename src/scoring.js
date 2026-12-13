@@ -9,9 +9,9 @@
 
 import {
   AIX2, AIX2_KINDS, AIX3_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES,
-  TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, committeesForSector
+  TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, POSITIONING_BOOK_AIX, RATIO_TIERS, committeesForSector
 } from "./config.js";
-import { isEligible } from "./sources/contract.js";
+import { isBookEligible, isEligible } from "./sources/contract.js";
 
 const DAY_MS = 86_400_000;
 
@@ -259,6 +259,20 @@ function sameDirectionFilings(signal, peers, window) {
   return keys.size;
 }
 
+/**
+ * Does another current signal point the same way from a different lens inside the corroboration
+ * window? The second lens is what turns a lone structural print into a book candidate.
+ */
+export function hasSameDirectionSecondLens(signal, peers) {
+  const day = utcDay(signal.observed_at);
+  return (peers ?? []).some((peer) => {
+    if (peer === signal || peer.lens === signal.lens || peer.direction !== signal.direction) return false;
+    if (peer.id != null && signal.id != null && peer.id === signal.id) return false;
+    if (!peer.lens || !isPriced(peer)) return false;
+    return Math.abs(utcDay(peer.observed_at) - day) <= CORROBORATION_WINDOW_DAYS * DAY_MS;
+  });
+}
+
 function valueBase(value) {
   if (!Number.isFinite(value)) return AIX2.unknownValueBase;
   return 1 + AIX2.valueTiers.filter((edge) => value >= edge).length;
@@ -278,9 +292,58 @@ const money = (value) =>
  * from shares × entry price when the transaction price is unreported but a close exists.
  */
 export function deriveStrength(signal, { role = null, peers = [], committeeFit = false } = {}) {
-  return signal.strength_model === "band_midpoint"
-    ? deriveBandStrength(signal, { committeeFit })
-    : deriveValueStrength(signal, { role, peers });
+  if (signal.strength_model === "band_midpoint") return deriveBandStrength(signal, { committeeFit });
+  if (signal.strength_model === "ratio_tiers") return deriveRatioStrength(signal);
+  return deriveValueStrength(signal, { role, peers });
+}
+
+/** The row's own threshold edges, clamped to positive ascending numbers, or the fallback. */
+function ratioTiers(signal) {
+  let raw = signal.ratio_tiers;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = null;
+    }
+  }
+  if (Array.isArray(raw) && raw.length) {
+    const tiers = raw.map(Number).filter((edge) => Number.isFinite(edge) && edge > 0).sort((a, b) => a - b);
+    if (tiers.length) return tiers;
+  }
+  return RATIO_TIERS;
+}
+
+/**
+ * Structural strength from a threshold multiple: each ascending edge the ratio reaches adds a tier.
+ * Threshold sources fire only on a multiple, so the base is the count, clamped 1–5. An unknown
+ * ratio holds the midpoint, like an unknown value.
+ */
+function deriveRatioStrength(signal) {
+  const ratio = signal.ratio == null ? NaN : Number(signal.ratio);
+  const tiers = ratioTiers(signal);
+  const base = Number.isFinite(ratio) && ratio > 0
+    ? clamp(1 + tiers.filter((edge) => ratio >= edge).length, 1, 5)
+    : AIX2.unknownValueBase;
+  return {
+    strength: base,
+    kind: signal.kind,
+    base,
+    strength_base: base,
+    ratio: Number.isFinite(ratio) ? ratio : null,
+    ratio_tiers: tiers,
+    value_usd: null,
+    value_source: Number.isFinite(ratio) ? "ratio" : "unknown",
+    role_bonus: 0,
+    sale_penalty: 0,
+    plan_penalty: 0,
+    cluster_bonus: 0,
+    same_direction_5d: 1,
+    cluster: false,
+    role: null,
+    committee_fit: false,
+    strength_model: "ratio_tiers"
+  };
 }
 
 /**
@@ -442,6 +505,13 @@ function strengthReasons(derived, { priced, crowding, driftRatio, repeats, late 
       reasons.push(`late filing: filed after the statutory due date ${late.due_date} (${late.days_late} day(s))`);
       if (late.beyond45) reasons.push("late disclosure beyond 45 days after the trade");
     }
+  } else if (derived.strength_model === "ratio_tiers") {
+    if (derived.ratio == null) {
+      reasons.push(`ratio unknown — strength held at the midpoint ${AIX2.unknownValueBase}`);
+    } else {
+      const tier = derived.ratio_tiers.filter((edge) => derived.ratio >= edge).length;
+      reasons.push(`${round(derived.ratio, 2)}× the baseline — threshold tier ${tier + 1} of 5`);
+    }
   } else {
     if (derived.value_usd == null) {
       reasons.push(`value unknown — strength held at the midpoint ${AIX2.unknownValueBase}`);
@@ -560,6 +630,8 @@ export function scoreSignal(
       strength_base: derived.base,
       value_usd: derived.value_usd == null ? null : round(derived.value_usd, 2),
       value_source: derived.value_source,
+      ratio: derived.ratio ?? null,
+      ratio_tiers: derived.ratio_tiers ?? null,
       role_bonus: derived.role_bonus,
       sale_penalty: derived.sale_penalty,
       plan_penalty: derived.plan_penalty,
@@ -701,6 +773,26 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
     ? round(directionSign(direction) * (priceNow / startPrice(dominant) - 1), 4)
     : 0;
 
+  // The book gate is a second, stricter question than the index rule. It is asked after AIX exists
+  // so the high-AIX escape can read it, and it reads corroboration derived from the peers, not a
+  // source id. A rule with no separate gate is book-eligible whenever it is index-eligible.
+  let bookEligible = false;
+  let bookHeld = 0;
+  for (const s of scored) {
+    const corroborated = live && hasSameDirectionSecondLens(s.signal, signals);
+    s.components.corroborated = corroborated;
+    s.components.book_eligible_by_rule = live
+      ? (!s.signal.eligibility_rule
+        || (s.components.eligible_by_rule
+          && isBookEligible(s.signal.eligibility_rule, { ...s.signal, corroborated, aix })))
+      : true;
+    if (s.priced && s.components.identity_resolved && s.components.book_eligible_by_rule) bookEligible = true;
+    if (s.components.eligible_by_rule && !s.components.book_eligible_by_rule) {
+      bookHeld++;
+      s.components.reasons.push("index alone: a book slot needs a same-direction second lens or a high AIX");
+    }
+  }
+
   const components = {
     conviction: round(conviction),
     crowding: round(crowdingValue),
@@ -729,9 +821,10 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
       non_fit_count: nonFit,
       unresolved_count: unresolved,
       // Price alone is not enough for a book. This is the explicit conjunction ADR-0006 needs:
-      // a priced, identity-resolved row that passed its source's eligibility rule (committee fit).
+      // a priced, identity-resolved row that also cleared the rule's separate book gate.
       // `priced` above is kept as the issuer's index count for display and older payloads.
-      book_eligible: indexed.some((s) => s.priced && s.components.identity_resolved && s.components.eligible_by_rule),
+      book_eligible: bookEligible,
+      corroborated: scored.some((s) => s.components.corroborated),
       priced: indexed.length > 0
     });
   }
@@ -754,7 +847,7 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
     components,
     reasons: buildReasons({
       dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored, live,
-      unpriced, nonFit, unresolved, indexed: indexed.length, components
+      unpriced, nonFit, unresolved, indexed: indexed.length, bookHeld, components
     }),
     methodology_version: version
   };
@@ -767,7 +860,7 @@ function startPrice(dominant) {
 
 function buildReasons({
   dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored, live = false,
-  unpriced = 0, nonFit = 0, unresolved = 0, indexed = 0, components = {}
+  unpriced = 0, nonFit = 0, unresolved = 0, indexed = 0, bookHeld = 0, components = {}
 }) {
   const reasons = [];
   if (live) {
@@ -793,6 +886,12 @@ function buildReasons({
           : `actor alpha ${components.mean_alpha} held near the role prior — thin until ${AIX2.alphaUsableCohorts} cohorts`
       );
       if (components.clusters) reasons.push(`${components.clusters} open-market purchase cluster(s) at strength floor ${AIX2.clusterStrengthFloor}`);
+    }
+    if (bookHeld) {
+      reasons.push(
+        `${bookHeld} index-eligible signal(s) held from the book: no same-direction second lens ` +
+        `and AIX below ${POSITIONING_BOOK_AIX}`
+      );
     }
   }
   if (actors.size >= 2) {

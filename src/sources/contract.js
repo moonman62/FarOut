@@ -26,8 +26,12 @@
 //   band_cap            band_midpoint only: the coarse-band strength ceiling (1–5)
 //   band_unknown        band_midpoint only: the strength an unknown band holds (1–5)
 //   band_tiers          band_midpoint only: ascending positive value-tier edges
+//   ratio_tiers         ratio_tiers only: ascending positive threshold-multiple edges (1–5)
+//
+// An eligibility rule is an index predicate. A rule may add a stricter `book` predicate, asked
+// separately, so a lens can be index-eligible alone while a book slot still needs corroboration.
 
-import { KINDS, LENSES } from "../config.js";
+import { KINDS, LENSES, POSITIONING_BOOK_AIX } from "../config.js";
 
 export const LAG_KINDS = Object.freeze(["filing", "disclosure", "periodic", "snapshot"]);
 export const CADENCES = Object.freeze(["daily", "weekly", "monthly", "manual"]);
@@ -46,8 +50,9 @@ const DESCRIPTOR_FIELDS = Object.freeze([
   "strength_model", "half_life", "relationship_discount"
 ]);
 
-const STRENGTH_MODELS = Object.freeze(["value_role", "band_midpoint"]);
+const STRENGTH_MODELS = Object.freeze(["value_role", "band_midpoint", "ratio_tiers"]);
 const BAND_FIELDS = Object.freeze(["band_cap", "band_unknown", "band_tiers"]);
+const RATIO_FIELDS = Object.freeze(["ratio_tiers"]);
 
 const ID = /^[a-z][a-z0-9-]*$/;
 const RULE = /^[a-z][a-z0-9_]*$/;
@@ -56,11 +61,15 @@ const tier = (value) => Number.isInteger(value) && value >= 1 && value <= 5;
 
 const RULES = new Map();
 
-/** Register an eligibility predicate. Scoring looks the rule up by name, never by source id. */
-export function registerEligibilityRule(name, predicate) {
+/**
+ * Register an eligibility predicate. Scoring looks the rule up by name, never by source id. The
+ * optional `book` predicate is the stricter book gate; it defaults to the index predicate.
+ */
+export function registerEligibilityRule(name, predicate, { book = predicate } = {}) {
   if (typeof name !== "string" || !RULE.test(name)) throw new Error(`Eligibility rule needs a snake_case name, got "${name}".`);
   if (typeof predicate !== "function") throw new Error(`Eligibility rule "${name}" needs a predicate function.`);
-  RULES.set(name, predicate);
+  if (typeof book !== "function") throw new Error(`Eligibility rule "${name}" needs a book predicate function.`);
+  RULES.set(name, { predicate, book });
   return name;
 }
 
@@ -68,14 +77,34 @@ export function eligibilityRuleNames() {
   return [...RULES.keys()];
 }
 
-/** Ask one registered rule. A missing rule is a registration bug, not a silent false. */
+/** Ask one registered rule's index predicate. A missing rule is a bug, not a silent false. */
 export function isEligible(rule, signal) {
-  const predicate = RULES.get(rule);
-  if (!predicate) throw new Error(`Unknown eligibility rule "${rule}".`);
-  return Boolean(predicate(signal));
+  const entry = RULES.get(rule);
+  if (!entry) throw new Error(`Unknown eligibility rule "${rule}".`);
+  return Boolean(entry.predicate(signal));
+}
+
+/**
+ * Ask one registered rule's book predicate. Index eligibility is not enough for a book slot: the
+ * rule may demand corroboration or a high AIX. A rule without a separate gate inherits its index one.
+ */
+export function isBookEligible(rule, signal) {
+  const entry = RULES.get(rule);
+  if (!entry) throw new Error(`Unknown eligibility rule "${rule}".`);
+  return Boolean(entry.book(signal));
 }
 
 registerEligibilityRule("always", () => true);
+
+/**
+ * A structural positioning print: index-eligible alone, but a book slot needs a same-direction
+ * second lens or a high AIX. `corroborated` and `aix` are derived inputs, never stored by a source.
+ */
+registerEligibilityRule(
+  "corroborated_or_high",
+  () => true,
+  { book: (signal) => signal.corroborated === true || Number(signal.aix) >= POSITIONING_BOOK_AIX }
+);
 
 function fail(field, detail) {
   throw new Error(`Source descriptor field "${field}" ${detail}.`);
@@ -130,6 +159,21 @@ export function validateDescriptor(descriptor) {
       previous = edge;
     }
   }
+  if (descriptor.strength_model === "ratio_tiers") {
+    for (const field of RATIO_FIELDS) {
+      if (!(field in descriptor)) fail(field, "is required for the ratio strength model");
+    }
+    if (!Array.isArray(descriptor.ratio_tiers) || !descriptor.ratio_tiers.length) {
+      fail("ratio_tiers", "must be a non-empty array of positive edges");
+    }
+    let previous = 0;
+    for (const edge of descriptor.ratio_tiers) {
+      if (typeof edge !== "number" || !(edge > 0) || edge <= previous) {
+        fail("ratio_tiers", "must be positive numbers in ascending order");
+      }
+      previous = edge;
+    }
+  }
   if (!CADENCES.includes(descriptor.cadence)) fail("cadence", `must be one of ${CADENCES.join(", ")}`);
   if (!Array.isArray(descriptor.kinds) || !descriptor.kinds.length) fail("kinds", "must be a non-empty array");
   for (const kind of descriptor.kinds) {
@@ -138,11 +182,17 @@ export function validateDescriptor(descriptor) {
       fail("kinds", `contains "${kind}", whose lens ${KINDS[kind].lens} is not "${descriptor.lens}"`);
     }
   }
-  return Object.freeze({
+  const validated = {
     ...descriptor,
     kinds: Object.freeze([...new Set(descriptor.kinds)]),
     band_tiers: Object.freeze([...(descriptor.band_tiers ?? [])])
-  });
+  };
+  if (Array.isArray(descriptor.ratio_tiers)) {
+    validated.ratio_tiers = Object.freeze([...descriptor.ratio_tiers]);
+  } else {
+    delete validated.ratio_tiers;
+  }
+  return Object.freeze(validated);
 }
 
 const REQUIRED_METHODS = ["discover", "fetch", "parse", "store", "documentUrl", "actorKey"];
@@ -205,6 +255,7 @@ export function sourceFields(descriptor) {
     relationship_discount: descriptor.relationship_discount,
     band_cap: descriptor.band_cap ?? null,
     band_unknown: descriptor.band_unknown ?? null,
-    band_tiers: descriptor.band_tiers?.length ? JSON.stringify(descriptor.band_tiers) : null
+    band_tiers: descriptor.band_tiers?.length ? JSON.stringify(descriptor.band_tiers) : null,
+    ratio_tiers: descriptor.ratio_tiers?.length ? JSON.stringify(descriptor.ratio_tiers) : null
   };
 }
