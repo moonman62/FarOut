@@ -526,7 +526,7 @@ export function liveQualifyingSignals(db, ticker, days, minStrength) {
     LEFT JOIN actors a ON a.id = s.actor_id
     LEFT JOIN issuers i ON i.ticker = s.ticker
     WHERE s.ticker = ? AND s.source = 'live'
-      AND substr(COALESCE(s.publication_date, s.observed_at), 1, 10) IN (${marks})
+      AND substr(${byPublicDay}, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
       AND s.calibration = 0
     ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
@@ -649,7 +649,7 @@ export function ingestSignal(db, signal) {
       signal.committee_fit ? 1 : 0, signal.amount_low ?? null, signal.amount_high ?? null,
       signal.strength_model ?? null, signal.band_cap ?? null, signal.band_unknown ?? null,
       signal.band_tiers ?? null, signal.relationship_discount ?? null,
-      signal.half_life_days ?? null, signal.publication_date ?? null, signal.settlement_date ?? null,
+      signal.half_life_days ?? null, signal.publication_date ?? "", signal.settlement_date ?? null,
       signal.ratio ?? null, signal.days_to_cover ?? null, signal.ratio_tiers ?? null,
       signal.notification_date ?? null,
       signal.document_type ?? null, signal.plan_flag ? 1 : 0,

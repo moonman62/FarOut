@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS signals (
   half_life_days REAL,
   -- Structural positioning facts: the print's publication and settlement dates, the threshold
   -- multiple and the days-to-cover state. No actor is required for any of them.
-  publication_date TEXT,
+  publication_date TEXT NOT NULL DEFAULT '',
   settlement_date TEXT,
   ratio REAL,
   days_to_cover REAL,
@@ -341,7 +341,7 @@ CREATE TABLE IF NOT EXISTS occ_observations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   symbol TEXT NOT NULL,
   report_date TEXT NOT NULL,
-  publication_date TEXT NOT NULL,
+  publication_date TEXT NOT NULL DEFAULT '',
   fetched_at TEXT NOT NULL,
   call_volume INTEGER NOT NULL DEFAULT 0,
   put_volume INTEGER NOT NULL DEFAULT 0,

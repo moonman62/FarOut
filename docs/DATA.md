@@ -139,9 +139,10 @@ twenty prior sessions is a cold start and emits nothing; there is no median to m
 signal is the put/call open-interest ratio inside ten percent of spot, with series inside two days
 of expiry excluded, and needs at least two contracts and twenty open contracts on each side. A
 missing spot or thinner coverage leaves the day volume-only and writes the reason on the inbox and
-on every signal. `observed_at` is the report session, never the fetch instant; every row copies the
-descriptor's model, edges and dates, and the key is the accession and side, so a rerun updates the
-row rather than duplicating it.
+on every signal. `observed_at` is the publication instant, `informed_at` is the report session, and a
+missing publication date is a store refusal (the schema's empty default only serves older rows).
+Every row copies the descriptor's model, edges and dates, and the key is the accession and side, so
+a rerun updates the row rather than duplicating it.
 
 `occ_observations` is unique on `(symbol, report_date)` and carries `publication_date`, the volume
 and open-interest totals, `series_json`, `spot`/`spot_source`, the raw path and hash, the source id

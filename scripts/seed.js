@@ -445,7 +445,7 @@ export function seed(db, { now = NOW } = {}) {
           relationship: house ? entry.relationship ?? "self" : null,
           amount_low: entry.amount_low ?? null,
           amount_high: entry.amount_high ?? null,
-          publication_date: positioning ? publication : null,
+          publication_date: positioning ? publication : "",
           settlement_date: positioning ? settlement : null,
           ratio: positioning ? entry.ratio ?? 1 : null,
           days_to_cover: positioning && financial ? entry.days_to_cover ?? null : null,

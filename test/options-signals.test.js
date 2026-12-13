@@ -202,8 +202,8 @@ test("the store persists the ratio, both dates, source fields and one key per ac
 
     const signal = getSignal(db, db.prepare("SELECT id FROM signals WHERE kind = 'unusual_call_volume'").get().id);
     assert.equal(signal.external_id, `${symbol}-${DAY}|C`);
-    assert.equal(signal.observed_at, `${DAY}T00:00:00.000Z`, "the observed day is the report date, not the fetch time");
-    assert.equal(signal.informed_at, `${DAY}T00:00:00.000Z`);
+    assert.equal(signal.observed_at, AT, "the observed instant is the publication, not the report session");
+    assert.equal(signal.informed_at, `${DAY}T00:00:00.000Z`, "the informed instant stays the report session");
     assert.equal(signal.publication_date, "2026-12-14");
     assert.equal(signal.settlement_date, DAY);
     assert.equal(signal.ratio, 5);
@@ -219,6 +219,19 @@ test("the store persists the ratio, both dates, source fields and one key per ac
     const skew = getSignal(db, db.prepare("SELECT id FROM signals WHERE kind = 'options_skew_bullish'").get().id);
     assert.equal(skew.external_id, `${symbol}-${DAY}|SKEW`);
     assert.equal(skew.ratio, 2);
+  } finally {
+    db.close();
+  }
+});
+
+test("the store refuses a report with no publication date", () => {
+  const db = liveDb();
+  try {
+    seedHistory(db);
+    const broken = record({ publication_date: "" });
+    broken.candidate.publication_date = "";
+    assert.throws(() => store(db, broken), /publication date/i);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 0);
   } finally {
     db.close();
   }

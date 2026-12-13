@@ -27,7 +27,7 @@ const SIGNAL_COLUMNS = {
   band_tiers_json: "TEXT",
   relationship_discount: "REAL",
   half_life_days: "REAL",
-  publication_date: "TEXT",
+  publication_date: "TEXT NOT NULL DEFAULT ''",
   settlement_date: "TEXT",
   ratio: "REAL",
   days_to_cover: "REAL",

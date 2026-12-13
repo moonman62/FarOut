@@ -354,7 +354,7 @@ export async function parse(bytes, item) {
     document: {
       symbol,
       report_date: item.report_date,
-      publication_date: item.publication_date ?? etDate(new Date(report.fetched_at)),
+      publication_date: item.publication_date ?? (report.fetched_at ? etDate(new Date(report.fetched_at)) : ""),
       fetched_at: report.fetched_at ?? null,
       call_volume: call.total,
       put_volume: put.total,
@@ -434,8 +434,11 @@ function signalCopy(document, fact) {
 /**
  * Store the aggregate and its inbox evidence, then one signal per side past the volume floors and,
  * when the moneyness coverage and spot carry it, one skew signal. The signal key is the accession
- * and side, so a rerun updates the row instead of adding one. `observed_at` is the report session,
- * never the fetch instant.
+ * and side, so a rerun updates the row instead of adding one. `observed_at` is the publication
+ * instant, never the report session; `informed_at` is the session, so lag and age stay separate.
+ *
+ * A publication date is required: the schema's empty-string default only exists for older rows, and
+ * a store with no day would silently age every print from its session.
  */
 export function store(db, record) {
   const item = record.candidate;
@@ -464,6 +467,9 @@ export function store(db, record) {
   }
 
   const document = parsed.document;
+  const publication = String(item.publication_date ?? document.publication_date ?? "").slice(0, 10);
+  if (!publication) throw new Error("The OCC report has no publication date; the store refuses it.");
+  document.publication_date = publication;
   // The baseline is read before this report lands, and strictly before its day, so a rerun of the
   // same session compares the same history rather than the row it just wrote.
   const classification = classifyOptions({
@@ -496,8 +502,13 @@ export function store(db, record) {
 
   const ticker = String(document.symbol).toUpperCase();
   const universe = universeByTicker(db, ticker);
-  const observedAt = `${document.report_date}T00:00:00.000Z`;
-  const alertDay = document.publication_date ?? document.report_date;
+  const sessionAt = `${document.report_date}T00:00:00.000Z`;
+  // A candidate accepted on the publication day keeps its real instant; a replay with a stale
+  // acceptance still observes the publication, never the later fetch.
+  const observedAt = String(item.accepted_at ?? "").startsWith(publication)
+    ? item.accepted_at
+    : `${publication}T00:00:00.000Z`;
+  const alertDay = publication;
   const spot = Number.isFinite(Number(document.spot)) && Number(document.spot) > 0 ? Number(document.spot) : null;
   const fields = sourceFields(record.source);
   const rowKeys = [];
@@ -520,9 +531,9 @@ export function store(db, record) {
       title: copy.title,
       detail: copy.detail,
       strength: 1,
-      informed_at: observedAt,
+      informed_at: sessionAt,
       observed_at: observedAt,
-      publication_date: document.publication_date ?? null,
+      publication_date: publication,
       settlement_date: document.report_date,
       ratio: fact.ratio,
       days_to_cover: null,
