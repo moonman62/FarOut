@@ -188,6 +188,13 @@ test("a positioning alert requires the book gate, not just a threshold print", (
   );
 });
 
+test("a positioning row without a stored rule still passes through the book gate", () => {
+  const noRule = structural({ eligibility_rule: null });
+  assert.equal(alertEligible(noRule, { peers: [], aix: 40 }), false, "the lens gates, not the rule column");
+  assert.equal(alertEligible(noRule, { peers: [peer()], aix: 40 }), true, "a second lens opens it");
+  assert.equal(alertEligible(noRule, { peers: [], aix: POSITIONING_BOOK_AIX }), true, "the AIX escape opens it");
+});
+
 test("a positioning alert needs a threshold-kind row and a resolved price", () => {
   assert.equal(alertEligible(structural({ strength_model: "value_role" }), { peers: [peer()], aix: 40 }), false);
   assert.equal(alertEligible(structural({ source: "demo" }), { peers: [peer()], aix: 40 }), true);
