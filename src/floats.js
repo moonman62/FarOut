@@ -11,13 +11,12 @@
 // and does not set the date, so the next `pnpm floats` retries it. A name refreshed inside 30 days
 // is skipped, which also makes an interrupted run resumable.
 
-import { upsertIssuerStub } from "./repo.js";
+import { staleFloatTargets, upsertIssuerStub } from "./repo.js";
 
 export const FLOAT_PROXY_TAG = "dei:EntityCommonStockSharesOutstanding";
 export const FLOAT_PROXY_LABEL = "SEC shares-outstanding float proxy";
 export const FLOAT_REFRESH_DAYS = 30;
 
-const DAY_MS = 86_400_000;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -43,21 +42,6 @@ export function parseSharesOutstanding(body) {
     }
   }
   return best;
-}
-
-/**
- * Active universe names whose proxy is missing or older than the refresh window. A real float with
- * no date is stale too: the date is the cache's only age.
- */
-export function staleFloatTargets(db, { now = new Date(), refreshDays = FLOAT_REFRESH_DAYS } = {}) {
-  const cutoff = new Date(now.getTime() - refreshDays * DAY_MS).toISOString();
-  return db.prepare(`
-    SELECT u.cik, u.ticker, u.name
-    FROM universe u
-    LEFT JOIN issuers i ON i.ticker = u.ticker
-    WHERE u.delisted_at IS NULL
-      AND (i.ticker IS NULL OR i.float_shares <= 0 OR i.float_fetched_at IS NULL OR i.float_fetched_at < ?)
-    ORDER BY u.ticker`).all(cutoff);
 }
 
 /**

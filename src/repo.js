@@ -439,6 +439,22 @@ export function issuerFloat(db, ticker) {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+/**
+ * Active universe names whose float proxy is missing or older than the refresh window. A real float
+ * with no date is stale too: the date is the cache's only age. The caller passes the refresh window
+ * and clock, so this stays free of the float module's I/O.
+ */
+export function staleFloatTargets(db, { now = new Date(), refreshDays = 30 } = {}) {
+  const cutoff = new Date(now.getTime() - refreshDays * 86_400_000).toISOString();
+  return db.prepare(`
+    SELECT u.cik, u.ticker, u.name
+    FROM universe u
+    LEFT JOIN issuers i ON i.ticker = u.ticker
+    WHERE u.delisted_at IS NULL
+      AND (i.ticker IS NULL OR i.float_shares <= 0 OR i.float_fetched_at IS NULL OR i.float_fetched_at < ?)
+    ORDER BY u.ticker`).all(cutoff);
+}
+
 /** The only rows a price or discovery pass should touch. */
 export function universeForPricing(db) {
   return activeUniverse(db);
