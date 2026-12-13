@@ -1,4 +1,4 @@
-﻿// The committed House fixture set: every parser state and every eligibility branch, all offline.
+// The committed House fixture set: every parser state and every eligibility branch, all offline.
 // Each case owns its price bar, so fit, non-fit, late, identity and band behaviour are observable
 // through the intake seam without a network call or a hand-edited PDF.
 
@@ -71,9 +71,10 @@ const signals = (db) => db.prepare("SELECT * FROM signals ORDER BY id").all();
 const alerts = (db) => db.prepare("SELECT * FROM alerts ORDER BY id").all();
 
 test("the fixture set covers every state and every parser state offline", () => {
-  assert.deepEqual(STATES, ["AR", "GA", "MA", "TN"]);
+  assert.deepEqual(STATES, ["AQ", "AR", "CA", "GA", "IN", "MA", "NC", "NY", "OK", "TN"]);
   assert.deepEqual(CASES.map((item) => item.id).sort(),
-    ["ambiguous", "encrypted", "high-band", "late", "non-fit", "normal", "scan"]);
+    ["ambiguous", "aq-staples", "ca-beverage", "encrypted", "high-band", "in-materials",
+      "late", "nc-materials", "non-fit", "normal", "ny-financials", "ok-energy", "scan"]);
   assert.ok(CASES.filter((item) => item.state).length >= STATES.length, "one fixture per state");
   assert.ok(CASES.every((item) => item.bytes || item.pages), "every case is self-contained");
   const priced = CASES.filter((item) => item.expected.outcome === "parsed");

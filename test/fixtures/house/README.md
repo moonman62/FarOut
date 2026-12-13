@@ -20,7 +20,9 @@ Source URL shape: `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/{YYY
 
 `cases.js` holds the offline cases that cover every parser state and every eligibility branch, each
 with its own explicit price bar: `high-band`, `ambiguous`, `late`, `non-fit`, plus the recorded
-`normal`, `encrypted` and `scan` cases above. Its page builder reproduces the Clerk header geometry,
+`normal`, `encrypted` and `scan` cases above. Six more cases (`ca-beverage`, `ok-energy`,
+`aq-staples`, `in-materials`, `nc-materials`, `ny-financials`) bring the set to ten distinct states;
+`ny-financials` uses a member row added to the trimmed MemberData capture. Its page builder reproduces the Clerk header geometry,
 so no case needs a network call. `MemberData-ambiguous.xml` is the official capture with a second
 exact Hill/AR02 row, which exercises the ambiguous queue branch. `test/house-fixtures.test.js` drives
 the whole set through the intake seam and the ledger gate.
