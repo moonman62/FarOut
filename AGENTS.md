@@ -9,6 +9,8 @@ FAROUT_MODE=demo pnpm start
 pnpm check        # syntax + full suite; the pre-commit hook runs it
 pnpm smoke
 pnpm ui:probe     # headless routes, both themes and widths, screenshots
+pnpm members:probe # read-only check of the live member list
+pnpm house:probe  # read-only index + one PTR parse
 pnpm contact --email=you@example.com
 pnpm universe     # live first: resolve universe + watchlist to CIKs
 pnpm ingest       # polite EDGAR pass, then prices, snapshot and ledger
@@ -70,4 +72,6 @@ Five canonical roles. See `docs/agents/triage-labels.md`.
 ### Domain docs
 
 Single-context. Glossary at `GLOSSARY.md`, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
+
 
