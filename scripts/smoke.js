@@ -21,6 +21,8 @@ try {
     ["GET", "/api/v1/issuers/VST/brief"],
     ["GET", "/api/v1/signals?lens=positioning"],
     ["GET", "/api/v1/filings"],
+    ["GET", "/api/v1/filings/queue"],
+    ["GET", "/api/v1/members"],
     ["GET", "/api/v1/ingest/status"],
     ["GET", "/api/v1/ledger"],
     ["GET", "/api/v1/ledger/books"],

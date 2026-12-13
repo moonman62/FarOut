@@ -9,14 +9,15 @@
 // moves, keeping the night closed.
 
 import { etDate } from "../market-calendar.js";
-import { houseDocumentUrl, memberKey, parseHouseIndex } from "../house.js";
+import { houseDocumentUrl, parseHouseIndex } from "../house.js";
 import { parsePtrPages } from "../house-ptr.js";
 import { extractPdfText } from "../document-text.js";
 import { ensureMembers } from "../members.js";
+import { ensureFilerActor, matchMember } from "../identity.js";
 import { AIX2 } from "../config.js";
 import {
-  houseAmendmentCandidates, ingestSignal, memberRows, restoreAccession, setInboxTicker,
-  supersedeAccession, upsertActor, upsertInboxRow, upsertIssuerStub
+  houseAmendmentCandidates, ingestSignal, restoreAccession, setInboxTicker,
+  supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
 import { registerEligibilityRule } from "./contract.js";
@@ -79,10 +80,7 @@ async function nightly({ db, transport, cursorFor, now }) {
   const year = yearOf(now);
 
   // The member list is a second request only when the stored snapshot is stale.
-  const members = await ensureMembers(db, transport, now);
-  const byKey = new Map(members.map((member) => [memberKey({
-    lastName: member.last_name, firstName: member.first_name, stateDistrict: member.state_district
-  }), member]));
+  await ensureMembers(db, transport, now);
 
   const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
   const rows = parseHouseIndex(bytes.toString("utf8"));
@@ -103,10 +101,22 @@ async function nightly({ db, transport, cursorFor, now }) {
     const candidates = byClass.get(docClass)
       .filter((row) => Number(row.docId) > afterDocId)
       .map((row) => {
-        const member = byKey.get(memberKey({ lastName: row.last, firstName: row.first, stateDistrict: row.stateDst }));
-        return member ? candidate(row, member, year) : null;
+        // The index is the first identity evidence, never the answer: a row without a clean match
+        // still becomes a candidate, and the queue row keeps it reviewable before any PDF lands.
+        const filer = {
+          last: row.last,
+          first: row.first,
+          state_district: row.stateDst,
+          name: [row.first, row.last].filter(Boolean).join(" ")
+        };
+        const match = matchMember(db, filer);
+        if (match.status !== "resolved") {
+          ensureFilerActor(db, {
+            sourceId: descriptor.id, accession: row.docId, filer, at: now.toISOString()
+          });
+        }
+        return candidate(row, match.member, year);
       })
-      .filter(Boolean)
       .sort((a, b) => Number(a.doc_id) - Number(b.doc_id));
     if (candidates.length) subjects.push({ subject, groups: [{ candidates }] });
   }
@@ -147,16 +157,24 @@ export async function parse(bytes, item, context = {}) {
   return parsePtrPages(extracted.pages, { docId: String(item.external_id) });
 }
 
-// The later identity ticket queues an unmatched filer; here the index member wins, and a retry
-// (which loses the candidate member) is resolved exactly against the stored member list.
-function resolveMember(db, item, document) {
-  if (item.member) return item.member;
-  const filer = document.filer;
-  if (!filer?.last || !filer.state_district) return null;
-  const wanted = memberKey({ lastName: filer.last, firstName: filer.first, stateDistrict: filer.state_district });
-  return memberRows(db).find((member) => memberKey({
-    lastName: member.last_name, firstName: member.first_name, stateDistrict: member.state_district
-  }) === wanted) ?? null;
+/**
+ * The printed filer is the identity input, always re-resolved against the stored official list —
+ * a candidate's `member` is only discovery's earlier guess. A retry keeps the index filer fields
+ * so it can still resolve after the candidate loses its member.
+ */
+function filerOf(item, document) {
+  if (document.filer) {
+    return { ...document.filer, state_district: document.filer.state_district ?? item.state_dst ?? null };
+  }
+  if (!item.filer?.last || !item.filer?.first) return null;
+  const stateDistrict = item.state_dst
+    ?? [item.filer.state, item.filer.district].filter(Boolean).join("");
+  return {
+    last: item.filer.last,
+    first: item.filer.first,
+    state_district: stateDistrict || null,
+    name: item.filer.name ?? [item.filer.first, item.filer.last].filter(Boolean).join(" ")
+  };
 }
 
 function companyOf(asset) {
@@ -236,13 +254,13 @@ export function store(db, record) {
   }
 
   const document = parsed.document;
-  const member = resolveMember(db, item, document);
-  const actorId = member ? actorKey(member) : null;
-  if (actorId) {
-    upsertActor(db, {
-      id: actorId, name: member.name, role: "Representative", org: "House", kind: "politician"
-    });
-  }
+  const filer = filerOf(item, document);
+  // Every row gets an actor, resolved or not. An unresolved one is queued here and stays out of AIX
+  // until an operator promotes it; the printed filer, never `item.member`, decides the match.
+  const identity = ensureFilerActor(db, {
+    sourceId: id, accession: String(item.external_id), filer, at
+  });
+  const actorId = identity.actorId;
 
   // Only rows whose asset resolves to a ticker can enter the issuer index; the rest stay in the
   // raw text and the inbox note.
@@ -273,7 +291,7 @@ export function store(db, record) {
       .run(superseder, id, String(item.external_id));
   }
 
-  const filedName = document.filer?.name ?? member?.name ?? "A House filer";
+  const filedName = document.filer?.name ?? filer?.name ?? "A House filer";
   const kindOf = new Map([["bullish", "purchase"], ["bearish", "sale"], ["neutral", "acquisition"]]);
   const relationshipOf = new Map([["self", ""], ["spouse", "spouse "], ["dependent", "dependent-child "], ["joint", "joint "]]);
 

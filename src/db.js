@@ -57,6 +57,26 @@ const INBOX_COLUMNS = {
   subject: "TEXT"
 };
 
+// Ticket 05 identity: an unresolved actor is a queue state, not a different table, and the member
+// fields are the official-list answer once a human resolves it.
+const ACTOR_COLUMNS = {
+  status: "TEXT NOT NULL DEFAULT 'resolved' CHECK (status IN ('resolved','unresolved'))",
+  chamber: "TEXT",
+  state: "TEXT",
+  district: "TEXT",
+  bioguide_id: "TEXT",
+  queue_reason: "TEXT",
+  resolved_at: "TEXT"
+};
+
+const MEMBER_COLUMNS = {
+  committees: "TEXT NOT NULL DEFAULT '[]'"
+};
+
+const QUEUE_COLUMNS = {
+  identity_key: "TEXT"
+};
+
 // Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
 // the partial uniqueness guard never collides with the authored fixtures.
 const ALERT_COLUMNS = {
@@ -146,6 +166,13 @@ function addMissingColumns(db) {
     db.exec(`ALTER TABLE alerts ADD COLUMN ${column} ${ddl}`);
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_ticker_day ON alerts(ticker, day) WHERE day IS NOT NULL");
+
+  addColumns(db, "actors", ACTOR_COLUMNS);
+  addColumns(db, "members", MEMBER_COLUMNS);
+  addColumns(db, "identity_queue", QUEUE_COLUMNS);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_identity_queue_state ON identity_queue(state, created_at DESC)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_member_committees_comcode ON member_committees(comcode)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_actors_identity_status ON actors(status)");
 
   addColumns(db, "cohorts", COHORT_COLUMNS);
   addColumns(db, "paper_positions", POSITION_COLUMNS);

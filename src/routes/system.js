@@ -87,7 +87,7 @@ For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].so
 
 Retention: raw XML is pruned after 90 days. Signals, price bars, filings inbox and the ledger stay forever, and every signal keeps its accession and SEC provenance URL after the local file is gone. A document still cited by an open pick or cohort is never pruned.
 
-Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,watchlist,alerts,notes,filings,ledger,ingest,calibration}. Writes are JSON.
+Endpoints: /api/v1/{meta,opportunities,issuers,signals,actors,members,watchlist,alerts,notes,filings,ledger,ingest,calibration}. Writes are JSON.
 
 The live desk ingests nightly at 23:30 New York. Read ingest health at GET /api/v1/ingest/status (last run, last success, rejects, throttle). Throttle recovery and the success read are in docs/RUNBOOK.md; a throttled run resumes with \`pnpm ingest:resume\`.
 `;
@@ -129,6 +129,22 @@ function openapi() {
       "/api/v1/issuers/{ticker}/brief": { get: { summary: "Agent brief with facts, counters and unknowns", parameters: [{ name: "ticker", in: "path", required: true, schema: { type: "string" } }], responses: { ...ok({ $ref: "#/components/schemas/Brief" }), 404: err, 401: err } } },
       "/api/v1/signals": { get: { summary: "Filtered signal feed", responses: { ...ok({ type: "object" }), 401: err } } },
       "/api/v1/actors": { get: { summary: "Actor leaderboard", responses: { ...ok({ type: "object" }), 401: err } } },
+      "/api/v1/actors/{id}/resolve": {
+        post: {
+          summary: "Promote an unresolved queued actor onto an official member and re-evaluate its rows",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+          requestBody: { content: { "application/json": { schema: { type: "object", required: ["bioguide_id"], properties: { bioguide_id: { type: "string" } } } } } },
+          responses: { ...ok({ type: "object" }), 400: err, 404: err, 409: err, 401: err }
+        }
+      },
+      "/api/v1/members": {
+        get: {
+          summary: "Official member list, or a name search for the identity picker",
+          parameters: [{ name: "q", in: "query", schema: { type: "string" } }],
+          responses: { ...ok({ type: "object" }), 401: err }
+        }
+      },
+      "/api/v1/members/refresh": { post: { summary: "Refresh the official member list and committees now", responses: { ...ok({ type: "object" }), 401: err, 502: err, 503: err } } },
       "/api/v1/watchlist": {
         get: { summary: "Watchlist with current scores", responses: { ...ok({ type: "object" }), 401: err } },
         post: { summary: "Track a ticker", requestBody: { content: { "application/json": { schema: { type: "object", required: ["ticker"], properties: { ticker: { type: "string" }, note: { type: "string" } } } } } }, responses: { 201: { description: "Created" }, 400: err, 401: err } }
@@ -142,12 +158,30 @@ function openapi() {
         get: {
           summary: "Filing inbox with parse state, rejection reasons and amendment/deletion links",
           parameters: [
-            { name: "state", in: "query", schema: { enum: ["fetched", "parsed", "rejected", "superseded", "deleted"] } },
+            { name: "state", in: "query", schema: { enum: ["fetched", "parsed", "needs_ocr", "rejected", "superseded", "deleted"] } },
             { name: "ticker", in: "query", schema: { type: "string" } },
             { name: "limit", in: "query", schema: { type: "integer", maximum: 100 } },
             { name: "offset", in: "query", schema: { type: "integer" } }
           ],
           responses: { ...ok({ type: "object" }), 401: err }
+        }
+      },
+      "/api/v1/filings/queue": {
+        get: {
+          summary: "Unresolved filer queue: reason, printed filer and official candidates",
+          parameters: [
+            { name: "state", in: "query", schema: { enum: ["open", "resolved"] } },
+            { name: "limit", in: "query", schema: { type: "integer", maximum: 200 } }
+          ],
+          responses: { ...ok({ type: "object" }), 401: err }
+        }
+      },
+      "/api/v1/filings/queue/{id}/resolve": {
+        post: {
+          summary: "Resolve one queue row onto an official bioguide id",
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          requestBody: { content: { "application/json": { schema: { type: "object", required: ["bioguide_id"], properties: { bioguide_id: { type: "string" } } } } } },
+          responses: { ...ok({ type: "object" }), 400: err, 404: err, 409: err, 401: err }
         }
       },
       "/api/v1/ingest/status": {

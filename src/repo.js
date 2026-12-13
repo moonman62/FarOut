@@ -12,7 +12,10 @@ const mapIssuer = (r) => ({
 
 const mapActor = (r) => ({
   id: r.id, name: r.name, kind: r.kind, role: r.role, org: r.org, party: r.party,
-  committee: r.committee, alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio
+  committee: r.committee, alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio,
+  status: r.status ?? "resolved", chamber: r.chamber ?? null, state: r.state ?? null,
+  district: r.district ?? null, bioguide_id: r.bioguide_id ?? null,
+  queue_reason: r.queue_reason ?? null, resolved_at: r.resolved_at ?? null
 });
 
 const mapSignal = (r) => ({
@@ -43,13 +46,14 @@ const mapSignal = (r) => ({
     : 0,
   actor: r.actor_name ? {
     id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role_now ?? r.actor_role,
-    org: r.actor_org, alpha: r.actor_alpha
+    org: r.actor_org, alpha: r.actor_alpha, status: r.actor_status ?? "resolved",
+    chamber: r.actor_chamber ?? null
   } : null
 });
 
 const SIGNAL_SELECT = `
   SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role_now,
-         a.org AS actor_org, a.alpha AS actor_alpha
+         a.org AS actor_org, a.alpha AS actor_alpha, a.status AS actor_status, a.chamber AS actor_chamber
   FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
 
 /**
@@ -191,13 +195,15 @@ export function getSignal(db, id, { today = null } = {}) {
   return row ? withAdjustedPrices(db, mapSignal(row), today) : null;
 }
 
-export function listActors(db, { kind, sort = "alpha", limit = 50, offset = 0 } = {}) {
+export function listActors(db, { kind, status, sort = "alpha", limit = 50, offset = 0 } = {}) {
   const order = sort === "signals" ? "signal_count DESC, alpha DESC" : "alpha DESC, signal_count DESC";
-  const where = kind ? "WHERE kind = ?" : "";
-  const params = kind ? [kind] : [];
+  const where = [];
+  const params = [];
+  if (kind) { where.push("kind = ?"); params.push(kind); }
+  if (status) { where.push("a.status = ?"); params.push(status); }
   return db.prepare(`
     SELECT a.*, (SELECT COUNT(*) FROM signals s WHERE s.actor_id = a.id) AS signal_count
-    FROM actors a ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+    FROM actors a ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ? OFFSET ?`)
     .all(...params, clamp(limit, 1, 100), offset)
     .map((r) => ({ ...mapActor(r), signal_count: r.signal_count }));
 }
@@ -206,7 +212,9 @@ export function getActor(db, id) {
   const row = db.prepare("SELECT * FROM actors WHERE id = ?").get(id);
   if (!row) return null;
   const signals = db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.observed_at DESC LIMIT 20`).all(id).map(mapSignal);
-  return { ...mapActor(row), signals };
+  const actor = mapActor(row);
+  if (actor.bioguide_id) actor.committees = memberCommittees(db, actor.bioguide_id);
+  return { ...actor, signals };
 }
 
 /**
@@ -551,12 +559,25 @@ export function upsertIssuerStub(db, { ticker, name, cik }) {
     .run(ticker, name || ticker, cik, cik);
 }
 
-export function upsertActor(db, { id, name, role, org, kind = "insider" }) {
+export function upsertActor(db, {
+  id, name, role, org, kind = "insider", status = "resolved", chamber = null, state = null,
+  district = null, bioguideId = null, committee = null, queueReason = null, resolvedAt = null
+}) {
   db.prepare(`
-    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
-    VALUES(?, ?, ?, ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live filing.')
-    ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
-    .run(id, name, kind, role, org ?? null);
+    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio, status, chamber,
+      state, district, bioguide_id, committee, queue_reason, resolved_at)
+    VALUES(?, ?, ?, ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live filing.', ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name, role = excluded.role, org = excluded.org, status = excluded.status,
+      chamber = COALESCE(excluded.chamber, actors.chamber),
+      state = COALESCE(excluded.state, actors.state),
+      district = COALESCE(excluded.district, actors.district),
+      bioguide_id = COALESCE(excluded.bioguide_id, actors.bioguide_id),
+      committee = COALESCE(excluded.committee, actors.committee),
+      queue_reason = COALESCE(excluded.queue_reason, actors.queue_reason),
+      resolved_at = COALESCE(excluded.resolved_at, actors.resolved_at)`)
+    .run(id, name, kind, role, org ?? null, status, chamber, state, district, bioguideId, committee,
+      queueReason, resolvedAt);
 }
 
 export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
@@ -634,19 +655,166 @@ export function memberRows(db) {
   return db.prepare("SELECT * FROM members WHERE chamber = 'House' ORDER BY last_name, first_name").all();
 }
 
+/** Every stored member, House or Senate, for identity matching. */
+export function allMemberRows(db) {
+  return db.prepare("SELECT * FROM members ORDER BY last_name, first_name").all();
+}
+
+/** One member by bioguide id, for a manual resolution. */
+export function memberByBioguide(db, bioguideId) {
+  return db.prepare("SELECT * FROM members WHERE bioguide_id = ?").get(String(bioguideId)) ?? null;
+}
+
+/** Official assignments for one member, with the committee name when the list published it. */
+export function memberCommittees(db, bioguideId) {
+  return db.prepare(`
+    SELECT mc.comcode, mc.rank, c.name
+    FROM member_committees mc LEFT JOIN committees c ON c.comcode = mc.comcode
+    WHERE mc.bioguide_id = ? ORDER BY mc.comcode`).all(String(bioguideId));
+}
+
+/** A name search for the queue's member picker; exact-ish prefix on either name part. */
+export function searchMembers(db, q, limit = 20) {
+  const needle = `%${String(q ?? "").trim().toLowerCase()}%`;
+  return db.prepare(`
+    SELECT * FROM members
+    WHERE lower(last_name) LIKE ? OR lower(first_name) LIKE ? OR lower(name) LIKE ?
+    ORDER BY last_name, first_name LIMIT ?`).all(needle, needle, needle, clamp(limit, 1, 50));
+}
+
 /** Replace the member list with one official snapshot; the caller owns the transaction. */
 export function replaceMembers(db, members, { at }) {
   db.prepare("DELETE FROM members").run();
+  db.prepare("DELETE FROM member_committees").run();
+  db.prepare("DELETE FROM committees").run();
   const insert = db.prepare(`
     INSERT INTO members(bioguide_id, first_name, last_name, name, suffix, state, district,
-      state_district, chamber, party, updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?)`);
+      state_district, chamber, party, committees, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const assignment = db.prepare(`
+    INSERT INTO member_committees(bioguide_id, comcode, rank, subcommittee_json, updated_at)
+    VALUES(?,?,?,?,?)`);
+  const committee = db.prepare(`
+    INSERT INTO committees(comcode, name, updated_at) VALUES(?,?,?)
+    ON CONFLICT(comcode) DO UPDATE SET name = COALESCE(excluded.name, committees.name), updated_at = excluded.updated_at`);
   for (const member of members) {
+    const committees = member.committees ?? [];
     insert.run(
       member.bioguideId, member.firstName, member.lastName, member.name, member.suffix ?? null,
-      member.state, member.district, member.stateDistrict, member.chamber, member.party ?? null, at
+      member.state, member.district, member.stateDistrict, member.chamber, member.party ?? null,
+      JSON.stringify(committees), at
     );
+    for (const entry of committees) {
+      assignment.run(member.bioguideId, entry.comcode, entry.rank ?? null, JSON.stringify(entry.subcommittees ?? []), at);
+      committee.run(entry.comcode, entry.name ?? null, at);
+    }
   }
+}
+
+/* --------------------------------------------------------------- identity queue */
+
+/** Keep one review row per source document; a rerun refreshes its evidence, never reopens it. */
+export function upsertIdentityQueue(db, {
+  sourceId, accession, actorId, reason, identityKey = null, filer, candidates = [], note, at
+}) {
+  db.prepare(`
+    INSERT INTO identity_queue(source_id, accession, actor_id, reason, identity_key, filer_json, candidates_json, note, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(source_id, accession) DO UPDATE SET
+      actor_id = excluded.actor_id, reason = excluded.reason, identity_key = excluded.identity_key,
+      filer_json = excluded.filer_json,
+      candidates_json = excluded.candidates_json, note = excluded.note`)
+    .run(String(sourceId), String(accession), actorId, reason, identityKey, JSON.stringify(filer ?? {}),
+      JSON.stringify(candidates), note ?? null, at);
+}
+
+/** The open review queue, newest first, with only the fields an operator needs. */
+export function identityQueue(db, { state = "open", limit = 100, offset = 0 } = {}) {
+  const rows = db.prepare(`
+    SELECT q.*, a.name AS actor_name, a.status AS actor_status, i.document_url, i.form_type
+    FROM identity_queue q
+    LEFT JOIN actors a ON a.id = q.actor_id
+    LEFT JOIN filings_inbox i ON i.source_id = q.source_id AND i.accession = q.accession
+    ${state ? "WHERE q.state = ?" : ""}
+    ORDER BY q.created_at DESC, q.id DESC LIMIT ? OFFSET ?`)
+    .all(...(state ? [state] : []), clamp(limit, 1, 200), offset);
+  return rows.map((row) => ({
+    ...row,
+    filer: JSON.parse(row.filer_json || "{}"),
+    candidates: JSON.parse(row.candidates_json || "[]")
+  }));
+}
+
+export function identityQueueCount(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM identity_queue WHERE state = 'open'").get().n;
+}
+
+export function identityQueueRow(db, id) {
+  return db.prepare("SELECT * FROM identity_queue WHERE id = ?").get(Number(id)) ?? null;
+}
+
+/** The member actor a previous manual resolution pinned to this filer key, if any. */
+export function identityAlias(db, identityKey) {
+  return db.prepare("SELECT * FROM identity_aliases WHERE identity_key = ?").get(String(identityKey)) ?? null;
+}
+
+export function upsertIdentityAlias(db, { identityKey, actorId, bioguideId, at }) {
+  db.prepare(`
+    INSERT INTO identity_aliases(identity_key, actor_id, bioguide_id, created_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(identity_key) DO UPDATE SET actor_id = excluded.actor_id,
+      bioguide_id = excluded.bioguide_id, created_at = excluded.created_at`)
+    .run(String(identityKey), actorId, String(bioguideId), at);
+}
+
+/** The open rows one unresolved actor still holds. */
+export function openIdentityQueueForActor(db, actorId) {
+  return db.prepare("SELECT * FROM identity_queue WHERE actor_id = ? AND state = 'open'").all(actorId);
+}
+
+/**
+ * Promote an unresolved actor onto the official member actor. Every stored signal moves with it,
+ * the queue rows close against the new actor and the old placeholder is removed. Returns null when
+ * the actor or the member is unknown.
+ */
+export function promoteActorToMember(db, { actorId, member, at, note = null }) {
+  const actor = db.prepare("SELECT * FROM actors WHERE id = ?").get(actorId);
+  if (!actor) return null;
+  if (actor.status !== "unresolved") return { conflict: "actor_resolved", actor };
+  if (!member) return { conflict: "member_unknown" };
+
+  const targetId = `bioguide:${member.bioguide_id}`;
+  const committees = memberCommittees(db, member.bioguide_id).map((entry) => entry.comcode).join(",");
+  const role = member.chamber === "Senate" ? "Senator" : "Representative";
+  const existing = db.prepare("SELECT * FROM actors WHERE id = ?").get(targetId);
+  if (existing) {
+    db.prepare(`UPDATE actors SET status = 'resolved', role = ?, chamber = ?, state = ?, district = ?,
+      bioguide_id = ?, committee = COALESCE(?, committee), resolved_at = ?, queue_reason = NULL
+      WHERE id = ?`)
+      .run(role, member.chamber, member.state, member.district, member.bioguide_id, committees || null, at, targetId);
+  } else {
+    db.prepare(`INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio, status,
+      chamber, state, district, bioguide_id, committee, resolved_at)
+      VALUES(?, ?, 'politician', ?, ?, 0.5, 0.5, 0, 'Member identity resolved from the official House list.',
+        'resolved', ?, ?, ?, ?, ?, ?)`)
+      .run(targetId, member.name, role, member.chamber, member.chamber, member.state, member.district,
+        member.bioguide_id, committees || null, at);
+  }
+
+  const signals = db.prepare("UPDATE signals SET actor_id = ? WHERE actor_id = ?").run(targetId, actorId).changes;
+  // Pin the filer key so later index evidence resolves instead of reopening a placeholder.
+  const keys = db.prepare("SELECT identity_key FROM identity_queue WHERE actor_id = ? AND state = 'open'")
+    .all(actorId).map((row) => row.identity_key).filter(Boolean);
+  for (const key of keys) {
+    upsertIdentityAlias(db, { identityKey: key, actorId: targetId, bioguideId: member.bioguide_id, at });
+  }
+  const queued = db.prepare(`
+    UPDATE identity_queue SET actor_id = ?, state = 'resolved', resolved_at = ?,
+      resolved_bioguide_id = ?, note = COALESCE(?, note)
+    WHERE actor_id = ? AND state = 'open'`)
+    .run(targetId, at, member.bioguide_id, note, actorId).changes;
+  db.prepare("DELETE FROM actors WHERE id = ?").run(actorId);
+  return { actorId: targetId, signals_reassigned: Number(signals), queue_rows: Number(queued) };
 }
 
 /* ----------------------------------------------------------------- ingest */

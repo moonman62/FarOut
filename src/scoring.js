@@ -302,7 +302,9 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
   const crowding = live ? inferCrowding({ driftRatio, repeatFilings: repeats }) : signal.crowding;
   // The source's eligibility rule decides index membership; a source with no rule is always eligible.
   const eligibleByRule = signal.eligibility_rule ? isEligible(signal.eligibility_rule, signal) : true;
-  const inIndex = (live ? priced : true) && eligibleByRule;
+  // A filer the official list has not identified cannot carry actor alpha, so it waits in the queue.
+  const identityResolved = !actor || actor.status !== "unresolved";
+  const inIndex = (live ? priced : true) && eligibleByRule && identityResolved;
 
   const base = quality * recency * (WEIGHTS.lagFloor + WEIGHTS.lagSpan * lagValue);
 
@@ -339,6 +341,7 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
     });
     components.reasons = strengthReasons(derived, { priced, crowding, driftRatio, repeats });
     if (!eligibleByRule) components.reasons.push(`excluded by the source eligibility rule "${signal.eligibility_rule}"`);
+    if (!identityResolved) components.reasons.push("unresolved filer: the identity queue holds it out of AIX");
     if (posterior.usable) {
       components.reasons.push(`actor alpha ${posterior.alpha} from ${posterior.cohorts} cohorts against a ${posterior.prior} prior`);
     } else {

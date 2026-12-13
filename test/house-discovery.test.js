@@ -174,7 +174,7 @@ test("one index request yields only P rows for current members past the cursor",
   try {
     cursorAt(db, "20033725");
     const plan = await getSource(SOURCE).discover(context(db, transport));
-    assert.deepEqual(docIds(plan), ["20034473", "20036867", "9116249"], "P, current member, past the cursor, DocID order");
+    assert.deepEqual(docIds(plan), ["20034473", "20034740", "20036867", "9116249"], "P, past the cursor, DocID order; non-members kept");
     assert.equal(transport.calls.index, 1, "one index request per run");
     assert.equal(transport.calls.indexYear, YEAR);
     assert.deepEqual(transport.calls.documents, [], "discovery fetches no PDF");
@@ -202,6 +202,44 @@ test("a candidate carries the DocID-encoded external identity and the filer", as
     assert.equal(candidate.acceptedAt, "2026-12-10T00:00:00.000Z");
     assert.equal(candidate.form, "P");
     assert.equal(getSource(SOURCE).candidateKey(candidate, 3), "20036867|3", "row keys start at the DocID");
+  } finally {
+    db.close();
+  }
+});
+
+test("an unmatched filer stays a candidate and is queued for review, not dropped", async () => {
+  const db = liveDb();
+  const transport = fakeHouse({
+    zip: indexZip([row({ last: "Pappas", first: "Chris", stateDst: "NH01", docId: "20034740" })])
+  });
+  try {
+    const plan = await getSource(SOURCE).discover(context(db, transport));
+    assert.deepEqual(docIds(plan), ["20034740"]);
+    const [candidate] = plan.subjects[0].groups[0].candidates;
+    assert.equal(candidate.member, null);
+
+    const actor = db.prepare("SELECT * FROM actors WHERE status = 'unresolved'").get();
+    assert.ok(actor, "an unresolved actor exists");
+    assert.match(actor.id, /^unresolved:/);
+    const queued = db.prepare("SELECT * FROM identity_queue").get();
+    assert.equal(queued.accession, "20034740");
+    assert.equal(queued.actor_id, actor.id);
+    assert.equal(queued.reason, "unmatched");
+  } finally {
+    db.close();
+  }
+});
+
+test("the same index rerun does not duplicate an unresolved queue row", async () => {
+  const db = liveDb();
+  const transport = fakeHouse({
+    zip: indexZip([row({ last: "Pappas", first: "Chris", stateDst: "NH01", docId: "20034740" })])
+  });
+  try {
+    await getSource(SOURCE).discover(context(db, transport));
+    await getSource(SOURCE).discover(context(db, transport));
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM identity_queue").get().n, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM actors WHERE status = 'unresolved'").get().n, 1);
   } finally {
     db.close();
   }
