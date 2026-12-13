@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   reject_reason TEXT,
   note TEXT,
   raw_path TEXT,
+  raw_sha256 TEXT,
   document_url TEXT,
   period_of_report TEXT,
   original_submission_date TEXT,

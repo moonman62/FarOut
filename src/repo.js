@@ -554,9 +554,9 @@ export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
 export function upsertInboxRow(db, filing, state, extra = {}) {
   db.prepare(`
     INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
-      reject_reason, note, raw_path, document_url, period_of_report, original_submission_date,
+      reject_reason, note, raw_path, raw_sha256, document_url, period_of_report, original_submission_date,
       deleted_at, amendment_of)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(accession) DO UPDATE SET
       cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
       form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
@@ -565,6 +565,7 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
         THEN 'superseded' ELSE excluded.state END,
       reject_reason = excluded.reject_reason, note = excluded.note,
       raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
+      raw_sha256 = COALESCE(excluded.raw_sha256, filings_inbox.raw_sha256),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE filings_inbox.raw_pruned_at END,
       document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
       period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
@@ -574,7 +575,7 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
     .run(
       filing.accession, filing.cik, filing.ticker ?? null, filing.formType ?? "4",
       filing.filedAt ?? null, filing.fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
-      filing.rawPath ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
+      filing.rawPath ?? null, filing.rawSha256 ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
       extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null
     );
 }

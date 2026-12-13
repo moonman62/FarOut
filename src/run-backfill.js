@@ -8,8 +8,6 @@
 // skipped unless `restart` is set. It never creates ledger picks or cohorts: the ledger is the
 // nightly job's business, and go-live must start from an empty forward record.
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   BACKFILL_MONTHS,
   BACKFILL_NOTES_PATH,
@@ -22,7 +20,7 @@ import { backfillPages, backfillWindow, selectBackfillFilings } from "./backfill
 import { computeCalibration, calibrationNotes } from "./calibration.js";
 import { writeBackfillNotes } from "./backfill-notes.js";
 import { ensurePriceHistory } from "./prices.js";
-import { recordDeletedFiling, storeFiling } from "./filings.js";
+import { intakeAccession } from "./intake.js";
 import {
   accessionPriceCounts,
   advanceBackfillPage,
@@ -38,7 +36,6 @@ import {
 } from "./repo.js";
 
 const DAY_MS = 86_400_000;
-const tolerated = (status) => status === 403 || status === 404;
 
 const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
@@ -179,6 +176,10 @@ export async function runBackfill(db, {
         if (group.error) report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: group.error });
         report.filings_seen += group.selected.length;
         for (const candidate of group.selected) {
+          const result = await intakeAccession({
+            db, transport, issuer, at, runId, dryRun: true, refetchKnown: true
+          }, candidate);
+          if (result.outcome !== "dry") continue;
           report.would_fetch.push({
             cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
             form: candidate.form, accepted_at: candidate.acceptedAt
@@ -221,50 +222,28 @@ export async function runBackfill(db, {
       for (const candidate of group.selected) {
         report.filings_seen += 1;
 
-        let document;
-        try {
-          document = await transport.fetchAccession(issuer.cik, candidate.accession);
-        } catch (err) {
-          if (!tolerated(err.status)) {
-            report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
-            aborted = true;
-            break;
-          }
-          // A withdrawn accession is expected on a replay: keep the evidence, leave the index.
-          transaction(db, () => recordDeletedFiling(db, {
-            accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status
-          }));
+        // Intake owns the fetch, the raw hash and path, the store-or-deletion and the run
+        // attribution. It also restores the document-URL fallback the backfill lacked.
+        const result = await intakeAccession({
+          db, transport, issuer, at, rawDir, runId, refetchKnown: true,
+          calibration: true, calibrationRun: runId
+        }, candidate);
+
+        if (result.outcome === "error" || result.outcome === "throttled") {
+          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: result.error.message });
+          aborted = true;
+          break;
+        }
+        if (result.outcome === "deleted") {
           deletions += 1;
           report.deletions += 1;
           continue;
         }
-
-        let rawPath = null;
-        if (rawDir) {
-          mkdirSync(rawDir, { recursive: true });
-          rawPath = join(rawDir, `${candidate.accession.replace(/[^0-9A-Za-z-]/g, "")}.xml`);
-          writeFileSync(rawPath, document.xml ?? "");
-        }
-
-        let outcome;
-        try {
-          outcome = transaction(db, () => storeFiling(db, {
-            accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-            formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at,
-            rawXml: document.xml, rawPath,
-            sourceUrl: document.url ?? null, rawDocumentName: document.name,
-            calibration: true, calibrationRun: runId
-          }));
-        } catch (err) {
-          report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: err.message });
-          aborted = true;
-          break;
-        }
+        if (result.outcome === "skipped") continue;
 
         fetched += 1;
-        stored += outcome.row_keys.length;
-        if (outcome.state === "rejected") rejects += 1;
+        stored += result.row_keys.length;
+        if (result.outcome === "rejected") rejects += 1;
         const prices = accessionPriceCounts(db, candidate.accession);
         report.priced += prices.priced;
         report.unpriced += prices.unpriced;

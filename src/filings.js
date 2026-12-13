@@ -1,7 +1,7 @@
 // Filing inbox and store. Every fetched accession is recorded exactly once with its parse state;
 // a parse failure is a typed rejection, never a crash. Signals are written through repo.ingestSignal
-// so a rerun is idempotent. Ticket 04 calls storeFiling from discovery; ticket 05 extends it with
-// amendment supersession and 403/404 deletion tolerance.
+// so a rerun is idempotent. The intake seam calls storeFiling with the raw path and content hash;
+// a 403/404 on re-fetch is recorded through recordDeletedFiling.
 
 import { ownerActorId, parseForm4 } from "./form4.js";
 import {
@@ -188,7 +188,7 @@ function clusterTitle(title, kind) {
  *
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
- *          fetchedAt:string, rawXml:string|null, rawPath?:string, sourceUrl?:string,
+ *          fetchedAt:string, rawXml:string|null, rawPath?:string, rawSha256?:string, sourceUrl?:string,
  *          rawDocumentName?:string, ingestRunId?:number|null}} filing
  * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
  *           amendment_of:string|null}}

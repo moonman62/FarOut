@@ -16,6 +16,7 @@ test("an older database gains the amendment and withdrawal columns on open", () 
     first.exec("ALTER TABLE signals DROP COLUMN calibration_run");
     first.exec("ALTER TABLE signals DROP COLUMN actor_role");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN period_of_report");
+    first.exec("ALTER TABLE filings_inbox DROP COLUMN raw_sha256");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN original_submission_date");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN deleted_at");
     first.exec("DROP INDEX idx_alerts_ticker_day");
@@ -34,7 +35,7 @@ test("an older database gains the amendment and withdrawal columns on open", () 
       for (const column of ["calibration", "calibration_run", "actor_role"]) {
         assert.ok(signalColumns.has(column), `${column} is added back`);
       }
-      for (const column of ["period_of_report", "original_submission_date", "deleted_at"]) {
+      for (const column of ["period_of_report", "raw_sha256", "original_submission_date", "deleted_at"]) {
         assert.ok(inboxColumns.has(column), `${column} is added back`);
       }
       for (const column of ["day", "count", "source_url", "amends_accession"]) {
