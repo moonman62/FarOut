@@ -17,7 +17,7 @@ Single-context repo:
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-zero-dependency-node.md
+│   ├── 0001-zero-dependency-node.md (superseded by 0009 for the package clause)
 │   └── 0002-compute-scores.md
 └── src/
 ```

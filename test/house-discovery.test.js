@@ -292,8 +292,9 @@ async function assertFailsClosed({ zip, failIndex = null, memberData = MEMBER_DA
       transport: {}, transports: { [SOURCE]: transport }, sources: [getSource(SOURCE)],
       now: OPEN, rawDir: null, trigger: "manual"
     });
-    assert.equal(report.status, "partial");
-    assert.equal(report.errors[0].stage, "discovery");
+    assert.equal(report.status, "failed", "the only source out means the night could not discover");
+    assert.equal(report.errors[0].stage, "source:house-ptr");
+    assert.equal(report.stages["source:house-ptr"].status, "failed");
     assert.equal(report.fetch_planned, 0);
     assert.equal(sourceCursor(db, SOURCE, "2026-2").last_accession, "20033725", "the cursor stays put");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM filings_inbox").get().n, 0);

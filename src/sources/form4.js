@@ -17,6 +17,7 @@ const throttled = (status) => status === 403 || status === 429;
 
 export const descriptor = {
   id: "sec-form4",
+  label: "EDGAR Form 4",
   lens: "insiders",
   provenance_floor: 1,
   lag_kind: "filing",

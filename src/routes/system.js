@@ -80,7 +80,7 @@ Read this first:
 - GET /api/v1/opportunities?min_aix=58&limit=20
 - GET /api/v1/issuers/{ticker}/brief
 - GET /api/v1/ledger (live only) and /api/v1/ledger/{books,cohorts}
-- GET /api/v1/ingest/status and /api/v1/filings (how fresh the evidence is, what was rejected)
+- GET /api/v1/ingest/status and /api/v1/filings (how fresh the evidence is, what was rejected; \`sources[]\` separates an EDGAR failure from a House one)
 - GET /api/v1/calibration (pre-go-live role evidence; no forward ledger rows)
 
 For every candidate, read \`unknowns\` before \`facts\`, carry \`provenance[].source_url\` and \`observed_at\`, and re-fetch before acting. AIX decays with age and price drift; it is not a forecast. The ledger is paper, equal weight and pre-registered; \`success_read\` and \`kill_clock\` are the verdict, and thin samples say so.
@@ -186,7 +186,7 @@ function openapi() {
       },
       "/api/v1/ingest/status": {
         get: {
-          summary: "Ingest health: last run, last success, counts and current errors",
+          summary: "Ingest health: last run, last success, per-source health, counts and current errors",
           responses: { ...ok({ type: "object" }), 401: err }
         }
       },

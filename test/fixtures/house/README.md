@@ -16,6 +16,18 @@ Source URL shape: `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/{YYY
 | `ptr-encrypted.pdf` | derived from `ptr-normal.pdf` | — | 1 page | Re-encrypted with `pypdf` using a non-empty user password (`secret`, owner `owner-secret`), so the empty-password open fails typed |
 | `ptr-malformed.pdf` | derived from `ptr-normal.pdf` | — | truncated | First half of the bytes, so the xref/trailer is gone |
 
+## Case fixtures
+
+`cases.js` holds the offline cases that cover every parser state and every eligibility branch, each
+with its own explicit price bar: `high-band`, `ambiguous`, `late`, `non-fit`, plus the recorded
+`normal`, `encrypted` and `scan` cases above. Its page builder reproduces the Clerk header geometry,
+so no case needs a network call. `MemberData-ambiguous.xml` is the official capture with a second
+exact Hill/AR02 row, which exercises the ambiguous queue branch. `test/house-fixtures.test.js` drives
+the whole set through the intake seam and the ledger gate.
+
+DocIDs and filers in the table are real; the synthesized `2004000x` case DocIDs keep offline rows
+stable. The PDFs stay the Clerk's; access is personal, non-commercial under 5 U.S.C. app. § 105(c).
+
 Content hashes at capture (SHA-256), so the byte identity is checkable:
 
 ```
@@ -31,5 +43,3 @@ ae3b91a416be6688474ec618f7967558b46e56d5c2672000053a6a3a4293fd4f  ptr-malformed.
 `MemberData.xml` is a trimmed capture of the official
 [`clerk.house.gov/xml/lists/MemberData.xml`](https://clerk.house.gov/xml/lists/MemberData.xml)
 covering the filers above and the discovery tests' members.
-
-The PDFs remain the Clerk's; access is personal, non-commercial under 5 U.S.C. app. § 105(c).

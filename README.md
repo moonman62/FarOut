@@ -4,11 +4,12 @@
 
 Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
 
-> v0.2 live mode: a nightly, polite EDGAR Form 4 ingest on a committed ~500-name universe, scored by AIX-3 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
+> v0.2 live mode: a nightly, polite EDGAR Form 4 and House Clerk PTR ingest on a committed ~500-name universe, scored by AIX-3 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
 
 ## Quick start
 
-Requires Node â‰¥ 22.5 (built-in `node:sqlite`), no install step and no cloud account.
+Requires Node â‰¥ 22.5 (built-in `node:sqlite`) and `pnpm install` for the one pinned dependency
+(`pdfjs-dist`, isolated behind `src/document-text.js`). No cloud account.
 
 ```bash
 pnpm start          # live desk (data/live.db), http://127.0.0.1:8787
@@ -47,8 +48,12 @@ Then run the nightly pass by hand, or dry-run it first:
 
 ```bash
 pnpm ingest:dry     # list what would be fetched; writes nothing (no prices, no ledger)
-pnpm ingest         # fetch, parse and store new Form 4s for the active universe + watchlist
+pnpm ingest         # fetch, parse and store new Form 4s and House PTRs for the active universe + watchlist
 ```
+
+The House source is the first non-EDGAR adapter: the source contract and its access policy are in
+`docs/SOURCES.md`. House discovery is one index request per run, PDFs are paced at 1 req/s and
+encrypted/scanned reports fail typed in the inbox rather than silently.
 
 Before go-live, calibrate role priors and half-lives against twelve months of history. The backfill
 is calibration only: it creates no ledger pick or cohort.
@@ -132,14 +137,16 @@ scripts/universe.js committed universe -> CIK refresh, dry-run capable
 scripts/backfill.js twelve-month calibration backfill, dry-run and report capable
 scripts/smoke.js end-to-end check
 test/           node:test suites
-docs/           vision, glossary, scoring, data contract, ADRs
+docs/           vision, glossary, scoring, data contract, source contract, ADRs
 ```
 
-No runtime dependencies. See `docs/ARCHITECTURE.md` and the ADRs.
+One pinned runtime dependency: `pdfjs-dist`, imported only by `src/document-text.js` so it can be
+swapped for Poppler later. Everything else is Node built-ins. See `docs/ARCHITECTURE.md`,
+`docs/SOURCES.md` and the ADRs (ADR-0009 supersedes ADR-0001's zero-dependency clause).
 
 ## Limits
 
-No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/DATA.md`.
+No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4 and House Clerk PTRs; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/SOURCES.md` and `docs/DATA.md`.
 
 ## License
 

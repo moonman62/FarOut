@@ -46,8 +46,8 @@ seven-day cursor floor then catches up the filings.
 
 ## 3. Daily check (under a minute)
 
-- Health strip in the desk rail: last run status, rejects, last success, or a throttle line.
-- `GET /api/v1/ingest/status` with the local key: `last_run`, `last_success`, `errors`, counts.
+- Health strip in the desk rail: last run status, rejects, last success, the failing source, or a throttle line.
+- `GET /api/v1/ingest/status` with the local key: `last_run`, `last_success`, `errors`, counts and `sources[]`. Read `sources[]` first: each source carries its own health, so an EDGAR failure is not confused with a House one.
 - Tail the log for `ERROR` and for the run summary.
 - Filings page, `state=rejected`: every rejection is one line with a reason.
 - `pnpm ledger --json` when a verdict is near; the sheet is the mechanical read.
@@ -67,7 +67,8 @@ A night with no new filings is normal. A night with no run row at all is not: ch
 `partial` is a bad night, not a warning to sit on. A partial run has already stored what it fetched;
 the remaining issuers keep their cursors and heal on the next run. Find the failing issuer in
 `errors` or the inbox and fix the cause (usually a throttle or a malformed document) before it
-repeats.
+repeats. Read the per-source health in `sources[]` and the desk strip: a `failed` source is out while
+the other stages keep running, so fix only that source and let the next night catch up the rest.
 
 ## 5. Throttle recovery (403/429)
 
@@ -91,6 +92,27 @@ limit for ten minutes, so fifteen is a safe floor.
 The health strip shows `EDGAR throttle · resume by <time>` until the cooldown expires or
 `pnpm ingest:resume` clears it. A scheduled night inside the cooldown exits `skipped` without a
 network call.
+
+### House source outage
+
+The House stage is independent of EDGAR. An empty, truncated or malformed disclosure index, or one
+failed document, marks `house-ptr` `failed` in `sources[]` and leaves `sec-form4` and its cursors
+alone; the run is `partial` while EDGAR remains healthy, and `failed` only when every source failed.
+House cursors are per year and DocID class and never move past an unfetched candidate, so a missed
+day heals from the same index on the next run.
+
+1. Confirm the failing source in the strip or `sources[]`. A House failure beside `sec-form4: ok` is
+   not an EDGAR throttle: do not run `pnpm ingest:resume` for it.
+2. Fetch the index by hand (`financial-pdfs/{YYYY}FD.zip`) and check for a truncated archive or a
+   missing XML entry. The Clerk rebuilds the index around 09:00 ET; a morning run can see a partial
+   build.
+3. A single rejected PDF is inbox evidence, not a source outage: retry it with
+   `pnpm filings:retry <DocID>` after reading the reason. `needs_ocr` is terminal in this chapter.
+4. Run `pnpm ingest:dry` to prove House discovery lists candidates again before the next real night.
+   A dry run makes the index request only and fetches no PDF.
+5. A bad index day loses nothing while it stays inside the DocID cursor: the next good index offers
+   the same rows. If the failure lasts past the retention window for the raw files, the backfill path
+   is the fallback.
 
 ## 6. Parser failures and the reject path
 
@@ -238,6 +260,8 @@ on the next run. To run one night by hand without the task: `pnpm ingest`.
   single-flight guard handles the same database, not two databases.
 - EDGAR's nightly index build is the reason for 23:30 ET. A run much earlier can miss late
   acceptances; the next night's catch-up finds them.
+- The House index rebuilds around 09:00 ET; a run before that sees the previous build, and a partial
+  build fails the House stage closed rather than trimming candidates.
 - The ledger is a paper record, not an execution record: no slippage, borrow or capacity.
 - Yahoo has no SLA. An outage shows up as unpriced days, never as stale fills.
 - Raw XML is retained 90 days; the provenance URL, signal, bars and ledger persist.

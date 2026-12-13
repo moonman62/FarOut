@@ -47,6 +47,8 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 
 ## Adapter interface
 
+The normative source contract is `docs/SOURCES.md`: descriptor fields, `discover`/`fetch`/`parse`/`store`, typed rejections, the store's `alert_days` result and the House access policy. The older one-line adapter shape below still describes the signal fields a parser must produce.
+
 ```js
 export const id = "sec-form4";
 export const lens = "insiders";
@@ -114,7 +116,9 @@ A post-acceptance deletion (a 403/404 on an accession discovery offered again, f
 
 A `4/A` supersedes the filing it restates. Candidates must agree on issuer, period, owner CIK set and `dateOfOriginalSubmission` and share at least one row; every candidate in the chain is retained, marked `superseded` with a `superseded_by` accession, and the amendment points back through `amendment_of`. Rows the amendment does not repeat are withdrawn. Scoring and ledger builds read only rows with `superseded_by` and `withdrawn_at` both null, so an original plus its amendment never sum into extra conviction. A same-owner, same-period `4/A` without a matching row does not supersede, and a brief states how many amended or withdrawn rows are excluded from the index.
 
-`GET /api/v1/ingest/status` exposes the last run, the last success, per-state filing counts, live signal count, run counts, the current errors and the throttle cooldown with its `resume_command`. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only. The desk rail shows the same last-run health with a link to the inbox.
+House access is personal, non-commercial under 5 U.S.C. app. § 105(c), with the declared contact User-Agent and one index request per run; the boundary and the pacing rule are recorded in `docs/SOURCES.md`.
+
+`GET /api/v1/ingest/status` exposes the last run, the last success, per-source health (`sources[]`), live signal count, run counts, the current errors and the throttle cooldown with its `resume_command`. A source is its own health line, so a House failure is distinguishable from an EDGAR one and a House outage degrades only the House stage. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only. The desk rail shows the same last-run health with a link to the inbox.
 
 ## Watchlist alerts
 
