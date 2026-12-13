@@ -3,10 +3,8 @@
 // `runDaily(db, { transport, now })` is the one seam the job suite drives. It is single-flight,
 // exits before any transport call on a weekend or exchange holiday, advances a per-issuer cursor
 // only after a filing is stored or rejected, and never wraps the whole run in one transaction —
-// storeFiling owns its own transaction and the cursor write joins it.
+// the intake seam owns the store and its deletion, the caller advances the cursor after the outcome.
 
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   INGEST_RESUME_COMMAND,
   INGEST_STALE_RUN_MINUTES,
@@ -16,7 +14,7 @@ import {
 import { transaction } from "./db.js";
 import { parseCompanyIndex, parseDailyIndexJson, selectIndexFilings } from "./company-index.js";
 import { selectNewFilings } from "./discovery.js";
-import { recordDeletedFiling, storeFiling } from "./filings.js";
+import { intakeAccession } from "./intake.js";
 import { runLedgerDay } from "./ledger-run.js";
 import { etDate, marketClosedReason } from "./market-calendar.js";
 import { priceLedgerDay } from "./prices.js";
@@ -27,7 +25,6 @@ import {
   dataMeta,
   finishIngestRun,
   getMetaValue,
-  inboxState,
   ingestCursor,
   ingestUniverse,
   latestIngestRun,
@@ -35,7 +32,6 @@ import {
   startIngestRun
 } from "./repo.js";
 
-const tolerated = (status) => status === 403 || status === 404;
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
 // EDGAR's fair-access answers: 403 (no or rejected identity) and 429 (too fast). Both mean
 // "stop and come back later", unlike a 403 on one accession, which is a tolerated deletion.
@@ -179,86 +175,52 @@ export async function runDaily(db, {
   const closed = marketClosedReason(now);
   if (closed) return skip(`Market closed. ${closed.message} Nothing was fetched.`);
 
-  const documentUrl = (cik, accession, name) =>
-    `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${String(accession).replace(/-/g, "")}/${name ?? ""}`;
-
   /**
-   * Fetch, store and cursor one candidate. Returns a small outcome the caller uses for control:
-   * `throttled` stops discovery, `error` stops the issuer, everything else continues.
+   * Fetch, store and cursor one candidate through the intake seam. The outcome is the only source
+   * of classification; the caller owns the cursor and the dry-run list. `throttled` stops
+   * discovery, `error` stops the issuer, everything else continues.
    */
   const ingestCandidate = async (candidate, issuer) => {
-    const known = inboxState(db, candidate.accession);
-    // A parsed accession is fetched again only when discovery offers it (a rewound cursor or the
-    // backfill), so a post-acceptance deletion is detectable; the row key makes that idempotent.
-    const refetchable = known === null || known === "fetched" || known === "parsed";
-    if (!refetchable) {
-      if (!dryRun) transaction(db, () => advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at }));
-      return "skipped";
-    }
+    const result = await intakeAccession({ db, transport, issuer, at, rawDir, runId, dryRun }, candidate);
+    const advance = () => {
+      if (dryRun) return;
+      transaction(db, () => advanceIngestCursor(db, issuer.cik, {
+        accession: candidate.accession, acceptedAt: candidate.acceptedAt, at
+      }));
+    };
 
-    if (dryRun) {
-      report.would_fetch.push({
-        cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
-        form: candidate.form, accepted_at: candidate.acceptedAt
-      });
-      return "dry";
-    }
-
-    let document;
-    try {
-      document = await transport.fetchAccession(issuer.cik, candidate.accession);
-    } catch (err) {
-      // A 403 on one accession is a tolerated deletion; a 429 is EDGAR's throttle.
-      if (err.status === 429) {
-        report.errors.push({ stage: "issuer", cik: issuer.cik, ticker: issuer.ticker, message: err.message });
-        return "throttled";
-      }
-      if (!tolerated(err.status)) {
-        report.errors.push({ stage: "issuer", cik: issuer.cik, ticker: issuer.ticker, message: err.message });
-        return "error";
-      }
-      // Post-acceptance deletions happen; the accession keeps its evidence and leaves the index.
-      transaction(db, () => {
-        recordDeletedFiling(db, {
-          accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-          formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at, status: err.status,
-          ingestRunId: runId
+    switch (result.outcome) {
+      case "skipped":
+        // A parsed accession is fetched again only when discovery offers it (a rewound cursor or the
+        // backfill), so a post-acceptance deletion is detectable; the row key makes that idempotent.
+        advance();
+        return "skipped";
+      case "dry":
+        report.would_fetch.push({
+          cik: issuer.cik, ticker: issuer.ticker, accession: candidate.accession,
+          form: candidate.form, accepted_at: candidate.acceptedAt
         });
-        advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
-      });
-      report.deletions++;
-      return "deleted";
-    }
-
-    let rawPath = null;
-    if (rawDir) {
-      mkdirSync(rawDir, { recursive: true });
-      rawPath = join(rawDir, `${candidate.accession.replace(/[^0-9A-Za-z-]/g, "")}.xml`);
-      writeFileSync(rawPath, document.xml ?? "");
-    }
-
-    let outcome;
-    try {
-      outcome = transaction(db, () => {
-        const stored = storeFiling(db, {
-          accession: candidate.accession, cik: issuer.cik, ticker: issuer.ticker,
-          formType: candidate.form, filedAt: candidate.acceptedAt, fetchedAt: at,
-          rawXml: document.xml, rawPath,
-          sourceUrl: document.url ?? documentUrl(issuer.cik, candidate.accession, document.name),
-          rawDocumentName: document.name, ingestRunId: runId
+        return "dry";
+      case "deleted":
+        report.deletions++;
+        advance();
+        return "deleted";
+      case "rejected":
+        report.filings_fetched++;
+        report.rejects++;
+        advance();
+        return "stored";
+      case "parsed":
+        report.filings_fetched++;
+        report.signals_stored += result.row_keys.length;
+        advance();
+        return "stored";
+      default:
+        report.errors.push({
+          stage: "issuer", cik: issuer.cik, ticker: issuer.ticker, message: result.error.message
         });
-        advanceIngestCursor(db, issuer.cik, { accession: candidate.accession, acceptedAt: candidate.acceptedAt, at });
-        return stored;
-      });
-    } catch (err) {
-      report.errors.push({ stage: "issuer", cik: issuer.cik, ticker: issuer.ticker, message: err.message });
-      return "error";
+        return result.outcome;
     }
-
-    report.filings_fetched++;
-    if (outcome.state === "rejected") report.rejects++;
-    else report.signals_stored += outcome.row_keys.length;
-    return "stored";
   };
 
   // Accessions submissions already offered, so the index safety net never fetches one twice.
