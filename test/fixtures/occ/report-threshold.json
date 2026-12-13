@@ -1,0 +1,15 @@
+{
+  "symbol": "IBM",
+  "report_date": "2026-12-11",
+  "fetched_at": "2026-12-14T22:00:00.000Z",
+  "volume": {
+    "call": "quantity,underlying,symbol,actype,porc,exchange,actdate\n3000,IBM,IBM,M,C,CBOE,12/11/2026,\n1000,IBM,IBM,C,C,AMEX,12/11/2026,\n",
+    "put": "quantity,underlying,symbol,actype,porc,exchange,actdate\n5000,IBM,IBM,M,P,CBOE,12/11/2026,\n1400,IBM,IBM,F,P,AMEX,12/11/2026,\n"
+  },
+  "series": "Series Search Results for IBM\n\nProducts for this underlying symbol are traded on:\nAMEX CBOE PHLX\n\nProductSymbol\t\tyear\tMonth\tDay\tInteger\tDec\tC/P\tCall\tPut\tPosition Limit\t\nIBM\t\t2026\t12\t18\t95\t000\tC P \t60\t60\t25000000\t\nIBM\t\t2026\t12\t18\t105\t000\tC P \t60\t60\t25000000\t\n",
+  "urls": {
+    "call_volume": "https://marketdata.theocc.com/volume-query?reportDate=20261211&porc=C&symbol=IBM",
+    "put_volume": "https://marketdata.theocc.com/volume-query?reportDate=20261211&porc=P&symbol=IBM",
+    "series": "https://marketdata.theocc.com/series-search?symbolType=U&symbol=IBM"
+  }
+}

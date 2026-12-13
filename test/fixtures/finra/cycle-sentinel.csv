@@ -1,0 +1,2 @@
+symbolCode,issueName,settlementDate,currentShortPositionQuantity,previousShortPositionQuantity,changePreviousNumber,changePercent,averageDailyVolumeQuantity,daysToCoverQuantity,stockSplitFlag,revisionFlag,marketClassCode
+BRKB,"Berkshire, Hathaway Inc.",2026-11-30,1300000,1000000,300000,30,0,999.99,,,NYSE

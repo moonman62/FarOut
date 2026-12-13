@@ -1,0 +1,15 @@
+{
+  "symbol": "SPY",
+  "report_date": "2026-12-11",
+  "fetched_at": "2026-12-14T22:00:00.000Z",
+  "volume": {
+    "call": "quantity,underlying,symbol,actype,porc,exchange,actdate\n8000,SPY,SPY,M,C,CBOE,12/11/2026,\n",
+    "put": "quantity,underlying,symbol,actype,porc,exchange,actdate\n3200,SPY,SPY,M,P,CBOE,12/11/2026,\n"
+  },
+  "series": "Series Search Results for SPY\n\nProducts for this underlying symbol are traded on:\nAMEX CBOE PHLX\n\nProductSymbol\t\tyear\tMonth\tDay\tInteger\tDec\tC/P\tCall\tPut\tPosition Limit\t\nSPY\t\t2026\t12\t18\t590\t000\tC P \t60\t60\t25000000\t\nSPY\t\t2026\t12\t18\t605\t000\tC P \t60\t60\t25000000\t\n",
+  "urls": {
+    "call_volume": "https://marketdata.theocc.com/volume-query?reportDate=20261211&porc=C&symbol=SPY",
+    "put_volume": "https://marketdata.theocc.com/volume-query?reportDate=20261211&porc=P&symbol=SPY",
+    "series": "https://marketdata.theocc.com/series-search?symbolType=U&symbol=SPY"
+  }
+}

@@ -1,0 +1,7 @@
+symbolCode,issueName,settlementDate,currentShortPositionQuantity,previousShortPositionQuantity,changePreviousNumber,changePercent,averageDailyVolumeQuantity,daysToCoverQuantity,stockSplitFlag,revisionFlag,marketClassCode
+BRKA,"Berkshire, Hathaway Inc.",2026-11-13,400000,360000,40000,11.11,200000,4,,,NYSE
+BRKB,"Berkshire, Hathaway Inc.",2026-11-13,1000000,900000,100000,11.11,500000,5,,,NYSE
+BRKC,"Berkshire, Hathaway Inc. Class C",2026-11-13,360000,320000,40000,12.5,200000,3,,,NYSE
+BRKW,"Tidal ETF Trust",2026-11-13,200000,180000,20000,11.11,100000,4,,,ARCA
+SPY,"SPDR S&P 500 ETF Trust",2026-11-13,10000000,9000000,1000000,11.11,20000000,3,,,ARCA
+QQQ,"Invesco QQQ Trust",2026-11-13,5000000,4500000,500000,11.11,10000000,5,,,NASDAQ

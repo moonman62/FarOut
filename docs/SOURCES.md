@@ -11,6 +11,36 @@ adapter; the House source is the proof that a different format, identity model a
 job change. The two positioning sources prove the structural seam: `finra-short` carries a
 publication calendar of its own and `occ-options` is a no-actor per-symbol snapshot.
 
+## Attribution and personal-use terms
+
+- **FINRA short interest.** Data is FINRA's; attribute it as "U.S. FINRA, Equity Short Interest,
+  via `https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest`". FINRA's Website
+  Terms allow "your own non-commercial personal or professional use"; the documented API and async
+  file route are the intended automation path, so a local personal desk is judgement, not a
+  documented safe harbour. No FINRA bulk file is redistributed. Terms:
+  <https://www.finra.org/terms-of-use>.
+- **OCC options.** Data is OCC's; attribute it as "OCC, Market Data Reports, via
+  `https://marketdata.theocc.com/volume-query` and `https://marketdata.theocc.com/series-search`".
+  The host is free and keyless, but the formal free/paid and redistribution line was unread behind
+  Cloudflare, so the use is personal, non-commercial until confirmed.
+- This is a local, single-operator desk. Neither source's raw bytes are published onward; the
+  committed fixtures are synthetic, not captured files.
+- The read-only probes below are the live sanity check. They keep no copy of the response beyond
+  stdout and never write to the desk database or the raw cache.
+
+## Read-only probes
+
+- `pnpm finra:probe` checks one official cycle end to end and prints the SHA-256 of the signed
+  result; `pnpm finra:probe --settlement=YYYY-MM-DD --limit=N` pins a cycle and a sample. It opens
+  no database and writes no raw file. The only server-side effect is FINRA's own async job.
+- `pnpm occ:probe [SYMBOL]` fetches the prior session's three OCC reports, parses them and reports
+  volume and open interest. It opens no database, passes `cacheDir: null` so the live OCC cache stays
+  cold, and writes no raw document.
+- Both probe modules export their check function so `test/probes.test.js` can drive them with a fake
+  transport and a committed fixture; a typed rejection or a transport failure is reported and exits
+  non-zero, never partially stored.
+
+
 ## Module shape
 
 ```js
@@ -220,7 +250,16 @@ continue. A House outage that outlasts the cursor window is recovered with `pnpm
 - A bulk POST answers 202 with a status link; the link is polled to a signed S3 result (about 12 h
   validity) and those bytes are hashed and retained. A 204 means the derived cycle is not published
   yet. An empty or malformed result is a throw and advances no cursor.
-- `pnpm finra:probe` is read-only and validates the endpoint on demand.
+- `pnpm finra:probe` is read-only and validates the endpoint on demand (see the probe section above).
+- **Publication-day alert semantics.** A short-interest alert belongs to the *publication* day, never
+  the settlement day. The signal's `observed_at` is publication and `informed_at` is settlement, and
+  the alert key is `(ticker, publication day)`, so a surge and a drop cannot double-count one cycle.
+  Alerts are watchlist-only, need a strength 4–5 threshold row and the same `corroborated_or_high`
+  book gate as any positioning row: same-direction evidence from a second lens, or AIX ≥ 72. A cycle
+  stored before a close exists waits unpriced; caching the publication-day close and replaying the
+  rows alerts it once. A rerun recounts the same key rather than creating a second alert, and a
+  calibration row never rewrites a forward night's alert.
+
 
 ## OCC options access policy
 
@@ -242,6 +281,9 @@ continue. A House outage that outlasts the cursor window is recovered with `pnpm
   Attribution: OCC, Market Data Reports (`https://www.theocc.com/market-data/market-data-reports`).
   The volume and series endpoints are
   `https://marketdata.theocc.com/volume-query` and `https://marketdata.theocc.com/series-search`.
+- `pnpm occ:probe [SYMBOL]` is the read-only live check; it passes `cacheDir: null`, so a probe never
+  warms or rewrites the nightly cache.
+
 
 ## Testing a source
 
@@ -254,3 +296,10 @@ nightly and backfill with no job edit. OCC fixtures live in `test/fixtures/occ/`
 `test/occ-source.test.js` covers the paced cache, the typed `not_found`/`malformed_body`/
 `thin_symbol` failures, the spot degradation and the observation upsert, and `pnpm occ:probe [SYMBOL]`
 is the read-only live check.
+
+The committed positioning fixture set is the offline edge proof: `test/fixtures/finra/` carries a
+quiet cycle, the exact change/float/cover threshold, the `999.99` sentinel, flattened class shares, an
+ETF lookalike and a revision/split row; `test/fixtures/occ/` carries a quiet day, both volume
+thresholds, thin open-interest coverage and an ETF. `test/positioning-fixtures.test.js` drives every
+one through intake, signals, the corroboration gate and the ledger, with no network, and
+`test/probes.test.js` proves both probes stay read-only.

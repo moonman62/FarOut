@@ -1,0 +1,3 @@
+symbolCode,issueName,settlementDate,currentShortPositionQuantity,previousShortPositionQuantity,changePreviousNumber,changePercent,averageDailyVolumeQuantity,daysToCoverQuantity,stockSplitFlag,revisionFlag,marketClassCode
+BRKB,"Berkshire, Hathaway Inc.",2026-11-30,1200000,1000000,200000,20,500000,2,,,NYSE
+SPY,"SPDR S&P 500 ETF Trust",2026-11-30,26000000,10000000,16000000,160,20000000,3,,,ARCA

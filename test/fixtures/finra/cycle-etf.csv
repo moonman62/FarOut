@@ -1,0 +1,4 @@
+symbolCode,issueName,settlementDate,currentShortPositionQuantity,previousShortPositionQuantity,changePreviousNumber,changePercent,averageDailyVolumeQuantity,daysToCoverQuantity,stockSplitFlag,revisionFlag,marketClassCode
+BRKW,"Tidal ETF Trust",2026-11-30,300000,200000,100000,50,100000,4,,,ARCA
+SPY,"SPDR S&P 500 ETF Trust",2026-11-30,15000000,10000000,5000000,50,20000000,3,,,ARCA
+QQQ,"Invesco QQQ Trust",2026-11-30,5100000,5000000,100000,2,10000000,5,,,NASDAQ
