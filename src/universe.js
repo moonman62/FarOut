@@ -15,7 +15,6 @@ import { requireContact, secUserAgent } from "./contact.js";
 import { transaction } from "./db.js";
 import {
   activeUniverse,
-  allTickerAliases,
   delistUniverseNotIn,
   replaceTickerAliases,
   setMetaValue,
