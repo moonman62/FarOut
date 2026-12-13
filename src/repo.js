@@ -488,7 +488,7 @@ export function ingestSignal(db, signal) {
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(external_id) DO UPDATE SET
+    ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
       shares = excluded.shares, price_usd = excluded.price_usd,

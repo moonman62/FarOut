@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS actors (
 
 CREATE TABLE IF NOT EXISTS signals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  external_id TEXT NOT NULL UNIQUE,
+  external_id TEXT NOT NULL,
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
   actor_id TEXT REFERENCES actors(id),
   lens TEXT NOT NULL CHECK (lens IN ('insiders','disclosures','positioning')),

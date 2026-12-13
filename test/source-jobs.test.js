@@ -123,6 +123,27 @@ function liveDb(tickers = ["WIRE"]) {
   return db;
 }
 
+test("the same external id can exist once per source, and rerunning one source updates its own row", async () => {
+  const db = liveDb();
+  try {
+    const base = {
+      external_id: "SHARED-1", row_key: "SHARED-1", ticker: "WIRE", lens: "insiders",
+      kind: "open_market_buy", direction: "bullish", title: "t", detail: "d", strength: 3,
+      informed_at: AT, observed_at: AT, source_kind: "fake", source_ref: "SHARED-1",
+      source_url: "https://example.test/x", excerpt: "x", provenance_quality: 1, crowding: 0.1,
+      price_at_disclosure: 10, price_usd: 10, shares: 10, value_usd: 100, source: "live"
+    };
+    upsertIssuerStub(db, { ticker: "WIRE", name: "WIRE Inc", cik: "" });
+    ingestSignal(db, { ...base, source_id: "fake-wire", row_key: "fake-wire:SHARED-1" });
+    ingestSignal(db, { ...base, source_id: "other-wire", row_key: "other-wire:SHARED-1" });
+    ingestSignal(db, { ...base, source_id: "fake-wire", row_key: "fake-wire:SHARED-1", title: "updated" });
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 2);
+    assert.equal(db.prepare("SELECT title FROM signals WHERE source_id = 'fake-wire'").get().title, "updated");
+  } finally {
+    db.close();
+  }
+});
+
 test("nightly runs a fake source with no job edits and carries its source and floor", async () => {
   const db = liveDb();
   const fake = makeFake();
