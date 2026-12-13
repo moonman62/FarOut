@@ -36,3 +36,5 @@ Bump the live methodology to `aix-3`.
   relationship; a held-out row says which gate held it.
 - AIX-3 scores are not comparable with AIX-2. Live databases are stamped `aix-3` on open.
 - Coarse bands still over-trust a midpoint; band width is a known gap, as is sector mapping breadth.
+- The transport/infrastructure committee code `PW00` is part of the mapped jurisdiction set even though
+  the source-platform spec names only the commerce/infrastructure committee generically.

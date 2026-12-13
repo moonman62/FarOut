@@ -45,8 +45,9 @@ throw, never an empty plan. A dry run gets `mode: "nightly"` and the caller fetc
 
 ### fetch
 
-Returns the raw bytes plus an optional document name and canonical URL. A `403`/`404` error with a
-numeric `status` is a tolerated post-acceptance deletion. Any other throw is that document's error;
+Returns the raw bytes plus an optional document name and canonical URL. When the URL is omitted the
+intake seam falls back to `documentUrl(candidate)`, which is why that method is required. A `403`/`404`
+error with a numeric `status` is a tolerated post-acceptance deletion. Any other throw is that document's error;
 the caller keeps its cursor and continues or stops per the typed intake outcome.
 
 ### parse
@@ -59,8 +60,8 @@ inbox with their stable code and never invent rows.
 ### price (optional)
 
 Only a source whose document names its own tickers and dates but carries no price needs this hook. It
-runs after `parse` and before the store transaction, receives
-`{ db, candidate, parsed, at, prices, rawPath, sourceUrl }`, and prepares the raw bars the store will
+runs after `parse` and before the store transaction with the signature `price(db, context)`, where
+`context` is `{ candidate, parsed, at, prices, rawPath, sourceUrl }`; it prepares the raw bars the store will
 read. `house-ptr` requests explicit chart chunks around each printed trade date (ten days before,
 forty after, capped at the run instant) and returns `{ errors[], unpriced[] }`. A missing historical
 bar stays missing: it is recorded in `price_unpriced_days` and returned as an explicit unpriced
@@ -126,6 +127,8 @@ at score time rather than silently failing open.
 - The descriptor's `document.kind` fixes the raw extension; `intake` owns the file name, its SHA-256
   and the store/deletion transaction.
 - Every candidate carries a stable `external_id`; the inbox is unique per `(source_id, external_id)`.
+- Candidate keys are snake_case (`external_id`, `subject`, `accepted_at`, `report_date`, …), as with
+  every JSON/DB key; `candidateKey()` derives the per-row key from the candidate id and row index.
 - A cursor is keyed `(source_id, subject)` by the caller. A subject need not be a CIK and may encode
   a source class, so one class cannot hide another.
 - An empty, truncated or malformed metadata read must fail discovery closed. A cursor never advances

@@ -4,12 +4,12 @@
 // this adapter already fetches the document bytes, so the nightly job is never half-wired.
 //
 // DocIDs are numeric and monotonic only inside a class prefix and a year, and they are the only
-// ordering signal the index offers — so the cursor is the last DocID seen, keyed to the year and
+// ordering signal the index offers â€” so the cursor is the last DocID seen, keyed to the year and
 // the DocID class as its subject. An empty, truncated or malformed index throws before any cursor
 // moves, keeping the night closed.
 
 import { etDate } from "../market-calendar.js";
-import { houseDocumentUrl, parseHouseIndex } from "../house.js";
+import { houseDocumentUrl, normalizeName, parseHouseIndex } from "../house.js";
 import { parsePtrPages } from "../house-ptr.js";
 import { extractPdfText } from "../document-text.js";
 import { ensurePriceHistory, isTradingDay } from "../prices.js";
@@ -18,11 +18,12 @@ import { ensureFilerActor, matchMember } from "../identity.js";
 import { AIX2, HOUSE_BACKFILL_PAGE_SIZE, HOUSE_BAND_TIERS } from "../config.js";
 import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
-  clearUnpricedDay, houseAmendmentCandidates, ingestSignal, rawClose, recordUnpricedDay, restoreAccession,
-  setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
+  allMemberRows, clearUnpricedDay, houseAmendmentCandidates, inboxRow, ingestSignal, issuerSector,
+  memberCommitteeCodes, rawClose, recordUnpricedDay, restoreAccession, setInboxSupersededBy,
+  setInboxTicker, settleSignalClose, supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
-import { registerEligibilityRule } from "./contract.js";
+import { registerEligibilityRule, sourceFields } from "./contract.js";
 
 /** Committee fit is required for index eligibility and ledger books; non-fit trades stay in the feed. */
 registerEligibilityRule("committee_fit", (signal) => signal.committee_fit === 1 || signal.committee_fit === true);
@@ -31,7 +32,7 @@ export const descriptor = {
   id: "house-ptr",
   label: "House Clerk PTR",
   lens: "insiders",
-  // An official, signed filing — but self-reported, range-bounded and meaningless without identity.
+  // An official, signed filing â€” but self-reported, range-bounded and meaningless without identity.
   provenance_floor: 0.75,
   lag_kind: "disclosure",
   eligibility_rule: "committee_fit",
@@ -52,8 +53,8 @@ export const descriptor = {
 const yearOf = (now) => etDate(now).slice(0, 4);
 
 /** A candidate's identity starts at the DocID; a parsed row adds its index to the same prefix. */
-export function candidateKey(candidate, rowIndex) {
-  return `${candidate.external_id}|${rowIndex}`;
+export function candidateKey(candidate, row_index) {
+  return `${candidate.external_id}|${row_index}`;
 }
 
 function candidate(row, member, year) {
@@ -66,7 +67,7 @@ function candidate(row, member, year) {
     doc_id: row.docId,
     year,
     form: "P",
-    acceptedAt: row.filingDate ? `${row.filingDate}T00:00:00.000Z` : null,
+    accepted_at: row.filingDate ? `${row.filingDate}T00:00:00.000Z` : null,
     filing_date: row.filingDate,
     state_dst: row.stateDst,
     filer: {
@@ -81,6 +82,49 @@ function candidate(row, member, year) {
   };
 }
 
+/** The one index read: archive entry, XML parse, and a zero-row throw both plans share. */
+async function readIndex(transport, year) {
+  const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
+  const rows = parseHouseIndex(bytes.toString("utf8"));
+  if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+  return rows;
+}
+
+/** The index row as the identity seam reads it. */
+function filerOfRow(row) {
+  return {
+    last: row.last,
+    first: row.first,
+    state_district: row.stateDst,
+    name: [row.first, row.last].filter(Boolean).join(" ")
+  };
+}
+
+/**
+ * Is the printed surname one an official member carries? A delegate row, a nickname or a district
+ * that moved can miss the exact match but still deserves a fetch and a review, not a silent drop.
+ */
+function surnameMatchesMember(db, last) {
+  const surname = normalizeName(last);
+  return Boolean(surname) && allMemberRows(db).some((member) => normalizeName(member.last_name) === surname);
+}
+
+/**
+ * Discovery identity: an exact member match keeps the row without review; a plausible surname keeps
+ * it and queues the unresolved filer; an unrelated surname is queued but not fetched.
+ */
+function discoveryIdentity(db, row, at) {
+  const filer = filerOfRow(row);
+  const match = matchMember(db, filer);
+  if (match.status !== "resolved") {
+    ensureFilerActor(db, { sourceId: descriptor.id, accession: row.docId, filer, at });
+  }
+  return {
+    member: match.member,
+    keep: match.status === "resolved" || surnameMatchesMember(db, row.last)
+  };
+}
+
 /** The calendar year's index filtered to unseen PTR originals by sitting members, in DocID order. */
 async function nightly({ db, transport, cursorFor, now }) {
   if (typeof transport?.indexZip !== "function") {
@@ -91,9 +135,7 @@ async function nightly({ db, transport, cursorFor, now }) {
   // The member list is a second request only when the stored snapshot is stale.
   await ensureMembers(db, transport, now);
 
-  const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
-  const rows = parseHouseIndex(bytes.toString("utf8"));
-  if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+  const rows = await readIndex(transport, year);
 
   const byClass = new Map();
   for (const row of rows) {
@@ -109,22 +151,11 @@ async function nightly({ db, transport, cursorFor, now }) {
     const afterDocId = Number.parseInt(cursorFor(subject)?.last_accession ?? "0", 10) || 0;
     const candidates = byClass.get(docClass)
       .filter((row) => Number(row.docId) > afterDocId)
-      .map((row) => {
-        // The index is the first identity evidence, never the answer: a row without a clean match
-        // still becomes a candidate, and the queue row keeps it reviewable before any PDF lands.
-        const filer = {
-          last: row.last,
-          first: row.first,
-          state_district: row.stateDst,
-          name: [row.first, row.last].filter(Boolean).join(" ")
-        };
-        const match = matchMember(db, filer);
-        if (match.status !== "resolved") {
-          ensureFilerActor(db, {
-            sourceId: descriptor.id, accession: row.docId, filer, at: now.toISOString()
-          });
-        }
-        return candidate(row, match.member, year);
+      .flatMap((row) => {
+        // The index is the first identity evidence, never the answer: a plausible surname keeps the
+        // row reviewable before any PDF lands, and an unrelated one waits unresolved in the queue.
+        const identity = discoveryIdentity(db, row, now.toISOString());
+        return identity.keep ? [candidate(row, identity.member, year)] : [];
       })
       .sort((a, b) => Number(a.doc_id) - Number(b.doc_id));
     if (candidates.length) subjects.push({ subject, groups: [{ candidates }] });
@@ -163,7 +194,7 @@ const PRICE_TAIL_DAYS = 40;
  * stays missing: it is recorded as an explicit unpriced expectation, never filled from an older
  * close. Returns errors for the caller's report instead of throwing, like the daily price path.
  */
-export async function price({ db, parsed, prices, at }) {
+export async function price(db, { parsed, prices, at }) {
   if (!parsed?.ok || typeof prices?.getDailyBars !== "function") return { errors: [], unpriced: [] };
   const rows = parsed.document.rows.filter((row) => row.ticker && row.trade_date);
   const cap = String(at).slice(0, 10);
@@ -194,10 +225,7 @@ export async function price({ db, parsed, prices, at }) {
     const close = rawClose(db, row.ticker, row.trade_date);
     if (close != null && close > 0) {
       // The bar also settles any older unpriced row on the same ticker/day, calibration included.
-      db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
-        WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
-          AND (price_usd IS NULL OR price_usd <= 0)`)
-        .run(close, close, String(row.ticker).toUpperCase(), row.trade_date);
+      settleSignalClose(db, { ticker: row.ticker, d: row.trade_date, close });
       clearUnpricedDay(db, row.ticker, row.trade_date);
       continue;
     }
@@ -231,9 +259,7 @@ async function backfill({ db, transport, progressFor, window, now }) {
   for (const year of yearsInWindow(window)) {
     let rows;
     try {
-      const { bytes } = readZipEntry(await transport.indexZip(year), ".xml");
-      rows = parseHouseIndex(bytes.toString("utf8"));
-      if (!rows.length) throw new Error(`The ${year} House index parsed to zero rows.`);
+      rows = await readIndex(transport, year);
     } catch (err) {
       subjects.push({
         subject: `${year}-index`, groups: [], error: { message: err.message, stage: "index", throttled: false }
@@ -265,20 +291,9 @@ async function backfill({ db, transport, progressFor, window, now }) {
       const start = Math.min(progress?.pages_done ?? 0, pages.length);
       const groups = [];
       for (let pageIndex = start; pageIndex < pages.length; pageIndex++) {
-        const candidates = pages[pageIndex].map((row) => {
-          const filer = {
-            last: row.last,
-            first: row.first,
-            state_district: row.stateDst,
-            name: [row.first, row.last].filter(Boolean).join(" ")
-          };
-          const match = matchMember(db, filer);
-          if (match.status !== "resolved") {
-            ensureFilerActor(db, {
-              sourceId: descriptor.id, accession: row.docId, filer, at: now.toISOString()
-            });
-          }
-          return candidate(row, match.member, year);
+        const candidates = pages[pageIndex].flatMap((row) => {
+          const identity = discoveryIdentity(db, row, now.toISOString());
+          return identity.keep ? [candidate(row, identity.member, year)] : [];
         });
         groups.push({ pageIndex, pagesTotal: pages.length, candidates });
       }
@@ -291,7 +306,7 @@ async function backfill({ db, transport, progressFor, window, now }) {
 
 /** The filing year, which a retried row no longer carries: the subject is `{year}-{class}`. */
 function documentYear(item) {
-  return item.year ?? /^\d{4}/.exec(String(item.subject ?? item.acceptedAt ?? ""))?.[0] ?? null;
+  return item.year ?? /^\d{4}/.exec(String(item.subject ?? item.accepted_at ?? ""))?.[0] ?? null;
 }
 
 export async function fetch(transport, item) {
@@ -314,11 +329,16 @@ export async function parse(bytes, item, context = {}) {
     const code = err?.code === "encrypted_pdf" ? "encrypted_pdf" : "malformed_pdf";
     return rejection(code, err?.message ?? "The PTR PDF could not be read.");
   }
-  return parsePtrPages(extracted.pages, { docId: String(item.external_id) });
+  const result = parsePtrPages(extracted.pages, { docId: String(item.external_id) });
+  // The source's one row-identity helper, rather than a second format string in the parser.
+  if (result.ok) {
+    for (const row of result.document.rows) row.external_id = candidateKey(item, row.row_index);
+  }
+  return result;
 }
 
 /**
- * The printed filer is the identity input, always re-resolved against the stored official list —
+ * The printed filer is the identity input, always re-resolved against the stored official list â€”
  * a candidate's `member` is only discovery's earlier guess. A retry keeps the index filer fields
  * so it can still resolve after the candidate loses its member.
  */
@@ -360,7 +380,7 @@ function applyAmendment(db, { item, document, rows, at, sourceId, actorId }) {
   // Only the head of each chain is re-pointed, so an older amendment keeps its own pointer and the
   // chain stays a single acyclic line ending at the newest document.
   const heads = candidates.filter((candidate) => !candidate.superseded_by);
-  const winner = [...heads, { accession: item.external_id, filed_at: item.acceptedAt ?? null }]
+  const winner = [...heads, { accession: item.external_id, filed_at: item.accepted_at ?? null }]
     .sort(order).at(-1);
 
   let original = null;
@@ -397,11 +417,12 @@ export function store(db, record) {
     cik: null,
     subject: item.subject ?? null,
     formType: item.form,
-    filedAt: item.acceptedAt ?? null,
+    filedAt: item.accepted_at ?? null,
     fetchedAt: at,
     rawPath: record.rawPath ?? null,
     rawSha256: record.rawSha256 ?? null,
-    sourceUrl: record.sourceUrl ?? documentUrl(item),
+    // The intake seam already resolved the canonical URL, falling back to `documentUrl`.
+    sourceUrl: record.sourceUrl,
     sourceId: id,
     provenanceFloor: provenance_floor
   };
@@ -414,6 +435,9 @@ export function store(db, record) {
   }
 
   const document = parsed.document;
+  // A refetch of a superseded original is not an amendment and must keep its existing pointer;
+  // otherwise its rows would silently rejoin the index beside the amendment that replaced them.
+  const existing = inboxRow(db, String(item.external_id), id);
   const filer = filerOf(item, document);
   // Every row gets an actor, resolved or not. An unresolved one is queued here and stays out of AIX
   // until an operator promotes it; the printed filer, never `item.member`, decides the match.
@@ -436,7 +460,7 @@ export function store(db, record) {
   const sup = document.amended
     ? applyAmendment(db, { item, document, rows, at, sourceId: id, actorId })
     : null;
-  const superseder = sup?.superseder ?? null;
+  const superseder = document.amended ? sup?.superseder ?? null : existing?.superseded_by ?? null;
   const inboxState = superseder ? "superseded" : "parsed";
   const note = parsed.document.warnings.map((warning) => warning.message).join(" ") || null;
 
@@ -445,11 +469,8 @@ export function store(db, record) {
     note,
     amendmentOf: sup?.original ?? null
   });
-  if (superseder) {
-    // This amendment arrived after a newer one and loses the chain.
-    db.prepare("UPDATE filings_inbox SET superseded_by = ? WHERE source_id = ? AND accession = ?")
-      .run(superseder, id, String(item.external_id));
-  }
+  // This amendment arrived after a newer one and loses the chain.
+  if (superseder) setInboxSupersededBy(db, String(item.external_id), superseder, id);
 
   const filedName = document.filer?.name ?? filer?.name ?? "A House filer";
   const kindOf = new Map([["bullish", "purchase"], ["bearish", "sale"], ["neutral", "acquisition"]]);
@@ -458,11 +479,8 @@ export function store(db, record) {
   // The live assignments of the member actor, joined to the issuer's sector at store time. Scoring
   // re-derives this from the live tables, so a committee change is picked up without a re-store.
   const committees = identity.status === "resolved" && identity.member
-    ? db.prepare("SELECT comcode FROM member_committees WHERE bioguide_id = ?")
-      .all(identity.member.bioguide_id).map((entry) => entry.comcode)
+    ? memberCommitteeCodes(db, identity.member.bioguide_id)
     : [];
-  const sectorOf = (ticker) =>
-    db.prepare("SELECT sector FROM issuers WHERE ticker = ?").get(ticker)?.sector ?? null;
 
   const rowKeys = [];
   const alertDays = new Map();
@@ -470,9 +488,9 @@ export function store(db, record) {
     const company = companyOf(row.asset) || row.ticker;
     const phrase = `${relationshipOf.get(row.relationship) ?? ""}${kindOf.get(row.direction) ?? "transaction"}`;
     const article = /^[aeiou]/i.test(phrase) ? "an" : "a";
-    const observedAt = item.acceptedAt ?? `${item.filing_date}T00:00:00.000Z`;
+    const observedAt = item.accepted_at ?? `${item.filing_date}T00:00:00.000Z`;
     upsertIssuerStub(db, { ticker: row.ticker, name: company, cik: `house-ptr:${row.ticker}` });
-    const fit = committeeFitFor({ status: identity.status, committees }, sectorOf(row.ticker)) ? 1 : 0;
+    const fit = committeeFitFor({ status: identity.status, committees }, issuerSector(db, row.ticker)) ? 1 : 0;
     const timing = timelinessOf({
       informed_at: row.trade_date,
       notification_date: row.notification_date,
@@ -498,18 +516,9 @@ export function store(db, record) {
       source_kind: "house_stock_act",
       source_ref: `${document.amended ? "PTR/A" : "PTR"} ${item.external_id}`,
       source_url: base.sourceUrl,
+      ...sourceFields(record.source),
       source_id: id,
       provenance_floor,
-      reliability_discount: record.source.reliability_discount,
-      eligibility_rule: record.source.eligibility_rule,
-      expected_move: record.source.expected_move,
-      lag_kind: record.source.lag_kind,
-      strength_model: record.source.strength_model,
-      band_cap: record.source.band_cap,
-      band_unknown: record.source.band_unknown,
-      band_tiers: record.source.band_tiers?.length ? JSON.stringify(record.source.band_tiers) : null,
-      relationship_discount: record.source.relationship_discount,
-      half_life_days: record.source.half_life,
       excerpt: row.raw_text.slice(0, 400),
       provenance_quality: provenance_floor,
       crowding: AIX2.crowdingBase,
@@ -588,4 +597,5 @@ export const houseSource = Object.freeze({
   actorKey,
   candidateKey
 });
+
 

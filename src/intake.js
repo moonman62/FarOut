@@ -1,4 +1,4 @@
-// The one intake seam. Every discovery job fetches one candidate through `intakeCandidate`, so the
+﻿// The one intake seam. Every discovery job fetches one candidate through `intakeCandidate`, so the
 // fetch, raw naming and content hash, the store-or-tolerated-deletion decision and the run
 // attribution exist once and could not drift between nightly, backfill and retry.
 //
@@ -55,7 +55,7 @@ const asBytes = (value) => (Buffer.isBuffer(value) ? value : Buffer.from(value ?
  *          at: string, rawDir?: string|null, runId?: number|null, calibration?: boolean,
  *          calibrationRun?: number|null, dryRun?: boolean, refetchKnown?: boolean}} context
  * @param {{external_id:string, subject?:string, issuer?:{cik?:string, ticker?:string},
- *          form?:string, acceptedAt?:string|null}} candidate
+ *          form?:string, accepted_at?:string|null}} candidate
  * @returns {Promise<{outcome:string, accession:string, row_keys?:string[],
  *           rejection?:object|null, status?:number, error?:Error}>}
  */
@@ -101,7 +101,7 @@ export async function intakeCandidate(context, candidate) {
         subject: candidate.subject ?? null,
         ticker: candidate.issuer?.ticker ?? null,
         formType: candidate.form ?? null,
-        filedAt: candidate.acceptedAt ?? null,
+        filedAt: candidate.accepted_at ?? null,
         fetchedAt: at,
         status: err.status,
         ingestRunId: runId,
@@ -140,8 +140,8 @@ export async function intakeCandidate(context, candidate) {
   let unpriced = [];
   if (typeof source.price === "function") {
     try {
-      const prepared = await source.price({
-        db, candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl
+      const prepared = await source.price(db, {
+        candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl
       });
       priceErrors = prepared?.errors ?? [];
       unpriced = prepared?.unpriced ?? [];
@@ -195,7 +195,7 @@ export async function intakeCandidate(context, candidate) {
 }
 
 /**
- * The historical Form 4 entry shape: `{accession, form, acceptedAt}` with an `issuer` in the
+ * The historical Form 4 entry shape: `{accession, form, accepted_at}` with an `issuer` in the
  * context. New callers should pass a source and a full candidate to `intakeCandidate`.
  */
 export async function intakeAccession(context, candidate) {
@@ -203,3 +203,4 @@ export async function intakeAccession(context, candidate) {
   const normalized = source.candidateFrom ? source.candidateFrom(context, candidate) : candidate;
   return intakeCandidate({ ...context, source }, normalized);
 }
+

@@ -1,4 +1,4 @@
-// The congressional store writes the evidence scoring needs: the fit derived from live committee
+﻿// The congressional store writes the evidence scoring needs: the fit derived from live committee
 // assignments, the relationship, the band, the notification date and the statutory timeliness.
 // Beyond 45 days it emits a separate late_disclosure signal of its own.
 
@@ -32,7 +32,7 @@ function universe(db, ticker, sector) {
 function candidate(docId, over = {}) {
   return {
     source_id: SOURCE, external_id: docId, subject: `${YEAR}-${docId[0]}`, doc_id: docId, year: YEAR,
-    form: "P", acceptedAt: `${over.filingDate ?? "2026-12-10"}T00:00:00.000Z`,
+    form: "P", accepted_at: `${over.filingDate ?? "2026-12-10"}T00:00:00.000Z`,
     filing_date: over.filingDate ?? "2026-12-10", state_dst: over.state_dst ?? "AR02", ...over
   };
 }
@@ -122,3 +122,4 @@ test("a filing inside the statutory window emits no late signal", async () => {
     db.close();
   }
 });
+

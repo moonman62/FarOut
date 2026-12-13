@@ -14,6 +14,18 @@ const TICKER = /^[A-Z]{1,5}(?:[./][A-Z]{1,2})?$/;
 const CUSIP = /^[A-Z0-9]{9}$/;
 const STATE_DISTRICT = /^[A-Z]{2}\d{2}$/;
 const BRACKET = /\[([A-Z]{1,2})\]/;
+// A generational suffix is not the surname: `Rouzer Jr.` keeps `Rouzer`.
+const SUFFIX = /^(jr|sr|ii|iii|iv|v)$/i;
+
+/** Split a printed `Hon. First M. "Nick" Last Jr.` into its identity parts, suffix excluded. */
+function filerName(value) {
+  const name = String(value).replace(/^Hon\.?\s+/i, "").trim();
+  const parts = name.split(/\s+/);
+  let suffix = null;
+  const tail = parts.at(-1)?.replace(/[.,]/g, "") ?? "";
+  if (parts.length > 1 && SUFFIX.test(tail)) suffix = parts.pop().replace(/[.,]/g, "");
+  return { name, first: parts.slice(0, -1).join(" "), last: parts.at(-1) ?? "", suffix };
+}
 
 const OWNERS = new Map([
   ["", "self"],
@@ -241,13 +253,12 @@ export function parsePtrPages(pages, { docId } = {}) {
   const rawStateDistrict = (labelValue(first, "State/District:") ?? "").toUpperCase();
   let filer = null;
   if (rawName) {
-    const name = rawName.replace(/^Hon\.?\s+/i, "").trim();
-    const parts = name.split(/\s+/);
-    const lastName = parts.pop() ?? "";
+    const parsedName = filerName(rawName);
     filer = {
-      name,
-      last: lastName,
-      first: parts.join(" "),
+      name: parsedName.name,
+      last: parsedName.last,
+      first: parsedName.first,
+      suffix: parsedName.suffix,
       state_district: STATE_DISTRICT.test(rawStateDistrict) ? rawStateDistrict : null
     };
   } else {

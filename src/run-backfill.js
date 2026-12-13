@@ -1,9 +1,9 @@
-// The calibration backfill job: twelve months of Form 4 and House PTR history, manual, resumable,
+﻿// The calibration backfill job: twelve months of Form 4 and House PTR history, manual, resumable,
 // no ledger.
 //
 // `runBackfill(db, { transport, now })` is the seam the backfill suite drives. Each source walks its
-// own history through the same intake seam — EDGAR submissions pages per issuer, or House annual
-// index pages per year — stops at the window floor, fetches and stores documents at the transport's
+// own history through the same intake seam â€” EDGAR submissions pages per issuer, or House annual
+// index pages per year â€” stops at the window floor, fetches and stores documents at the transport's
 // polite pace, and prices the dates it stores with explicit chart windows (Yahoo cannot serve a
 // `range` older than a year; the House source does this through its pre-store `price` hook).
 // Progress is per issuer and per completed page, so a killed run resumes rather than restarting; a
@@ -207,7 +207,7 @@ export async function runBackfill(db, {
             if (result.outcome !== "dry") continue;
             report.would_fetch.push({
               cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
-              accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.acceptedAt ?? null
+              accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.accepted_at ?? null
             });
           }
         }
@@ -219,7 +219,7 @@ export async function runBackfill(db, {
 
       const candidates = subject.groups.flatMap((group) => group.candidates);
       if (candidates.length && typeof source.price !== "function" && issuer.ticker) {
-        const dates = candidates.map((candidate) => candidate.reportDate).filter(Boolean).sort();
+        const dates = candidates.map((candidate) => candidate.report_date).filter(Boolean).sort();
         if (dates.length) {
           const from = addDays(dates[0], -10);
           const cap = at.slice(0, 10);
@@ -301,7 +301,7 @@ export async function runBackfill(db, {
         if (entry.kind === "dry") {
           report.would_fetch.push({
             cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
-            accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.acceptedAt ?? null
+            accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.accepted_at ?? null
           });
         }
       }
@@ -345,3 +345,4 @@ export async function runBackfill(db, {
   );
   return finish(status, { error: errorText });
 }
+

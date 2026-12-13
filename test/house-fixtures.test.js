@@ -46,7 +46,7 @@ function candidate(item) {
   return {
     source_id: SOURCE, external_id: item.docId, subject: `2026-${item.docId[0]}`,
     doc_id: item.docId, year: "2026", form: "P",
-    acceptedAt: `${item.filing_date}T22:00:00.000Z`, filing_date: item.filing_date,
+    accepted_at: `${item.filing_date}T22:00:00.000Z`, filing_date: item.filing_date,
     state_dst: item.filer.state_district, filer: item.filer
   };
 }
@@ -71,9 +71,10 @@ const signals = (db) => db.prepare("SELECT * FROM signals ORDER BY id").all();
 const alerts = (db) => db.prepare("SELECT * FROM alerts ORDER BY id").all();
 
 test("the fixture set covers every state and every parser state offline", () => {
-  assert.deepEqual(STATES, ["AR", "GA", "MA", "TN"]);
+  assert.deepEqual(STATES, ["AQ", "AR", "CA", "GA", "IN", "MA", "NC", "NY", "OK", "TN"]);
   assert.deepEqual(CASES.map((item) => item.id).sort(),
-    ["ambiguous", "encrypted", "high-band", "late", "non-fit", "normal", "scan"]);
+    ["ambiguous", "aq-staples", "ca-beverage", "encrypted", "high-band", "in-materials",
+      "late", "nc-materials", "non-fit", "normal", "ny-financials", "ok-energy", "scan"]);
   assert.ok(CASES.filter((item) => item.state).length >= STATES.length, "one fixture per state");
   assert.ok(CASES.every((item) => item.bytes || item.pages), "every case is self-contained");
   const priced = CASES.filter((item) => item.expected.outcome === "parsed");
@@ -132,3 +133,4 @@ for (const item of CASES) {
     }
   });
 }
+

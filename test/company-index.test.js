@@ -1,4 +1,4 @@
-// The daily company index is a safety net after submissions: a miss in submissions is recovered,
+﻿// The daily company index is a safety net after submissions: a miss in submissions is recovered,
 // the universe bounds it, accessions dedupe and the JSON index is the fallback.
 
 import { test } from "node:test";
@@ -80,7 +80,7 @@ test("a submissions miss is recovered from the company index after submissions",
   });
   try {
     const report = await runDaily(db, options(transport));
-    assert.equal(report.status, "ok");
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
     assert.equal(report.signals_stored, 1);
     assert.equal(db.prepare("SELECT state FROM filings_inbox").get().state, "parsed");
     assert.deepEqual(transport.calls.map((call) => call.kind), ["submissions", "companyIndex", "accession"]);
@@ -103,7 +103,7 @@ test("the index is filtered to the universe and accessions already offered are n
   });
   try {
     const report = await runDaily(db, options(transport));
-    assert.equal(report.status, "ok");
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
     const fetched = transport.calls.filter((call) => call.kind === "accession").map((call) => call.accession);
     assert.deepEqual(fetched.sort(), [seen, indexed, other].sort(), "the submissions copy is not fetched twice and outside CIKs are skipped");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 3);
@@ -122,7 +122,7 @@ test("the JSON index is the fallback when the text index is absent", async () =>
   });
   try {
     const report = await runDaily(db, options(transport));
-    assert.equal(report.status, "ok");
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
     assert.equal(report.signals_stored, 1);
     assert.ok(transport.calls.some((call) => call.kind === "dailyIndexJson"));
   } finally {
@@ -143,3 +143,4 @@ test("a dry run lists an index candidate without writing", async () => {
     db.close();
   }
 });
+

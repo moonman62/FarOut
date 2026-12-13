@@ -1,4 +1,4 @@
-// The inbox is keyed per source. One accession can exist once per source, a source without a CIK
+﻿// The inbox is keyed per source. One accession can exist once per source, a source without a CIK
 // keeps a nullable `cik` and its own `subject`, and a retry reads the source and subject from the
 // row instead of assuming EDGAR.
 
@@ -50,7 +50,7 @@ function makeSource(id, { fetchError = null } = {}) {
         cik: record.candidate.cik ?? null,
         subject: record.candidate.subject ?? null,
         formType: record.candidate.form ?? "P",
-        filedAt: record.candidate.acceptedAt ?? null,
+        filedAt: record.candidate.accepted_at ?? null,
         fetchedAt: record.fetchedAt,
         sourceUrl: record.sourceUrl,
         sourceId: record.source.id,
@@ -68,7 +68,7 @@ const candidate = (over = {}) => ({
   external_id: ACCESSION,
   subject: "2026",
   form: "P",
-  acceptedAt: "2026-12-10T00:00:00.000Z",
+  accepted_at: "2026-12-10T00:00:00.000Z",
   ...over
 });
 
@@ -129,7 +129,7 @@ test("a source without a CIK stores and retries on its own subject", async () =>
     assert.equal(inbox.cik, null);
     assert.equal(inbox.subject, "2026");
 
-    advanceSourceCursor(db, "house-test", "2026", { externalId: ACCESSION, acceptedAt: "2026-12-10T00:00:00.000Z", at: AT });
+    advanceSourceCursor(db, "house-test", "2026", { externalId: ACCESSION, accepted_at: "2026-12-10T00:00:00.000Z", at: AT });
     assert.equal(sourceCursor(db, "house-test", "2026").last_accession, ACCESSION);
 
     const reopened = retryRejectedFiling(db, ACCESSION, { at: AT, note: "retry" });
@@ -177,3 +177,4 @@ test("a 404 on a CIK-less retry is a deletion on its source", async () => {
     db.close();
   }
 });
+

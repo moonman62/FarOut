@@ -1,4 +1,4 @@
-// Offline House PTR fixture cases. Each case is a recorded or synthesized Clerk-layout report with
+﻿// Offline House PTR fixture cases. Each case is a recorded or synthesized Clerk-layout report with
 // its own price bar, so the parser states and every eligibility branch (fit, non-fit, ambiguous,
 // late, encrypted, scan, high band) run without a network. The page builder reproduces the printed
 // column geometry the parser keys on; DocIDs, filers and issuers are realistic but stable.
@@ -127,9 +127,78 @@ export const SCAN = {
   expected: { outcome: "needs_ocr", rejection: "needs_ocr", rows: 0 }
 };
 
+/** One more state each, so the fixture set spans ten states and a second fit sector. */
+export const CA_BEVERAGE = caseOf({
+  id: "ca-beverage", state: "CA", docId: "20040010", filing_date: "2026-12-10",
+  filer: { first: "Nancy", last: "Pelosi", state_district: "CA11" },
+  member: { bioguide_id: "P000197", name: "Nancy Pelosi", state: "CA", district: "11" },
+  sector: "Beverages", ticker: "KO", watch: true,
+  asset: "Coca-Cola Co (KO) [ST]", owner: "",
+  trade_date: "11/19/2026", amount: "$150,001 - $500,000",
+  price_bar: { ticker: "KO", day: "2026-11-19", close: 61.20 },
+  expected: { outcome: "parsed", fit: 0, strength: 3, nonFit: true, late: 0, rows: 1 }
+});
+
+export const OK_ENERGY = caseOf({
+  id: "ok-energy", state: "OK", docId: "20040011", filing_date: "2026-12-10",
+  filer: { first: "Tom", last: "Cole", state_district: "OK04" },
+  member: { bioguide_id: "C001053", name: "Tom Cole", state: "OK", district: "04" },
+  sector: "Energy", ticker: "XOM", watch: false,
+  asset: "Exxon Mobil Corp (XOM) [ST]", owner: "",
+  trade_date: "11/17/2026", amount: "$1,001 - $15,000",
+  price_bar: { ticker: "XOM", day: "2026-11-17", close: 108.10 },
+  expected: { outcome: "parsed", fit: 0, strength: 1, nonFit: true, late: 0, rows: 1 }
+});
+
+export const AQ_STAPLES = caseOf({
+  id: "aq-staples", state: "AQ", docId: "20040012", filing_date: "2026-12-10",
+  filer: { first: "Aumua Amata", last: "Radewagen", state_district: "AQ00" },
+  member: { bioguide_id: "R000600", name: "Aumua Amata Radewagen", state: "AQ", district: "00" },
+  sector: "Consumer Staples", ticker: "PG", watch: false,
+  asset: "Procter & Gamble Co (PG) [ST]", owner: "SP",
+  trade_date: "11/18/2026", amount: "$150,001 - $500,000",
+  price_bar: { ticker: "PG", day: "2026-11-18", close: 152.30 },
+  expected: { outcome: "parsed", fit: 0, strength: 3, nonFit: true, late: 0, rows: 1 }
+});
+
+export const IN_MATERIALS = caseOf({
+  id: "in-materials", state: "IN", docId: "20040013", filing_date: "2026-12-10",
+  filer: { first: "Mary Theresa", last: "Allen", state_district: "IN08" },
+  member: { bioguide_id: "A000380", name: "Mary Theresa Allen", state: "IN", district: "08" },
+  sector: "Materials", ticker: "MOS", watch: true,
+  asset: "Mosaic Co (MOS) [ST]", owner: "",
+  trade_date: "11/20/2026", amount: "$150,001 - $500,000",
+  price_bar: { ticker: "MOS", day: "2026-11-20", close: 29.40 },
+  expected: { outcome: "parsed", fit: 1, strength: 4, late: 0, rows: 1 }
+});
+
+export const NC_MATERIALS = caseOf({
+  id: "nc-materials", state: "NC", docId: "20040014", filing_date: "2026-12-10",
+  filer: { first: "David", last: "Rouzer", state_district: "NC07" },
+  member: { bioguide_id: "R000603", name: "David Rouzer", state: "NC", district: "07" },
+  sector: "Materials", ticker: "DE", watch: true,
+  asset: "Deere & Co (DE) [ST]", owner: "",
+  trade_date: "11/16/2026", amount: "$500,001 - $1,000,000",
+  price_bar: { ticker: "DE", day: "2026-11-16", close: 402.10 },
+  expected: { outcome: "parsed", fit: 1, strength: 5, late: 0, rows: 1 }
+});
+
+export const NY_FINANCIALS = caseOf({
+  id: "ny-financials", state: "NY", docId: "20040015", filing_date: "2026-12-10",
+  filer: { first: "Grace", last: "Meng", state_district: "NY06" },
+  member: { bioguide_id: "M001188", name: "Grace Meng", state: "NY", district: "06" },
+  sector: "Financials", ticker: "JPM", watch: true,
+  asset: "JPMorgan Chase & Co (JPM) [ST]", owner: "",
+  trade_date: "11/21/2026", amount: "$150,001 - $500,000",
+  price_bar: { ticker: "JPM", day: "2026-11-21", close: 244.80 },
+  expected: { outcome: "parsed", fit: 1, strength: 4, late: 0, rows: 1 }
+});
+
 export const CASES = Object.freeze([
-  HIGH_BAND, AMBIGUOUS, LATE, NON_FIT, NORMAL, ENCRYPTED, SCAN
+  HIGH_BAND, AMBIGUOUS, LATE, NON_FIT, NORMAL, ENCRYPTED, SCAN,
+  CA_BEVERAGE, OK_ENERGY, AQ_STAPLES, IN_MATERIALS, NC_MATERIALS, NY_FINANCIALS
 ]);
 
 /** One case per state the fixture set covers. */
 export const STATES = Object.freeze([...new Set(CASES.map((item) => item.state))].sort());
+

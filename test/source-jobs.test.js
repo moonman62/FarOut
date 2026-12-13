@@ -1,4 +1,4 @@
-// A fake source is the proof that the jobs are source-agnostic: one adapter, no job edits, and both
+﻿// A fake source is the proof that the jobs are source-agnostic: one adapter, no job edits, and both
 // nightly and backfill run it through the same intake seam. Its subject is a ticker, not a CIK, so
 // the source cursor has no CIK either. An unreadable document is typed `needs_ocr` before any real
 // parser exists.
@@ -50,8 +50,8 @@ function makeFake({ empty = false, ocr = false } = {}) {
             subject: member.ticker,
             issuer: { cik: "", ticker: member.ticker, name: member.name },
             form: "wire",
-            acceptedAt: mode === "backfill" ? iso(60) : iso(1),
-            reportDate: mode === "backfill" ? iso(60).slice(0, 10) : null
+            accepted_at: mode === "backfill" ? iso(60) : iso(1),
+            report_date: mode === "backfill" ? iso(60).slice(0, 10) : null
           }]
         }]
       }));
@@ -69,7 +69,7 @@ function makeFake({ empty = false, ocr = false } = {}) {
       if (ocr) {
         upsertInboxRow(db, {
           accession: item.external_id, cik: item.issuer.cik, ticker: item.issuer.ticker,
-          formType: item.form, filedAt: item.acceptedAt, fetchedAt: record.fetchedAt,
+          formType: item.form, filedAt: item.accepted_at, fetchedAt: record.fetchedAt,
           rawPath: record.rawPath, rawSha256: record.rawSha256, sourceUrl: record.sourceUrl,
           sourceId: fields.source_id, provenanceFloor: fields.provenance_floor
         }, "needs_ocr");
@@ -77,7 +77,7 @@ function makeFake({ empty = false, ocr = false } = {}) {
       }
       upsertInboxRow(db, {
         accession: item.external_id, cik: item.issuer.cik, ticker: item.issuer.ticker,
-        formType: item.form, filedAt: item.acceptedAt, fetchedAt: record.fetchedAt,
+        formType: item.form, filedAt: item.accepted_at, fetchedAt: record.fetchedAt,
         rawPath: record.rawPath, rawSha256: record.rawSha256, sourceUrl: record.sourceUrl,
         sourceId: fields.source_id, provenanceFloor: fields.provenance_floor
       }, "parsed");
@@ -92,8 +92,8 @@ function makeFake({ empty = false, ocr = false } = {}) {
         title: `Wire purchase ${item.issuer.ticker}`,
         detail: "Fake wire row.",
         strength: 3,
-        informed_at: item.acceptedAt,
-        observed_at: item.acceptedAt,
+        informed_at: item.accepted_at,
+        observed_at: item.accepted_at,
         source_kind: record.source.id,
         source_ref: item.external_id,
         source_url: record.sourceUrl ?? "https://example.test/wire",
@@ -104,7 +104,7 @@ function makeFake({ empty = false, ocr = false } = {}) {
         price_usd: 10,
         shares: 10,
         value_usd: 100,
-        informed_at: item.acceptedAt,
+        informed_at: item.accepted_at,
         source: "live",
         calibration: record.calibration,
         calibration_run: record.calibrationRun,
@@ -193,7 +193,7 @@ test("an empty discovery stores nothing and leaves the cursor and progress alone
   const db = liveDb();
   const fake = makeFake({ empty: true });
   try {
-    advanceSourceCursor(db, "fake-wire", "WIRE", { externalId: "OLD", acceptedAt: iso(5), at: AT });
+    advanceSourceCursor(db, "fake-wire", "WIRE", { externalId: "OLD", accepted_at: iso(5), at: AT });
     const report = await runDaily(db, { sources: [fake], transport: {}, now: OPEN, rawDir: null });
     assert.equal(report.status, "ok");
     assert.equal(report.issuers_polled, 0);
@@ -229,3 +229,4 @@ test("a needs_ocr document is typed and counted by both callers before any parse
     db.close();
   }
 });
+

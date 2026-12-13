@@ -1,4 +1,4 @@
-// All SQL lives here. Routes never compose SQL.
+﻿// All SQL lives here. Routes never compose SQL.
 
 import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
 import { clamp, entryPrice, isPriced } from "./scoring.js";
@@ -715,7 +715,7 @@ export function filingRows(db, { state, ticker, limit = 50, offset = 0 }) {
 }
 
 export function filingStateCounts(db) {
-  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
+  const counts = { fetched: 0, parsed: 0, needs_ocr: 0, rejected: 0, superseded: 0, deleted: 0 };
   for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
     if (row.state in counts) counts[row.state] = row.n;
   }
@@ -911,7 +911,7 @@ export function sourceCursor(db, sourceId, subject) {
 }
 
 /** Advance a source cursor forward only; a late older acceptance never winds it back. */
-export function advanceSourceCursor(db, sourceId, subject, { externalId, acceptedAt, at }) {
+export function advanceSourceCursor(db, sourceId, subject, { externalId, accepted_at, at }) {
   db.prepare(`
     INSERT INTO ingest_cursors(source_id, cik, last_accession, last_acceptance_at, updated_at)
     VALUES(?,?,?,?,?)
@@ -921,7 +921,7 @@ export function advanceSourceCursor(db, sourceId, subject, { externalId, accepte
         THEN excluded.last_accession ELSE ingest_cursors.last_accession END,
       last_acceptance_at = MAX(COALESCE(ingest_cursors.last_acceptance_at, excluded.last_acceptance_at), excluded.last_acceptance_at),
       updated_at = excluded.updated_at`)
-    .run(String(sourceId), String(subject), externalId, acceptedAt, at);
+    .run(String(sourceId), String(subject), externalId, accepted_at, at);
 }
 
 /** The EDGAR Form 4 cursor for a CIK; the default source keeps its historical call shape. */
@@ -929,8 +929,8 @@ export function ingestCursor(db, cik) {
   return sourceCursor(db, "sec-form4", cik);
 }
 
-export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
-  return advanceSourceCursor(db, "sec-form4", cik, { externalId: accession, acceptedAt, at });
+export function advanceIngestCursor(db, cik, { accession, accepted_at, at }) {
+  return advanceSourceCursor(db, "sec-form4", cik, { externalId: accession, accepted_at, at });
 }
 
 /** One inbox row by accession, scoped to a source when one is given. */
@@ -1359,6 +1359,28 @@ export function upsertPriceBar(db, bar) {
 
 export function getPriceBar(db, ticker, d) {
   return db.prepare("SELECT * FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
+}
+
+/**
+ * Settle every still-unpriced row on a ticker/day with a close the price hook just cached, the
+ * calibration rows included; the clearing timestamp is the caller's.
+ */
+export function settleSignalClose(db, { ticker, d, close }) {
+  return db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
+    WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
+      AND (price_usd IS NULL OR price_usd <= 0)`)
+    .run(close, close, String(ticker).toUpperCase(), d).changes;
+}
+
+/** The committee codes an official member currently carries, for the store's fit join. */
+export function memberCommitteeCodes(db, bioguideId) {
+  return db.prepare("SELECT comcode FROM member_committees WHERE bioguide_id = ?")
+    .all(String(bioguideId)).map((entry) => entry.comcode);
+}
+
+/** The issuer's sector, or null before the stub has one, for the store's fit join. */
+export function issuerSector(db, ticker) {
+  return db.prepare("SELECT sector FROM issuers WHERE ticker = ?").get(String(ticker))?.sector ?? null;
 }
 
 export function rawClose(db, ticker, d) {
@@ -1901,5 +1923,6 @@ export function ledgerCohortRows(db, { state = "all", horizon = null, limit = 10
   return db.prepare(`SELECT c.* FROM cohorts c
     ${where} ORDER BY c.observed_at DESC, c.horizon_days, c.id LIMIT ?`).all(...params, clamp(limit, 1, 200));
 }
+
 
 

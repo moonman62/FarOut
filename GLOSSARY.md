@@ -6,18 +6,18 @@ Terms are normative. Code must use these names.
 |---|---|
 | **Asymmetry** | A state where one party plausibly knows more than the market, or acted on information before it became consensus. |
 | **AIX (Asymmetry Index)** | 0–100 issuer-level score of unexploited informed activity. Formula in `docs/SCORING.md`. Not a price forecast. |
-| **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction. |
+| **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction or one reported congressional trade row. |
 | **Source mode** | `live` or `demo`; determines which database served a payload. |
 | **Success read** | The 60-trading-day ledger verdict against pre-registered thresholds. |
 | **Unpriced day** | A ledger date with no usable close; outcomes wait rather than guess. |
 | **Actor** | A person or institution whose behaviour carries information: insider, fund, politician, issuer itself (filings), market (positioning). |
-| **Actor identity** | One record per reporting-owner CIK across issuers. The same person is one actor even when they file at several companies. |
+| **Actor identity** | One record per stable source identity: a reporting-owner CIK on EDGAR, a bioguide id on House PTRs. The same person is one actor across issuers and sources. |
 | **Actor alpha** | 0–1 historical reliability of an actor's signals, derived from hit rate and sample size. |
 | **Posterior alpha** | Alpha after shrinkage toward a role prior; the live value used by scoring. |
 | **Role prior** | Starting reliability by role before evidence: CEO, CFO, director, 10% owner. |
-| **Amendment** | A Form 4/A that supersedes an earlier filing by original-submission date, period, owner and rows; it replaces, never adds, a transaction. |
+| **Amendment** | A corrected filing (Form 4/A, or a PTR whose FILINGS field says Amended) that supersedes what it restates; it replaces, never adds, a transaction. |
 | **Joint filing** | One accession naming up to ten reporting owners; one shared event, lead owner on the signal, all owners retained. |
-| **Row key** | `(accession, table, row_index)`; the identity of a transaction row, never the accession alone. |
+| **Row key** | The source-scoped row identity: `(source_id, accession, table, row_index)` for EDGAR, `(source_id, external_id)` for a House row. Never the accession alone. |
 | **As-of** | The timestamp at which a payload's prices and scores were true. Shown on every live response. |
 | **Lens** | Signal family: `insiders`, `disclosures`, `positioning`. |
 | **Direction** | `bullish`, `bearish` or `neutral` reading of a signal. |
@@ -26,11 +26,11 @@ Terms are normative. Code must use these names.
 | **Informed at** | When the actor plausibly decided or knew. |
 | **Observed at** | When the source made the activity public — the disclosure. |
 | **Lag** | `observed_at − informed_at`. Long lag is the raw material of asymmetry. |
-| **Live mode** | The EDGAR-fed database and real filings. |
+| **Live mode** | The live database fed by the registered sources (EDGAR Form 4 and House PTR) with real filings. |
 | **Paper ledger** | Append-only record of virtual cohorts and paper picks with their outcomes. |
 | **Paper portfolio** | The daily top-10 bullish long book and separately reported top-10 bearish short book, equal weight, no compounding or leverage. |
 | **Price bar** | One daily close plus adjusted close and corporate-action events for an issuer. |
-| **Rejected filing** | A fetched Form 4 that failed parsing or validation; kept visible with a reason. |
+| **Rejected filing** | A fetched document that failed parsing or validation; kept visible with a reason. A document with no text layer is `needs_ocr`, not rejected. |
 | **Age** | `now − observed_at`. Old news decays. |
 | **Half-life** | Per-kind decay constant for recency. |
 | **Cluster** | Three or more same-direction filings on one issuer within five trading days. A purchase cluster is `cluster_buy`, a sale cluster `cluster_sell`; both are floored at strength 4. |
@@ -48,7 +48,7 @@ Terms are normative. Code must use these names.
 | **Entry close** | The close of the next trading day after a signal or pick; the ledger's fill price. |
 | **Round-trip cost** | One flat 15 bps charged once per position across entry and exit, never 15 bps per side. Deducted from the issuer return at the close; benchmarks carry no cost. |
 | **Excess return** | Direction-signed issuer return minus the benchmark return over a horizon. |
-| **Filing inbox** | Local list of fetched Form 4s with parse state and rejection reasons. |
+| **Filing inbox** | Local list of fetched source documents with parse state and rejection reasons. |
 | **Filing poll** | One scheduled pass over the ingest universe's submissions feeds. |
 | **Horizon** | Fixed holding period for a cohort or pick: 5 or 20 trading days. |
 | **Information coefficient (IC)** | Rank correlation between AIX and forward excess return. |

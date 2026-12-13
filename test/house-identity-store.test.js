@@ -1,4 +1,4 @@
-// Identity at the store seam: the PDF's printed filer is re-resolved against the official member
+﻿// Identity at the store seam: the PDF's printed filer is re-resolved against the official member
 // list, so a stale or wrong discovery string never decides an actor. An unresolved actor keeps its
 // rows visible with an inbox queue row, and a manual resolution moves them onto the member actor.
 
@@ -41,7 +41,7 @@ function candidate(over = {}) {
     doc_id: "20035807",
     year: "2026",
     form: "P",
-    acceptedAt: "2026-12-10T00:00:00.000Z",
+    accepted_at: "2026-12-10T00:00:00.000Z",
     filing_date: "2026-12-10",
     state_dst: "AR02",
     filer: { last: "Hill", first: "James French", state: "AR", district: "02" },
@@ -155,3 +155,4 @@ test("a manual resolution re-points stored rows and promotes the queued actor", 
     db.close();
   }
 });
+

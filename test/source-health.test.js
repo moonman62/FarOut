@@ -1,4 +1,4 @@
-// Per-source ingest health. A source is a stage of its own: the status payload and the desk must
+﻿// Per-source ingest health. A source is a stage of its own: the status payload and the desk must
 // name which source failed, and a House outage must leave the EDGAR stage and its candidates alone.
 
 import { test, before, after } from "node:test";
@@ -81,7 +81,7 @@ function source(db, id, { failDiscover = null, failStore = false } = {}) {
           groups: [{ candidates: [{
             source_id: id, external_id: `${id}-${member.ticker}`, subject: member.ticker,
             issuer: { cik: `cik-${member.ticker}`, ticker: member.ticker, name: member.name },
-            form: "test", acceptedAt: AT
+            form: "test", accepted_at: AT
           }] }]
         })),
         extra: []
@@ -208,3 +208,4 @@ test("the source health is carried on the run stage so a restart still explains 
     await stop(server, db);
   }
 });
+

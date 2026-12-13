@@ -11,7 +11,7 @@ import { DB_PATH, MODE, RAW_DIR } from "../src/config.js";
 import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
 import { createHouseTransport } from "../src/house.js";
-import { retryFiling } from "../src/retry.js";
+import { retryFiling, retryReport } from "../src/retry.js";
 import { createSecTransport } from "../src/sec.js";
 
 const accession = process.argv.slice(2).find((arg) => !arg.startsWith("-"));
@@ -56,19 +56,10 @@ try {
       console.error(state ? `Accession ${accession} is ${state}, not rejected.` : `No inbox row for ${accession}.`);
       process.exitCode = 1;
     } else {
-      switch (result.outcome) {
-        case "parsed":
-          console.log(`Reopened and stored ${accession}: ${result.row_keys.length} row(s) now in the index.`);
-          break;
-        case "rejected":
-          console.log(`Reopened ${accession}; it is still rejected: ${result.rejection?.message ?? "unknown reason"}.`);
-          break;
-        case "deleted":
-          console.log(`Reopened ${accession}; the document now answers ${result.status} and is recorded as deleted.`);
-          break;
-        default:
-          console.warn(`Reopened ${accession}; the refetch failed: ${result.error.message}`);
-          console.warn("The cursor is rewound, so the next ingest offers it again.");
+      const report = retryReport(result);
+      (report.level === "warn" ? console.warn : console.log)(report.message);
+      if (result.outcome === "error" || result.outcome === "throttled") {
+        console.warn("The cursor is rewound, so the next ingest offers it again.");
       }
     }
   }

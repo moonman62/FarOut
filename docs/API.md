@@ -88,7 +88,7 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 `GET /api/v1/filings/queue` returns `{ items[], count, open, source, as_of, demo }`. An item is `{ id, source_id, accession, actor_id, reason, filer, candidates, note, state, created_at, resolved_at, resolved_bioguide_id }`; `reason` is `unmatched`, `ambiguous` or `missing_filer` and `candidates` carries `{ bioguide_id, name, state, district, chamber }`. An unresolved actor is visible on its rows but scoring holds it out of AIX until a resolve call moves the rows to `bioguide:<id>` and closes every open queue row for that actor.
 
-`superseded` and `deleted` are retained evidence, not rejections. `superseded_by` names the amendment that replaced the filing, `amendment_of` names the restated original with `original_submission_date`, and `deleted_at` dates a tolerated post-acceptance deletion. Signals from `superseded` or `deleted` accessions stay in history but are excluded from the index that `/api/v1/signals`, dossiers and scoring read.
+`needs_ocr` is retained evidence, not a rejection: the PDF had no text layer, so it is visible and filterable until an OCR pass exists. `superseded` and `deleted` are retained evidence too. `superseded_by` names the amendment that replaced the filing, `amendment_of` names the restated original with `original_submission_date`, and `deleted_at` dates a tolerated post-acceptance deletion. Signals from `superseded` or `deleted` accessions stay in history but are excluded from the index that `/api/v1/signals`, dossiers and scoring read.
 
 ## Ingest status object
 
