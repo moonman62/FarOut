@@ -521,6 +521,17 @@ CREATE TABLE IF NOT EXISTS universe (
   delisted_at TEXT
 );
 
+-- Every ticker the SEC exchange file names for a CIK, in canonical and flattened form. FINRA
+-- flattens class shares (`BRKA`), so a universe with only `BRK.B` still resolves the sibling class
+-- to the same issuer. This is the exchange file's own evidence, replaced whole at each refresh.
+CREATE TABLE IF NOT EXISTS ticker_aliases (
+  symbol TEXT PRIMARY KEY,
+  cik TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ticker_aliases_cik ON ticker_aliases(cik);
+
 CREATE TABLE IF NOT EXISTS actor_roles (
   actor_cik TEXT NOT NULL,
   issuer_cik TEXT NOT NULL,

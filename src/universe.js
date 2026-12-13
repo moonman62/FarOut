@@ -15,12 +15,15 @@ import { requireContact, secUserAgent } from "./contact.js";
 import { transaction } from "./db.js";
 import {
   activeUniverse,
+  allTickerAliases,
   delistUniverseNotIn,
+  replaceTickerAliases,
   setMetaValue,
   universeCounts,
   upsertUniverse,
   watchlistTickers
 } from "./repo.js";
+import { flattenSymbol } from "./short-interest.js";
 
 const TICKER = /^[A-Z][A-Z0-9-]{0,9}$/;
 const CIK = /^\d{1,10}$/;
@@ -101,6 +104,35 @@ export function indexExchangeFile(body) {
 }
 
 /**
+ * Every exchange-file ticker the stated CIK carries, as alias rows. Both the canonical form
+ * (`BRK-B`) and the flattened one (`BRKB`) map to the CIK, because FINRA prints only the flattened
+ * symbol. Rows need only a valid ticker and CIK; the exchange filter belongs to the universe itself.
+ */
+export function tickerAliases(body) {
+  if (!body || !Array.isArray(body.fields) || !Array.isArray(body.data)) {
+    throw new Error("The SEC ticker file is empty or malformed.");
+  }
+  const columns = {
+    cik: body.fields.indexOf("cik"),
+    ticker: body.fields.indexOf("ticker")
+  };
+  if (Object.values(columns).some((index) => index < 0)) {
+    throw new Error("The SEC ticker file is missing expected columns.");
+  }
+  const aliases = new Map();
+  for (const row of body.data) {
+    if (!Array.isArray(row)) continue;
+    const ticker = canonicalTicker(row[columns.ticker]);
+    const cik = String(row[columns.cik] ?? "").trim().padStart(10, "0");
+    if (!TICKER.test(ticker) || !CIK.test(cik)) continue;
+    for (const symbol of [ticker, flattenSymbol(ticker)]) {
+      if (symbol && !aliases.has(symbol)) aliases.set(symbol, { symbol, cik, ticker });
+    }
+  }
+  return [...aliases.values()];
+}
+
+/**
  * Match committed and watchlisted tickers against the exchange index.
  * Committed membership wins when both sources name the same ticker. A committed entry may be a bare
  * ticker or `{ ticker, sector }`; only the committed sector is carried, never a guessed one.
@@ -174,7 +206,9 @@ export async function refreshUniverse(db, {
   }
 
   const watched = (watchlist ?? watchlistTickers(db)).filter(Boolean);
-  const exchange = indexExchangeFile(await transport.exchangeFile());
+  const exchangeFile = await transport.exchangeFile();
+  const exchange = indexExchangeFile(exchangeFile);
+  const aliases = tickerAliases(exchangeFile);
   const { rows, unmatched } = resolveUniverse({ committed: parsed.entries, watchlist: watched, exchange });
   const keep = new Set(rows.map((row) => row.cik));
   const wouldDelist = activeUniverse(db)
@@ -196,6 +230,7 @@ export async function refreshUniverse(db, {
   if (dryRun) return report;
 
   report.delisted = transaction(db, () => {
+    replaceTickerAliases(db, aliases, at);
     for (const row of rows) {
       if (!SOURCES.has(row.source)) throw new Error(`Unknown universe source "${row.source}".`);
       upsertUniverse(db, row, at);

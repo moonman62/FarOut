@@ -410,6 +410,20 @@ export function activeUniverse(db) {
   return db.prepare("SELECT cik, ticker, name FROM universe WHERE delisted_at IS NULL ORDER BY ticker").all();
 }
 
+/** Every alias the last refresh recorded, as `{ symbol, cik }` rows. */
+export function allTickerAliases(db) {
+  return db.prepare("SELECT symbol, cik FROM ticker_aliases").all();
+}
+
+/** Replace the alias table whole: it is a snapshot of one exchange file, never merged across runs. */
+export function replaceTickerAliases(db, rows, at) {
+  db.prepare("DELETE FROM ticker_aliases").run();
+  const insert = db.prepare(
+    "INSERT OR REPLACE INTO ticker_aliases(symbol, cik, ticker, updated_at) VALUES(?,?,?,?)"
+  );
+  for (const row of rows) insert.run(row.symbol, row.cik, row.ticker, at);
+}
+
 /** The latest retained cycle before `accession`, with the raw bytes' path. */
 export function priorParsedCycle(db, sourceId, accession) {
   return db.prepare(`

@@ -3,11 +3,12 @@
 // cursor is the last settlement taken. Fetch follows the async bulk job to its signed S3 result;
 // the intake seam keeps and hashes the raw bytes.
 //
-// Parse validates the cycle and maps its rows to the universe by the flattened symbol. The prior
-// retained cycle is re-read from its own raw bytes, never from the current row's `previous` fields,
-// so a print is always a comparison with what was actually published. Only a row past the 20%
-// change, 0.5% float and days-to-cover 2 floors becomes a signal; the signal's `informed_at` is the
-// settlement and its `observed_at` the publication, so scoring ages the print on publication.
+// Parse validates the cycle and maps its rows to the universe exact, then through the exchange
+// file's alias for the CIK, then flattened. The prior retained cycle is re-read from its own raw
+// bytes, never from the current row's `previous` fields, so a print is always a comparison with
+// what was actually published. Only a row past the 20% change, 0.5% float and days-to-cover 2
+// floors becomes a signal; the signal's `informed_at` is the settlement and its `observed_at` the
+// publication, so scoring ages the print on publication.
 //
 // The cursor subject is the constant `publication`; `external_id` is the settlement date, which is
 // the cycle's stable identity. An empty or malformed result throws, so the cursor never advances
@@ -22,7 +23,8 @@ import { flattenSymbol, parseCycleRows, shortSignal } from "../short-interest.js
 import { deriveStrength } from "../scoring.js";
 import { ensurePriceHistory } from "../prices.js";
 import {
-  activeUniverse, ingestSignal, issuerFloat, latestClose, priorParsedCycle, upsertInboxRow, upsertIssuerStub
+  activeUniverse, allTickerAliases, ingestSignal, issuerFloat, latestClose, priorParsedCycle, upsertInboxRow,
+  upsertIssuerStub
 } from "../repo.js";
 import { sourceFields } from "./contract.js";
 
@@ -134,20 +136,32 @@ export function parse(bytes, item) {
   };
 }
 
-/** The universe lookup: an exact uppercase ticker wins, then the flattened form. Exactness matters
- * because flattening is lossy (`A-B` and `AB` both give `AB`) and a flattened symbol must never act
- * as a prefix.
+/** The universe lookup. An exact uppercase ticker wins, then the exchange file's own alias for the
+ * symbol, then the flattened form. Exactness matters because flattening is lossy (`A-B` and `AB`
+ * both give `AB`) and a flattened symbol must never act as a prefix. The alias table carries every
+ * exchange ticker a CIK names, so a sibling class (`BRKA`) resolves to the issuer of `BRK.B` even
+ * though only the latter is in the universe.
  */
-function universeLookup(db) {
+export function universeLookup(db) {
   const exact = new Map();
   const flat = new Map();
+  const byCik = new Map();
+  const aliases = new Map();
   for (const entry of activeUniverse(db)) {
     const ticker = String(entry.ticker).toUpperCase();
     exact.set(ticker, entry);
+    byCik.set(entry.cik, entry);
     const key = flattenSymbol(ticker);
     if (key && !flat.has(key)) flat.set(key, entry);
   }
-  return { exact, flat };
+  for (const row of allTickerAliases(db)) aliases.set(String(row.symbol).toUpperCase(), row.cik);
+  return { exact, flat, byCik, aliases };
+}
+
+/** Resolve one FINRA symbol through the lookup, in precedence order. */
+export function lookupUniverse(lookup, symbol) {
+  const key = String(symbol).toUpperCase();
+  return lookup.exact.get(key) ?? lookup.byCik.get(lookup.aliases.get(key)) ?? lookup.flat.get(key);
 }
 
 const DAY_MS = 86_400_000;
@@ -173,7 +187,7 @@ export async function price(db, { parsed, prices, at, calibration }) {
   const lookup = universeLookup(db);
   const tickers = new Set();
   for (const row of parsed.document.rows ?? []) {
-    const entry = lookup.exact.get(row.symbol) ?? lookup.flat.get(row.symbol);
+    const entry = lookupUniverse(lookup, row.symbol);
     if (!entry) continue;
     // Price only a row that clears the cheap floors against its own reported previous. A row still
     // below threshold against the retained prior wastes a provider request, and the store skips it.
@@ -248,7 +262,7 @@ export function store(db, record) {
   for (const [index, row] of document.rows.entries()) {
     if (seen.has(row.symbol)) continue;
     seen.add(row.symbol);
-    const entry = universe.exact.get(row.symbol) ?? universe.flat.get(row.symbol);
+    const entry = lookupUniverse(universe, row.symbol);
     if (!entry) continue;
     mapped += 1;
 

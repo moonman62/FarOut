@@ -16,7 +16,7 @@ signal store, the corroboration gate and the ledger. Nothing here touches the ne
 | `cycle-quiet.csv` | 19.99% change on `BRKB`; 30% but 1.99 days-to-cover on `SPY` | Zero signals, zero alerts, zero cohorts |
 | `cycle-threshold.csv` | Exactly 20%, exactly 0.5% of float, exactly 2 days-to-cover on `BRKB`; 160% on `SPY` | Both fire at ratio 1 and 8; `SPY` reaches strength 5 and alerts only through the gate |
 | `cycle-sentinel.csv` | `999.99` days-to-cover and zero average volume | Fires; the sentinel is carried and named, never clamped |
-| `cycle-class-share.csv` | Flattened `BRKA`/`BRKB`, a `BRKC` outsider and a non-universe `BRK` row | `BRKB` maps to `BRK-B`, `BRKC` to `BRK-C`; `BRKA` and `BRK` emit nothing |
+| `cycle-class-share.csv` | Flattened `BRKA`/`BRKB`, a `BRKC` outsider and a non-universe `BRK` row | Both `BRKA` and `BRKB` map to `BRK-B` and fire; `BRKC` maps to `BRK-C` and fires; `BRK` emits nothing |
 | `cycle-etf.csv` | ETF lookalike `BRKW`, `SPY`, and a quiet `QQQ` | Each ETF fires on its own identity; `QQQ` stays quiet |
 | `cycle-revision.csv` | `revisionFlag: R` with `stockSplitFlag: S` | Fires; both flags are carried and the position is left as reported |
 

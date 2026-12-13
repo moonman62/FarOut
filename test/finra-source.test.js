@@ -14,7 +14,7 @@ import { RATIO_TIERS } from "../src/config.js";
 import { sourceCursor } from "../src/repo.js";
 import { runDaily } from "../src/run-daily.js";
 import { getSource } from "../src/sources/index.js";
-import { discover, finraSource } from "../src/sources/finra.js";
+import { discover, finraSource, lookupUniverse, universeLookup } from "../src/sources/finra.js";
 
 const PUBLICATION_DAY = new Date("2026-12-09T22:00:00Z");
 const settlement = "2026-11-30";
@@ -64,6 +64,34 @@ test("the registered descriptor carries the positioning shape and source-specifi
   assert.ok(source.descriptor.ratio_tiers.length);
   assert.notDeepEqual(source.descriptor.ratio_tiers, RATIO_TIERS, "the source owns its edges");
   assert.ok(Object.isFrozen(source.descriptor.ratio_tiers));
+});
+
+test("a FINRA symbol resolves exact, then by exchange-file alias, then flattened", () => {
+  const db = liveDb();
+  const at = PUBLICATION_DAY.toISOString();
+  const insert = (cik, ticker) => db.prepare(`INSERT INTO universe(cik, ticker, name, exchange, source, added_at, refreshed_at)
+    VALUES(?, ?, 'Issuer', 'NYSE', 'committed', ?, ?)`).run(cik, ticker, at, at);
+  const alias = (symbol, cik, ticker) => db.prepare(
+    "INSERT INTO ticker_aliases(symbol, cik, ticker, updated_at) VALUES(?,?,?,?)"
+  ).run(symbol, cik, ticker, at);
+  try {
+    insert("0000000001", "TEST");
+    insert("0000000002", "CLASS-A");
+    insert("0000000003", "BRK-B");
+    insert("0000000004", "ALIASSHADOW");
+    alias("TEST", "0000000002", "CLASS-A");
+    alias("BRKA", "0000000002", "CLASS-A");
+    alias("BRKB", "0000000002", "CLASS-A");
+
+    const lookup = universeLookup(db);
+    assert.equal(lookupUniverse(lookup, "TEST")?.cik, "0000000001", "an exact universe ticker wins over the alias");
+    assert.equal(lookupUniverse(lookup, "BRKA")?.cik, "0000000002", "an alias resolves a class sibling");
+    assert.equal(lookupUniverse(lookup, "BRKB")?.cik, "0000000002", "an alias beats the flattened form");
+    assert.equal(lookupUniverse(lookup, "ALIASSHADOW")?.cik, "0000000004", "the flattened form is the last resort");
+    assert.equal(lookupUniverse(lookup, "BRK"), undefined, "a lookalike is never a prefix match");
+  } finally {
+    db.close();
+  }
 });
 
 test("discovery offers the cycle on its publication day only, and honours the cursor", async () => {
