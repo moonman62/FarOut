@@ -69,3 +69,13 @@ export function deliveryMonthStart(key) {
   const month = String(parsed.month_number).padStart(2, "0");
   return `${parsed.year}-${month}-01`;
 }
+
+/**
+ * The contract's first notice day: the business day before its delivery month opens, which is the
+ * COMEX rule for the metals and keeps working when the archived calendar page is unavailable.
+ * The exchange's own calendar supersedes it whenever one is read.
+ */
+export function firstNoticeDay(key, { previousTradingDay }) {
+  const start = deliveryMonthStart(key);
+  return start ? previousTradingDay(start) : null;
+}

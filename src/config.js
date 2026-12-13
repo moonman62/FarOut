@@ -172,7 +172,7 @@ export const KINDS = {
   unusual_put_volume:    { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual put volume" },
   // The futures lens says one thing four ways: paper outruns metal. Every kind is bullish.
   registered_cover_low:  { lens: "futures",     halfLife: 10, expected: 0.08, label: "Registered cover low" },
-  warrant_cancel_surge:  { lens: "futures",     halfLife: 12, expected: 0.06, label: "Warrant cancellation surge" },
+  registered_withdrawal_surge:  { lens: "futures",     halfLife: 12, expected: 0.06, label: "Registered withdrawal surge" },
   notice_unstopped:      { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Unowned delivery notices" },
   notice_queue_build:    { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Delivery queue building" }
 };

@@ -44,7 +44,7 @@ Two modules behind `src/sources/contract.js`, registered in `src/sources/index.j
 ### `comex-registrar`
 
 The daily warehouse and depository stock report for gold, silver and copper. Parse yields one row per
-metal: registered (deliverable) lots and cancelled lots. The registered series is the supply side.
+metal: registered (deliverable) lots and withdrawn lots. The registered series is the supply side.
 
 ### `comex-notices`
 
@@ -59,14 +59,14 @@ sets an actor; `actorKey()` returns `null` like `finra-short`.
 | Kind | Direction | Half-life | Expected | Fires when |
 |---|---|---|---|---|
 | `registered_cover_low` | bullish | 10 | 0.08 | registered cover below 3 days, or registered down 30% over 10 sessions |
-| `warrant_cancel_surge` | bullish | 12 | 0.06 | cancelled above 20% of registered stock |
+| `registered_withdrawal_surge` | bullish | 12 | 0.06 | withdrawals above 20% of registered stock |
 | `notice_unstopped` | bullish | 6 | 0.09 | unmatched notices above 50% of the day's notices |
 | `notice_queue_build` | bullish | 6 | 0.09 | day-one notices above 20% of paper interest |
 
 Thresholds are named `config.js` constants. Strength uses `ratio_tiers` against the threshold
 multiple (`[1, 1.5, 2, 3, 4]` → strength 1–5).
 
-`registered_cover_low` and `warrant_cancel_surge` are ungated and tagged `anticipatory = 1`;
+`registered_cover_low` and `registered_withdrawal_surge` are ungated and tagged `anticipatory = 1`;
 `notice_unstopped` and `notice_queue_build` fire only inside the 30 days before first notice day.
 
 Paper interest is the contract's open interest. When the report does not carry it, cover is
@@ -105,7 +105,7 @@ Recon (ticket 08's probe script) established the ground truth, and it is not the
 
 Two series tables, written before any classification, both rebuildable into signals:
 
-- `registered_stock(ticker, d, registered, cancelled, PRIMARY KEY(ticker, d))`
+- `registered_stock(ticker, d, registered, withdrawn, PRIMARY KEY(ticker, d))`
 - `delivery_notice(ticker, d, notices, stopped, PRIMARY KEY(ticker, d))`
 
 `first_notice_day` lives on the contract stub (`issuers.contract_first_notice_day`), set from the
@@ -131,15 +131,15 @@ silently.
 
 Dossier only, at the existing `/i/<ticker>` route. When `subject_class = 'contract'` the page renders
 a contract banner above the signals: root and delivery month, first notice day, registered cover with
-its state, and the latest registered/cancelled pair. Below it a physical series table (last 30
-sessions, registered and cancelled) and the notice tape. Existing signal list, filters and briefs
+its state, and the latest registered/withdrawn pair. Below it a physical series table (last 30
+sessions, registered and withdrawn) and the notice tape. Existing signal list, filters and briefs
 need no change. The API carries the same facts under a `contract` key on the dossier payload.
 
 ## Fixtures
 
 `scripts/seed.js` gains three contracts with a dated squeeze narrative: `SI Z26` draining
 registrations into a notice queue with a rising unstopped share, `GC Z26` flat, `HG Z26` with a
-cancellation surge and no notices. Deterministic; dates derive from the fixture epoch.
+withdrawal surge and no notices. Deterministic; dates derive from the fixture epoch.
 
 ## Health and recon
 
@@ -153,7 +153,7 @@ with an unknown cover state, and the age of the newest registered series row per
 2. Fixtures seed the three contracts; the demo dossier for `SIZ26` shows the banner, the series and
    two notice signals.
 3. `pnpm check` green, including new fixtures-backed parser tests from real captured bytes.
-4. A live probe of one registrar report parses registered and cancelled lots for three metals.
+4. A live probe of one registrar report parses registered and withdrawn lots for three metals.
 5. An empty notice day stores `skipped`, not a rejection.
 6. `pnpm doctor` reports contract health and fails on a non-ISO first notice day.
 

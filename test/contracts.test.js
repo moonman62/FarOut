@@ -87,3 +87,11 @@ test("an older database gains the contract columns on open and the series tables
     try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* Windows may hold the WAL briefly */ }
   }
 });
+
+test("the derived first notice day is the business day before the delivery month", async () => {
+  const { firstNoticeDay } = await import("../src/contracts.js");
+  const { previousTradingDay } = await import("../src/market-calendar.js");
+  assert.equal(firstNoticeDay("GCZ26", { previousTradingDay }), "2026-11-30", "Thanksgiving is skipped, not the Monday");
+  assert.equal(firstNoticeDay("SIF27", { previousTradingDay }), "2026-12-31", "New Year's Day rolls back into the old year");
+  assert.equal(firstNoticeDay("HGH27", { previousTradingDay }), "2027-02-26");
+});

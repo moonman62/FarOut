@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 Blocked by: 02, 04
 
 # Notice signals and the delivery window

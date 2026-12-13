@@ -15,8 +15,11 @@ import { etDate, nextTradingDay, previousTradingDay } from "../market-calendar.j
 import { fetchArtifact } from "../comex.js";
 import { extractPdfText } from "../document-text.js";
 import { parseNoticePages } from "../notices.js";
-import { contractName } from "../contracts.js";
-import { upsertContractStub, upsertDeliveryNotice, upsertInboxRow } from "../repo.js";
+import { contractName, firstNoticeDay } from "../contracts.js";
+import {
+  contractOpenInterest, contractStub, ingestSignal, upsertContractStub, upsertDeliveryNotice, upsertInboxRow
+} from "../repo.js";
+import { insideDeliveryWindow, physicalSignal, queueBuildSignal, unstoppedSignal } from "../physicals.js";
 import { sourceFields } from "./contract.js";
 
 const SUBJECT = "publication";
@@ -133,19 +136,55 @@ export function store(db, record) {
   }
 
   for (const row of document.rows) {
-    upsertContractStub(db, { ticker: row.contract, name: contractName(row.contract), root: row.root, month: row.month });
+    upsertContractStub(db, { ticker: row.contract, name: contractName(row.contract), root: row.root, month: row.month, firstNoticeDay: firstNoticeDay(row.contract, { previousTradingDay }) });
     upsertDeliveryNotice(db, row.contract, day, row);
+  }
+
+  // The notice kinds fire only inside the delivery window; outside it the tape is still stored, and
+  // the note says how many rows were suppressed so a quiet lens is explained rather than mysterious.
+  let suppressed = 0;
+  const emitted = [];
+  for (const row of document.rows) {
+    const fnd = contractStub(db, row.contract)?.contract_first_notice_day ?? firstNoticeDay(row.contract, { previousTradingDay });
+    if (!insideDeliveryWindow(day, fnd)) {
+      suppressed += 1;
+      continue;
+    }
+    const openInterest = contractOpenInterest(db, row.contract);
+    for (const facts of [unstoppedSignal(row), queueBuildSignal({ notices: row.notices, openInterest })]) {
+      if (!facts) continue;
+      const signal = physicalSignal({
+        source: record.source, facts, contract: row.contract, day,
+        observedAt: item.accepted_at ?? `${day}T22:00:00.000Z`, publication: day, sourceKind: "comex_notice",
+        sourceUrl: record.sourceUrl,
+        title: facts.kind === "notice_unstopped" ? "Delivery notices left unmatched" : "Delivery queue building",
+        detail: facts.kind === "notice_unstopped"
+          ? `${row.contract}: ${facts.unmatched} of ${row.notices} notices unmatched (${(facts.share * 100).toFixed(1)}%), `
+            + `${row.stopped} stopped, first notice day ${fnd}.`
+          : `${row.contract}: ${row.notices} notices against ${openInterest} open contracts `
+            + `(${(facts.share * 100).toFixed(1)}%), first notice day ${fnd}.`,
+        excerpt: { notices: row.notices, stopped: row.stopped, open_interest: openInterest, first_notice_day: fnd }
+      });
+      ingestSignal(db, signal);
+      emitted.push(signal);
+    }
   }
 
   const untracked = document.untracked.map((entry) => entry.contract);
   const stopped = document.rows.reduce((sum, row) => sum + row.stopped, 0);
   const issued = document.rows.reduce((sum, row) => sum + row.notices, 0);
   upsertInboxRow(db, base, "parsed", {
-    note: `${document.rows.length} tracked contract(s), ${issued} notice(s), ${stopped} stopped, via ${route}`
+    note: `${document.rows.length} tracked contract(s), ${issued} notice(s), ${stopped} stopped, ${emitted.length} signal(s), `
+      + `${suppressed} row(s) outside the delivery window, via ${route}`
       + `${untracked.length ? `; untracked: ${untracked.join("; ")}` : ""}.`,
     periodOfReport: day
   });
-  return { state: "parsed", rejection: null, row_keys: [] };
+  return {
+    state: "parsed",
+    rejection: null,
+    row_keys: emitted.map((signal) => signal.external_id),
+    alert_days: [...new Set(emitted.map((signal) => signal.ticker))].map((ticker) => ({ ticker, day }))
+  };
 }
 
 export function documentUrl() {

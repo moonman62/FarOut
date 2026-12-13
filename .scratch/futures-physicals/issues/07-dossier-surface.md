@@ -9,8 +9,8 @@ Render a contract subject on the existing dossier without inventing a route.
 
 ## Work
 
-- `src/dossier.js` and the dossier route: when `subject_class = 'contract'`, add a `contract` key to the payload with root, delivery month, first notice day, the latest registered/cancelled pair, cover and cover state, and the last 30 sessions of both series.
-- `public/views/dossier.js`: a contract banner block above the signals — root and month, first notice day, cover with its state in the cover-state colour, latest registered and cancelled. Then a physical series table (session, registered, cancelled, notices, stopped) and the notice tape. No headline, no standfirst.
+- `src/dossier.js` and the dossier route: when `subject_class = 'contract'`, add a `contract` key to the payload with root, delivery month, first notice day, the latest registered/withdrawn pair, cover and cover state, and the last 30 sessions of both series.
+- `public/views/dossier.js`: a contract banner block above the signals — root and month, first notice day, cover with its state in the cover-state colour, latest registered and withdrawn. Then a physical series table (session, registered, withdrawn, notices, stopped) and the notice tape. No headline, no standfirst.
 - Issuer-only blocks (float, market cap, coverage, holders) are hidden for a contract; the signals list, filters and brief stay.
 - Empty series renders the named empty state, never a zero.
 - The brief gains the contract facts and its unknowns.

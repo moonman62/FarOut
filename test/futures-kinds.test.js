@@ -11,7 +11,7 @@ import { ingestSignal, upsertContractStub, upsertIssuerStub } from "../src/repo.
 import { deriveStrength, scoreIssuer } from "../src/scoring.js";
 import { sourceFields, validateDescriptor } from "../src/sources/contract.js";
 
-const KINDS4 = ["registered_cover_low", "warrant_cancel_surge", "notice_unstopped", "notice_queue_build"];
+const KINDS4 = ["registered_cover_low", "registered_withdrawal_surge", "notice_unstopped", "notice_queue_build"];
 
 const descriptor = {
   id: "comex-registrar",

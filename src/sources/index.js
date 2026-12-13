@@ -4,6 +4,7 @@
 
 import { registerSource } from "./contract.js";
 import { comexNoticeSource } from "./comex-notices.js";
+import { comexRegistrarSource } from "./comex-registrar.js";
 import { finraSource } from "./finra.js";
 import { form4Source } from "./form4.js";
 import { houseSource } from "./house-ptr.js";
@@ -14,5 +15,6 @@ registerSource(houseSource);
 registerSource(finraSource);
 registerSource(occSource);
 registerSource(comexNoticeSource);
+registerSource(comexRegistrarSource);
 
 export { getSource, listSources } from "./contract.js";

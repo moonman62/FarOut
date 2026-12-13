@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS registered_stock (
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
   d TEXT NOT NULL,
   registered REAL NOT NULL,
-  cancelled REAL NOT NULL,
+  withdrawn REAL NOT NULL,
   PRIMARY KEY (ticker, d)
 );
 
@@ -140,6 +140,8 @@ CREATE TABLE IF NOT EXISTS signals (
   days_to_cover REAL,
   days_to_cover_state TEXT,
   ratio_tiers_json TEXT,
+  -- A signal readable before its contract's delivery window: the anticipation, not the event.
+  anticipatory INTEGER NOT NULL DEFAULT 0,
   notification_date TEXT,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,

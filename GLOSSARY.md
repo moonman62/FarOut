@@ -27,6 +27,7 @@ Terms are normative. Code must use these names.
 | **Registered stock** | Deliverable tonnage or lots under warrant at one exchange on one date — the physical supply behind a contract. |
 | **Paper interest** | Open contracts stacked against that supply. Registered stock is read as a ratio to it, never as a bare count. _Avoid_: OI, volume. |
 | **Registered cover** | Registered stock divided by paper interest, in days of what would settle. Small cover means the paper outruns the metal. |
+| **Withdrawal** | Tonnage leaving a depository on the report day; COMEX publishes no cancellation column, so this is its stand-in. |
 | **Delivery notice** | A filed intent to deliver against one lot, and the **stop** that accepts it. Mechanism, not a trade. |
 | **Stop** | The receiving side of a notice. Notices that stay unmatched are shorts still hunting metal. |
 | **First notice day** | The first date a notice may be filed. Physical signs before it are anticipatory; from it, realised. |
