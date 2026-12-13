@@ -37,7 +37,7 @@ Terms are normative. Code must use these names.
 | **Informed at** | When the actor plausibly decided or knew. |
 | **Observed at** | When the source made the activity public — the disclosure. |
 | **Lag** | `observed_at − informed_at`. Long lag is the raw material of asymmetry. |
-| **Live mode** | The live database fed by the registered sources (EDGAR Form 4, House PTR, FINRA short interest and OCC options) with real filings. |
+| **Live mode** | The live database fed by the registered sources (EDGAR Form 4, House PTR, FINRA short interest, OCC options, COMEX depository stocks and delivery notices) with real filings. |
 | **Paper ledger** | Append-only record of virtual cohorts and paper picks with their outcomes. |
 | **Paper portfolio** | The daily top-10 bullish long book and separately reported top-10 bearish short book, equal weight, no compounding or leverage. |
 | **Price bar** | One daily close plus adjusted close and corporate-action events for an issuer. |
