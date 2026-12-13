@@ -28,7 +28,13 @@ const SIGNAL_COLUMNS = {
   raw_pruned_at: "TEXT",
   calibration: "INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1))",
   calibration_run: "INTEGER",
-  actor_role: "TEXT"
+  actor_role: "TEXT",
+  source_id: "TEXT NOT NULL DEFAULT 'sec-form4'",
+  provenance_floor: "REAL",
+  reliability_discount: "REAL",
+  eligibility_rule: "TEXT",
+  expected_move: "REAL",
+  lag_kind: "TEXT"
 };
 
 // Columns added to the inbox after ticket 03 drafted it. The amendment columns let a 4/A be
@@ -40,7 +46,9 @@ const INBOX_COLUMNS = {
   period_of_report: "TEXT",
   original_submission_date: "TEXT",
   deleted_at: "TEXT",
-  raw_pruned_at: "TEXT"
+  raw_pruned_at: "TEXT",
+  source_id: "TEXT NOT NULL DEFAULT 'sec-form4'",
+  provenance_floor: "REAL"
 };
 
 // Columns added to alerts by the live watchlist rule. Existing demo alerts keep a NULL `day`, so
@@ -117,6 +125,7 @@ function addMissingColumns(db) {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS idx_signals_calibration ON signals(calibration, observed_at) WHERE calibration = 1");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_source_external ON signals(source_id, external_id)");
 
   const inboxHave = new Set(db.prepare("PRAGMA table_info(filings_inbox)").all().map((row) => row.name));
   for (const [column, ddl] of Object.entries(INBOX_COLUMNS)) {
@@ -146,6 +155,111 @@ function addMissingColumns(db) {
   // Per-stage timings landed after the run table; the status payload reads them back.
   const runHave = new Set(db.prepare("PRAGMA table_info(ingest_runs)").all().map((row) => row.name));
   if (!runHave.has("stages_json")) db.exec("ALTER TABLE ingest_runs ADD COLUMN stages_json TEXT");
+
+  // Ticket 02: a source can withdraw a document as unreadable without a parse failure, and the
+  // cursors are keyed per source so a source without a CIK still keeps its own position.
+  rebuildInboxForNeedsOcr(db);
+  rebuildCursorPrimaryKey(db);
+  rebuildBackfillProgressPrimaryKey(db);
+}
+
+const INBOX_DDL = `
+  CREATE TABLE filings_inbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    accession TEXT NOT NULL UNIQUE,
+    cik TEXT NOT NULL,
+    ticker TEXT,
+    form_type TEXT NOT NULL,
+    filed_at TEXT,
+    fetched_at TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','needs_ocr','rejected','superseded','deleted')),
+    reject_reason TEXT,
+    note TEXT,
+    raw_path TEXT,
+    raw_sha256 TEXT,
+    document_url TEXT,
+    period_of_report TEXT,
+    original_submission_date TEXT,
+    superseded_by TEXT,
+    amendment_of TEXT,
+    deleted_at TEXT,
+    raw_pruned_at TEXT,
+    source_id TEXT NOT NULL DEFAULT 'sec-form4',
+    provenance_floor REAL
+  )`;
+
+/** An older inbox CHECK refuses `needs_ocr`; rebuild it once, keeping every row. */
+function rebuildInboxForNeedsOcr(db) {
+  const sql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'filings_inbox'").get()?.sql ?? "";
+  if (!sql || sql.includes("needs_ocr")) return;
+  const columns = db.prepare("PRAGMA table_info(filings_inbox)").all().map((row) => row.name);
+  transaction(db, () => {
+    db.exec("ALTER TABLE filings_inbox RENAME TO filings_inbox_state_old");
+    db.exec(INBOX_DDL);
+    const shared = columns.filter((column) => column !== "id").join(", ");
+    db.exec(`INSERT INTO filings_inbox(${shared}) SELECT ${shared} FROM filings_inbox_state_old`);
+    db.exec("DROP TABLE filings_inbox_state_old");
+    db.exec("CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC)");
+  });
+}
+
+const CURSOR_DDL = `
+  CREATE TABLE ingest_cursors (
+    source_id TEXT NOT NULL DEFAULT 'sec-form4',
+    cik TEXT NOT NULL,
+    last_accession TEXT,
+    last_acceptance_at TEXT,
+    updated_at TEXT NOT NULL,
+    tolerated_deletion_at TEXT,
+    PRIMARY KEY (source_id, cik)
+  )`;
+
+function tableColumns(db, table) {
+  return db.prepare(`PRAGMA table_info(${table})`).all();
+}
+
+/** Re-key the cursor table to (source_id, subject) when an older one is keyed on the subject only. */
+function rebuildCursorPrimaryKey(db) {
+  const columns = tableColumns(db, "ingest_cursors");
+  if (!columns.length) return;
+  const key = columns.filter((column) => column.pk > 0).map((column) => column.name);
+  if (key.length === 2 && key.includes("source_id")) return;
+  transaction(db, () => {
+    db.exec("ALTER TABLE ingest_cursors RENAME TO ingest_cursors_old");
+    db.exec(CURSOR_DDL);
+    db.exec(`INSERT INTO ingest_cursors(source_id, cik, last_accession, last_acceptance_at, updated_at, tolerated_deletion_at)
+      SELECT 'sec-form4', cik, last_accession, last_acceptance_at, updated_at, tolerated_deletion_at FROM ingest_cursors_old`);
+    db.exec("DROP TABLE ingest_cursors_old");
+  });
+}
+
+function rebuildBackfillProgressPrimaryKey(db) {
+  const columns = tableColumns(db, "backfill_progress");
+  if (!columns.length) return;
+  const key = columns.filter((column) => column.pk > 0).map((column) => column.name);
+  if (key.length === 2 && key.includes("source_id")) return;
+  transaction(db, () => {
+    db.exec("ALTER TABLE backfill_progress RENAME TO backfill_progress_old");
+    db.exec(`CREATE TABLE backfill_progress (
+      source_id TEXT NOT NULL DEFAULT 'sec-form4',
+      cik TEXT NOT NULL,
+      pages_done INTEGER NOT NULL DEFAULT 0,
+      filings_seen INTEGER NOT NULL DEFAULT 0,
+      filings_fetched INTEGER NOT NULL DEFAULT 0,
+      signals_stored INTEGER NOT NULL DEFAULT 0,
+      rejects INTEGER NOT NULL DEFAULT 0,
+      deletions INTEGER NOT NULL DEFAULT 0,
+      started_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      finished_at TEXT,
+      PRIMARY KEY (source_id, cik)
+    )`);
+    db.exec(`INSERT INTO backfill_progress(source_id, cik, pages_done, filings_seen, filings_fetched,
+      signals_stored, rejects, deletions, started_at, updated_at, finished_at)
+      SELECT 'sec-form4', cik, pages_done, filings_seen, filings_fetched, signals_stored, rejects,
+        deletions, started_at, updated_at, finished_at FROM backfill_progress_old`);
+    db.exec("DROP TABLE backfill_progress_old");
+  });
 }
 
 // Live mode can watch a resolved universe name before an issuer row exists, so the

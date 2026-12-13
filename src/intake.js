@@ -1,6 +1,11 @@
-// The one intake seam. Every discovery job fetches one accession through `intakeAccession`, so the
+// The one intake seam. Every discovery job fetches one candidate through `intakeCandidate`, so the
 // fetch, raw naming and content hash, the store-or-tolerated-deletion decision and the run
 // attribution exist once and could not drift between nightly, backfill and retry.
+//
+// The seam is source-agnostic. The source declares its document kind (and therefore the raw
+// extension), fetches bytes from its own URLs, yields the parser, and stores the parsed document.
+// The intake seam assumes neither a CIK nor XML: the candidate carries a stable external id and
+// the source owns every location detail.
 //
 // The function owns its own transaction; callers keep cursor, page and dry-run policy and act on
 // the typed outcome. Classification from the outcome is the only way a caller counts a store, a
@@ -8,6 +13,7 @@
 //
 // Outcomes:
 //   parsed     stored; the document parsed and its rows are in the index
+//   needs_ocr  stored; the document has no text layer yet and is kept for a later OCR pass
 //   rejected   stored; the document failed parsing and is kept with a reason
 //   deleted    a 403/404 on the fetch was tolerated and the accession is withdrawn
 //   skipped    the accession was already known and the caller did not ask to refetch
@@ -20,44 +26,41 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { transaction } from "./db.js";
 import { RAW_DIR } from "./config.js";
-import { recordDeletedFiling, storeFiling } from "./filings.js";
+import { recordDeletedFiling } from "./filings.js";
 import { inboxState } from "./repo.js";
+import { getSource } from "./sources/index.js";
 
 export const INTAKE_OUTCOMES = Object.freeze([
-  "parsed", "rejected", "deleted", "skipped", "error", "throttled", "dry"
+  "parsed", "needs_ocr", "rejected", "deleted", "skipped", "error", "throttled", "dry"
 ]);
 
-// A 403/404 on one accession is a post-acceptance deletion, not a broken run.
+// A 403/404 on one document is a post-acceptance deletion, not a broken run.
 const TOLERATED = new Set([403, 404]);
-// An accession in one of these states is refetched unless the caller opts out: a deletion can only
-// be noticed by asking again, and a refetch is idempotent through the inbox and row key.
+// A known document in one of these states is refetched unless the caller opts out: a deletion can
+// only be noticed by asking again, and a refetch is idempotent through the inbox and row key.
 const REFETCHABLE = new Set([null, "fetched", "parsed"]);
 
-const DOCUMENT_BASE = "https://www.sec.gov/Archives/edgar/data";
+const safeName = (externalId) => String(externalId ?? "").replace(/[^0-9A-Za-z_-]/g, "");
 
-/** The archive URL of one document, used when a transport does not report its own. */
-export function documentUrl(cik, accession, name) {
-  return `${DOCUMENT_BASE}/${Number(cik)}/${String(accession).replace(/-/g, "")}/${name ?? ""}`;
-}
-
-const rawFileName = (accession) => `${String(accession).replace(/[^0-9A-Za-z-]/g, "")}.xml`;
+/** The bytes as a buffer, so text and binary documents take the same hash and write path. */
+const asBytes = (value) => (Buffer.isBuffer(value) ? value : Buffer.from(value ?? "", "utf8"));
 
 /**
- * Fetch, store or tolerate the deletion of one candidate accession.
+ * Fetch, store or tolerate the deletion of one candidate document.
  *
- * @param {{db: import("node:sqlite").DatabaseSync, transport: {fetchAccession:Function},
- *          issuer: {cik:string, ticker?:string}, at: string, rawDir?: string|null,
- *          runId?: number|null, calibration?: boolean, calibrationRun?: number|null,
- *          dryRun?: boolean, refetchKnown?: boolean}} context
- * @param {{accession:string, form?:string, acceptedAt?:string|null}} candidate
+ * @param {{db: import("node:sqlite").DatabaseSync, source: object, transport?: object|null,
+ *          at: string, rawDir?: string|null, runId?: number|null, calibration?: boolean,
+ *          calibrationRun?: number|null, dryRun?: boolean, refetchKnown?: boolean}} context
+ * @param {{external_id:string, subject?:string, issuer?:{cik?:string, ticker?:string},
+ *          form?:string, acceptedAt?:string|null}} candidate
  * @returns {Promise<{outcome:string, accession:string, row_keys?:string[],
  *           rejection?:object|null, status?:number, error?:Error}>}
  */
-export async function intakeAccession(context, candidate) {
+export async function intakeCandidate(context, candidate) {
   const {
     db,
-    transport,
-    issuer,
+    source,
+    transport = null,
     at,
     rawDir = RAW_DIR,
     runId = null,
@@ -66,37 +69,40 @@ export async function intakeAccession(context, candidate) {
     dryRun = false,
     refetchKnown = false
   } = context;
-  if (!db) throw new Error("intakeAccession needs a database.");
-  if (!transport?.fetchAccession) throw new Error("intakeAccession needs a transport with fetchAccession.");
-  if (!issuer?.cik) throw new Error("intakeAccession needs the candidate's issuer.");
-  if (!candidate?.accession) throw new Error("intakeAccession needs an accession.");
-  if (!at) throw new Error("intakeAccession needs an `at` timestamp.");
+  if (!db) throw new Error("intakeCandidate needs a database.");
+  if (!source) throw new Error("intakeCandidate needs a source.");
+  if (!candidate?.external_id) throw new Error("intakeCandidate needs a candidate external id.");
+  if (!at) throw new Error("intakeCandidate needs an `at` timestamp.");
 
-  const accession = candidate.accession;
+  const accession = String(candidate.external_id);
+  const fields = source.descriptor;
   const known = inboxState(db, accession);
   if (!refetchKnown && !REFETCHABLE.has(known)) return { outcome: "skipped", accession };
   if (dryRun) return { outcome: "dry", accession };
 
   let document;
   try {
-    document = await transport.fetchAccession(issuer.cik, accession);
+    document = await source.fetch(transport, candidate);
   } catch (err) {
     // 429 is EDGAR's throttle; the caller stops discovery. Everything else that is not a tolerated
-    // deletion is that issuer's error and keeps the caller's progress.
+    // deletion is that document's error and keeps the caller's progress.
     if (err.status === 429) return { outcome: "throttled", accession, error: err };
     if (!TOLERATED.has(err.status)) return { outcome: "error", accession, error: err };
-    // Post-acceptance deletions happen; the accession keeps its inbox evidence and leaves the index.
+    // Post-acceptance deletions happen; the document keeps its inbox evidence and leaves the index.
     // The deletion and its attribution commit together or not at all.
     try {
-      transaction(db, () => recordDeletedFiling(db, {
+      const record = source.recordDeleted ?? recordDeletedFiling;
+      transaction(db, () => record(db, {
         accession,
-        cik: issuer.cik,
-        ticker: issuer.ticker,
-        formType: candidate.form,
+        cik: candidate.issuer?.cik ?? null,
+        ticker: candidate.issuer?.ticker ?? null,
+        formType: candidate.form ?? null,
         filedAt: candidate.acceptedAt ?? null,
         fetchedAt: at,
         status: err.status,
-        ingestRunId: runId
+        ingestRunId: runId,
+        sourceId: fields.id,
+        provenanceFloor: fields.provenance_floor
       }));
     } catch (storeError) {
       return { outcome: "error", accession, error: storeError };
@@ -104,34 +110,44 @@ export async function intakeAccession(context, candidate) {
     return { outcome: "deleted", accession, status: err.status };
   }
 
-  const rawXml = document?.xml ?? null;
+  const bytes = asBytes(document?.bytes);
   let rawPath = null;
   if (rawDir) {
     mkdirSync(rawDir, { recursive: true });
-    rawPath = join(rawDir, rawFileName(accession));
-    writeFileSync(rawPath, rawXml ?? "");
+    rawPath = join(rawDir, `${source.descriptor.id}-${safeName(accession)}.${source.document.extension}`);
+    writeFileSync(rawPath, bytes);
   }
-  const rawSha256 = createHash("sha256").update(rawXml ?? "").digest("hex");
+  const rawSha256 = createHash("sha256").update(bytes).digest("hex");
+  const sourceUrl = document?.url ?? source.documentUrl(candidate, context);
+
+  // The source dispatches its own parser; the seam never knows the document format.
+  let parsed;
+  try {
+    parsed = source.parse(bytes, candidate, { ...context, rawPath, sourceUrl });
+  } catch (err) {
+    return { outcome: "error", accession, error: err };
+  }
 
   try {
-    const stored = transaction(db, () => storeFiling(db, {
-      accession,
-      cik: issuer.cik,
-      ticker: issuer.ticker,
-      formType: candidate.form ?? "4",
-      filedAt: candidate.acceptedAt ?? null,
+    const stored = transaction(db, () => source.store(db, {
+      candidate,
+      parsed,
+      bytes,
       fetchedAt: at,
-      rawXml,
       rawPath,
       rawSha256,
-      sourceUrl: document?.url ?? documentUrl(issuer.cik, accession, document?.name),
+      sourceUrl,
       rawDocumentName: document?.name ?? null,
       ingestRunId: runId,
       calibration: calibration ? 1 : 0,
-      calibrationRun
+      calibrationRun,
+      source: fields
     }));
+    const outcome = stored.state === "needs_ocr"
+      ? "needs_ocr"
+      : stored.state === "rejected" ? "rejected" : "parsed";
     return {
-      outcome: stored.state === "rejected" ? "rejected" : "parsed",
+      outcome,
       accession,
       rejection: stored.rejection ?? null,
       row_keys: stored.row_keys ?? []
@@ -139,4 +155,14 @@ export async function intakeAccession(context, candidate) {
   } catch (err) {
     return { outcome: "error", accession, error: err };
   }
+}
+
+/**
+ * The historical Form 4 entry shape: `{accession, form, acceptedAt}` with an `issuer` in the
+ * context. New callers should pass a source and a full candidate to `intakeCandidate`.
+ */
+export async function intakeAccession(context, candidate) {
+  const source = context.source ?? getSource("sec-form4");
+  const normalized = source.candidateFrom ? source.candidateFrom(context, candidate) : candidate;
+  return intakeCandidate({ ...context, source }, normalized);
 }

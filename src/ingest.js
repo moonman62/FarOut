@@ -108,6 +108,7 @@ if (MODE !== "live") {
     } else {
       say(`Run ${report.run_id} finished ${report.status}.`);
       if (report.signals_stored) say(`Signals stored: ${report.signals_stored}.`);
+      if (report.needs_ocr) say(`Documents awaiting OCR: ${report.needs_ocr}.`);
       if (report.rejects) say(`Rejected filings kept in the inbox: ${report.rejects}.`);
       if (report.deletions) say(`Tolerated post-acceptance deletions: ${report.deletions}.`);
       if (report.ledger) {

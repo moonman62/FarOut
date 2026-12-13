@@ -34,6 +34,9 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 - All SQL belongs in `src/repo.js`. Pure math belongs in `src/scoring.js` and stays I/O-free.
 - `src/config.js` holds tunables and both kind catalogues; a weight change bumps `METHODOLOGY_VERSION`.
 - `src/db.js` opens a mode database and stamps `demo`/`source`/`as_of`; payloads read those, never hardcode them.
+- Sources are modules behind `src/sources/contract.js`: descriptor plus discover/fetch/parse/store, registered in `src/sources/index.js`. Add a source there and in the descriptor's allowed kinds; never edit the jobs or branch on a source id in scoring.
+- `src/intake.js` is source-agnostic: it writes bytes by the source's declared document kind and dispatches that source's parser. A document with no text layer stores as `needs_ocr`; `src/outcome.js` owns how every outcome counts.
+- Cursors are caller-side and keyed `(source_id, subject)`. A subject need not be a CIK.
 - `public/` is a no-build ESM SPA; one view per file under `public/views/`, `app.js` routes. No framework.
 - Fixtures come from `scripts/seed.js`; keep it deterministic.
 

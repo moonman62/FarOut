@@ -30,8 +30,8 @@ function ensureIssuer(db, issuer) {
 }
 
 /** One actor per reporting-owner CIK; role and issuer stay on the signal and the role table. */
-function ensureActor(db, owner, issuerCik, issuerName, at) {
-  const id = ownerActorId(owner);
+function ensureActor(db, owner, issuerCik, issuerName, at, actorKey = ownerActorId) {
+  const id = actorKey(owner);
   upsertActor(db, { id, name: owner.name, role: owner.role, org: issuerName });
   if (owner.cik) {
     upsertActorRole(db, { actorCik: owner.cik, issuerCik: padCik(issuerCik), role: owner.role, at });
@@ -40,8 +40,8 @@ function ensureActor(db, owner, issuerCik, issuerName, at) {
 }
 
 /** Every owner is retained; the parser links only the first (lead) owner to its signal. */
-function ensureActors(db, owners, issuerCik, issuerName, at) {
-  for (const owner of owners) ensureActor(db, owner, issuerCik, issuerName, at);
+function ensureActors(db, owners, issuerCik, issuerName, at, actorKey = ownerActorId) {
+  for (const owner of owners) ensureActor(db, owner, issuerCik, issuerName, at, actorKey);
 }
 
 function upsertInbox(db, filing, state, extra = {}) {
@@ -190,16 +190,18 @@ function clusterTitle(title, kind) {
  * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
  *          fetchedAt:string, rawXml:string|null, rawPath?:string, rawSha256?:string, sourceUrl?:string,
  *          rawDocumentName?:string, ingestRunId?:number|null}} filing
+ * @param {object} [options] `parsed` lets the source dispatch its own parser once; `source` copies
+ *        the declaring descriptor's trust properties onto the inbox and every signal.
  * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
  *           amendment_of:string|null}}
  */
-export function storeFiling(db, filing) {
+export function storeFiling(db, filing, { parsed: supplied = null, source = null, actorKey = ownerActorId } = {}) {
   return transaction(db, () => {
     const accession = String(filing.accession ?? "").trim();
     if (!accession) throw new Error("storeFiling needs an accession.");
     if (!filing.fetchedAt) throw new Error("storeFiling needs a fetchedAt timestamp.");
 
-    const parsed = parseForm4(filing.rawXml, {
+    const parsed = supplied ?? parseForm4(filing.rawXml, {
       accession,
       acceptanceAt: filing.filedAt,
       issuerCik: filing.cik,
@@ -209,7 +211,12 @@ export function storeFiling(db, filing) {
       rawDocumentName: filing.rawDocumentName
     });
 
-    const base = { ...filing, accession };
+    const base = {
+      ...filing,
+      accession,
+      sourceId: source?.id ?? null,
+      provenanceFloor: source?.provenance_floor ?? null
+    };
     const existing = inboxRow(db, accession);
     // A 4/A replaces the rows it restates; the original and any earlier amendment stay as history.
     const supersession = parsed.ok && parsed.filing.documentType === "4/A"
@@ -246,17 +253,28 @@ export function storeFiling(db, filing) {
       signal.ingest_run_id = filing.ingestRunId ?? null;
       signal.calibration = filing.calibration ? 1 : 0;
       signal.calibration_run = filing.calibrationRun ?? null;
+      // The source's declared contract, never a source-id branch downstream.
+      if (source) {
+        signal.source_id = source.id;
+        signal.provenance_floor = source.provenance_floor;
+        signal.reliability_discount = source.reliability_discount;
+        signal.eligibility_rule = source.eligibility_rule;
+        signal.expected_move = source.expected_move;
+        signal.lag_kind = source.lag_kind;
+        signal.lens = source.lens;
+        signal.provenance_quality = Math.max(Number(signal.provenance_quality) || 0, source.provenance_floor);
+      }
       // The lead owner's role at filing time, so calibration keeps the role the filing carried
       // even after the actor is seen later in another role.
       signal.actor_role = document.owners[0].role;
     }
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
-    ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
+    ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt, actorKey);
 
     const leadRole = document.owners[0].role;
     for (const signal of signals) {
       // parseForm4's serialized owner ids match ensureActor's ids; only the lead is linked.
-      signal.actor_id = ownerActorId(document.owners[0]);
+      signal.actor_id = actorKey(document.owners[0]);
       // A P/S row may omit its reported price. Use the transaction day's cached raw close and
       // leave the fallback flag set rather than inventing a value when the bar is absent.
       if (signal.price_usd == null && signal.shares != null) {
@@ -307,13 +325,18 @@ export function storeFiling(db, filing) {
  * A previously accepted accession now answers 403/404. Keep the inbox evidence, date the deletion
  * and withdraw the accession's rows from the index; a run never fails on this.
  */
-export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null }) {
+export function recordDeletedFiling(db, {
+  accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null,
+  sourceId = "sec-form4", provenanceFloor = null
+}) {
   return transaction(db, () => {
     const trimmed = String(accession ?? "").trim();
     if (!trimmed) throw new Error("recordDeletedFiling needs an accession.");
     if (!fetchedAt) throw new Error("recordDeletedFiling needs a fetchedAt timestamp.");
     const note = `HTTP ${status} on re-fetch (tolerated post-acceptance deletion).`;
-    upsertInbox(db, { accession: trimmed, cik, ticker, formType, filedAt, fetchedAt }, "deleted", {
+    upsertInbox(db, {
+      accession: trimmed, cik, ticker, formType, filedAt, fetchedAt, sourceId, provenanceFloor
+    }, "deleted", {
       note,
       deletedAt: fetchedAt
     });

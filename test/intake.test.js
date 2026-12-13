@@ -88,7 +88,7 @@ const context = (db, transport, over = {}) => ({
 const candidate = (over = {}) => ({ accession: CVCO_ACCESSION, form: "4", acceptedAt: iso(1), ...over });
 
 test("the typed outcomes are the documented set", () => {
-  assert.deepEqual([...INTAKE_OUTCOMES].sort(), ["deleted", "dry", "error", "parsed", "rejected", "skipped", "throttled"]);
+  assert.deepEqual([...INTAKE_OUTCOMES].sort(), ["deleted", "dry", "error", "needs_ocr", "parsed", "rejected", "skipped", "throttled"]);
 });
 
 test("a parsed intake writes the raw document with its hash and path, and stamps run attribution", async () => {
