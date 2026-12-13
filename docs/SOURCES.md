@@ -19,6 +19,7 @@ export async function discover({ db, transport, members, cursorFor, now, mode })
 }
 export async function fetch(transport, candidate) { /* → { bytes, name?, url? } */ }
 export async function parse(bytes, candidate, context) { /* → parsed | typed rejection */ }
+export async function price(db, context) { /* optional: prepare trade-date history → { errors, unpriced } */ }
 export function store(db, record) { /* → store result */ }
 export function documentUrl(candidate) { /* → primary-source URL */ }
 export function actorKey(actor) { /* → stable canonical actor key */ }
@@ -54,6 +55,17 @@ Pure over bytes plus the document-text seam. Returns `{ ok: true, document }` or
 `{ ok: false, rejection: { code, message }, needsOcr?: true }`. A missing text layer is
 `needs_ocr`; a password-protected or broken PDF is a typed rejection. Rejections are stored on the
 inbox with their stable code and never invent rows.
+
+### price (optional)
+
+Only a source whose document names its own tickers and dates but carries no price needs this hook. It
+runs after `parse` and before the store transaction, receives
+`{ db, candidate, parsed, at, prices, rawPath, sourceUrl }`, and prepares the raw bars the store will
+read. `house-ptr` requests explicit chart chunks around each printed trade date (ten days before,
+forty after, capped at the run instant) and returns `{ errors[], unpriced[] }`. A missing historical
+bar stays missing: it is recorded in `price_unpriced_days` and returned as an explicit unpriced
+expectation, never filled from an older close. A hook error is a price error, not a lost document. The
+hook is optional and validated at registration; a source without one stores normally.
 
 ### store
 
@@ -129,6 +141,21 @@ source in the ingest line. A House outage is therefore a House stage failure: ED
 cursors and its candidates continue, and the overall run is `partial`, not `failed`, while another
 source remains healthy.
 
+## Calibration backfill
+
+The same contract serves the manual twelve-month backfill (`docs/live/backfill.md`). Each source walks
+its own history: `sec-form4` pages submissions per issuer, and `house-ptr` walks the annual disclosure
+indexes and pages inside each year, both paced and resumable at the unfinished unit. Every stored row
+is marked `calibration = 1`, the run writes no cohort or pick, and the forward ledger starts empty.
+
+The backfill is calibration-only, so its pricing is deliberately frozen: the optional `price` hook
+prices a House document before its store, and the nightly pass skips calibration rows, so it cannot
+quietly re-price evidence a completed run reported as unpriced. Only a later backfill retry prices
+that row. A scan, a malformed PDF and an unresolved filer are counted per-row barriers that never
+abort a page. A source-wide index failure leaves that year's progress untouched and other years
+continue. A House outage that outlasts the cursor window is recovered with `pnpm backfill`, not with
+`pnpm ingest:resume`.
+
 ## House PTR access policy
 
 - The House Clerk's disclosure host is public and needs no key, account or contract. Access is under
@@ -149,5 +176,6 @@ source remains healthy.
 Test at the two agreed seams: the source contract (fake transport plus recorded or synthesized
 fixtures) and the HTTP seam. House fixtures live in `test/fixtures/house/` with one case per parser
 state and eligibility branch, each carrying its own price bar; `test/house-fixtures.test.js` drives
-them all offline. `test/source-jobs.test.js` proves a fake source runs through nightly and backfill
-with no job edit.
+them all offline. `test/house-backfill.test.js` covers the backfill walk, the pre-store `price` hook
+and the explicit unpriced expectation; `test/source-jobs.test.js` proves a fake source runs through
+nightly and backfill with no job edit.

@@ -59,9 +59,9 @@ Before go-live, calibrate role priors and half-lives against twelve months of hi
 is calibration only: it creates no ledger pick or cohort.
 
 ```bash
-pnpm backfill:dry     # count the history pages it would walk; stores nothing
+pnpm backfill:dry     # count the history years/pages it would walk; stores nothing
 pnpm backfill         # store calibration rows, resumable at the unfinished page
-pnpm backfill:report  # read role evidence and the survivorship/amendment biases, no network
+pnpm backfill:report  # read role evidence and every recorded bias, no network
 ```
 
 See `docs/live/backfill.md` for the procedure and the biases, and `GET /api/v1/calibration` for the

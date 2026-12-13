@@ -111,8 +111,11 @@ day heals from the same index on the next run.
 4. Run `pnpm ingest:dry` to prove House discovery lists candidates again before the next real night.
    A dry run makes the index request only and fetches no PDF.
 5. A bad index day loses nothing while it stays inside the DocID cursor: the next good index offers
-   the same rows. If the failure lasts past the retention window for the raw files, the backfill path
-   is the fallback.
+   the same rows. If the failure lasts past the retention window for the raw files, the calibration
+   backfill is the fallback: it re-walks the House index by year and page, prices each document from
+   explicit history chunks before its store, and marks every row `calibration = 1`. The run creates
+   no ledger cohort or pick, and the nightly pass will not later re-price those rows, so treat a
+   missing backfill bar as a pending expectation that only a backfill retry clears.
 
 ## 6. Parser failures and the reject path
 
@@ -157,7 +160,10 @@ the row `unpriced` and waits rather than filling at the previous close.
    `pnpm prices --day <date> --force`. The next ingest's price stage retries only missing rows.
 4. Once the bar is cached, a later same-day ledger run settles the pending entry or exit. A fill
    that was already marked `unpriced` is never rewritten; it stays out of metrics.
-5. Do not hand-insert closes. If a bar is wrong, rerun the price command with `--force` for that
+5. A calibration row is the exception: the nightly pass skips it, so caching the bar later does not
+   price it. Retry that history with `pnpm backfill` (the same page resumes); a shared ticker/day
+   expectation clears only when no unpriced signal on that day remains.
+6. Do not hand-insert closes. If a bar is wrong, rerun the price command with `--force` for that
    ticker and rebuild only a not-yet-materialised day.
 
 ## 8. Partial nights

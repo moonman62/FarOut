@@ -50,7 +50,7 @@ Usable at `n ≥ 5`; clamp 0.15–0.90. Before five cohorts the posterior is the
 
 ### Calibration before go-live
 
-The twelve-month backfill (`pnpm backfill`) records per-role hit evidence into `calibration_evidence` and exposes it with `pnpm backfill:report` and `GET /api/v1/calibration`. A hit is a backfilled P/S row whose direction-signed issuer return over 20 trading days, entered at the next close, is positive; a row without an entry or exit stays pending. The report pairs the empirical rate with the ADR-0007 prior and the shrunk posterior, and flags a role usable only at five or more rows. Calibration writes no cohort or pick, so the forward ledger still starts empty. Survivorship, amendment, schema and provider biases are in `operator_notes`.
+The twelve-month backfill (`pnpm backfill`) records per-role hit evidence into `calibration_evidence` and exposes it with `pnpm backfill:report` and `GET /api/v1/calibration`. It walks both EDGAR Form 4 history and House PTR history through the source's pre-store `price` hook and marks every row `calibration = 1`; the nightly price pass skips those rows. A hit is a backfilled P/S row whose direction-signed issuer return over 20 trading days, entered at the next close, is positive; a row without an entry or exit stays pending and an absent bar stays an explicit unpriced expectation. The report pairs the empirical rate with the ADR-0007 prior and the shrunk posterior, and flags a role usable only at five or more rows. Calibration writes no cohort or pick, so the forward ledger still starts empty. Survivorship, amendment, schema, House identity/scan and provider biases are in `operator_notes`.
 
 ### Decay and expected moves
 

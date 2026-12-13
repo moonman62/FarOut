@@ -85,7 +85,7 @@ House discovery flow (ticket 03): `one GET of the year's FD.zip index → XML ro
 
 Transaction nests through savepoints, so `runDaily` can wrap a cursor advance and `storeFiling` (which opens its own transaction) per filing without a "transaction within a transaction" error.
 
-Calibration backfill flow (ticket 11): `every resolved universe row, delisted included → submissions history pages newest first → window-filtered 4/4/A → chunked Yahoo history around the report dates → accession raw XML → storeFiling with calibration flags → per-page progress → role evidence`. It never calls the ledger. A completed issuer is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact.
+Calibration backfill flow (tickets 09, 11): `every source through the same intake seam → EDGAR submissions pages (delisted universe names included) and House annual index pages, window-filtered → the source's optional pre-store price hook requests explicit Yahoo chunks around each trade date → accession XML or PDF → store with calibration flags → per-page progress → role evidence`. It never calls the ledger. A completed issuer or page is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact, and the nightly price pass skips calibration rows so the evidence a completed run reported stays put.
 
 ## Failure modes
 

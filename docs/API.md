@@ -109,7 +109,7 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 ## Calibration object
 
-`GET /api/v1/calibration` returns `{ generated_at, horizon_days, usable_from, backfill, coverage, items[], operator_notes[], source, as_of, demo, methodology_version }`. `items` holds one row per role (`ceo`, `cfo`, `director`, `ten_percent_owner`, `other`) with `prior`, `n`, `hits`, `empirical`, `posterior` and `usable`; `usable` is false below five rows. `backfill` is the last non-dry backfill or `null`, and `coverage` repeats its issuer and signal counts. `operator_notes` records the survivorship, amendment, schema and provider biases. Calibration rows are marked `calibration: true` on signals and create no cohort or pick.
+`GET /api/v1/calibration` returns `{ generated_at, horizon_days, usable_from, backfill, coverage, items[], operator_notes[], source, as_of, demo, methodology_version }`. `items` holds one row per role (`ceo`, `cfo`, `director`, `ten_percent_owner`, `other`) with `prior`, `n`, `hits`, `empirical`, `posterior` and `usable`; `usable` is false below five rows. `backfill` is the last non-dry backfill or `null`, and `coverage` repeats its issuer and signal counts. `operator_notes` records the survivorship, amendment, schema, House identity/scan and provider biases. Calibration rows are marked `calibration: true` on signals and create no cohort or pick; the nightly price pass does not re-price them.
 
 ## Agent guidance
 
