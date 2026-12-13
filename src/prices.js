@@ -337,7 +337,8 @@ export async function priceLedgerDay(db, { transport, day, now = new Date(), for
 export function priceSignalsFromCache(db, { ticker = null } = {}) {
   const where = ticker ? "AND s.ticker = ?" : "";
   const rows = db.prepare(`
-    SELECT s.id, s.ticker, s.observed_at, COALESCE(s.informed_at, substr(s.observed_at, 1, 10)) AS price_day
+    SELECT s.id, s.ticker, s.observed_at, s.publication_date,
+           COALESCE(s.informed_at, substr(s.observed_at, 1, 10)) AS price_day
     FROM signals s
     WHERE s.source = 'live' AND s.price_usd IS NULL AND COALESCE(s.calibration, 0) = 0 ${where}`)
     .all(...(ticker ? [String(ticker).toUpperCase()] : []));
