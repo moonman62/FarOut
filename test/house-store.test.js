@@ -390,6 +390,44 @@ const indexRow = ({ last, first, stateDst, date, docId }) => `
   <FilingType>P</FilingType><StateDst>${stateDst}</StateDst><Year>${YEAR}</Year>
   <FilingDate>${date}</FilingDate><DocID>${docId}</DocID></Member>`;
 
+test("a late trade stored by the nightly is priced through the run's price transport", async () => {
+  const db = liveDb();
+  db.prepare(`INSERT INTO universe(cik, ticker, name, exchange, source, added_at, refreshed_at)
+    VALUES('0000278166','CVCO','CVCO Inc','Nasdaq','committed',?,?)`).run(AT, AT);
+  const index = zipOf([[`${YEAR}FD.xml`, `<?xml version="1.0"?><FinancialDisclosure>
+    ${indexRow({ last: "Hill", first: "James French", stateDst: "AR02", date: "12/10/2026", docId: "20035807" })}
+  </FinancialDisclosure>`]]);
+  const transport = {
+    async indexZip() { return index; },
+    async memberData() { return MEMBER_DATA; },
+    ...transportFor({ "20035807": PDF.normal })
+  };
+  const prices = {
+    async getDailyBars(ticker) {
+      if (ticker !== "JBGS") return { ok: true, bars: [], events: [] };
+      return {
+        ok: true,
+        bars: [{ d: "2026-11-09", open: 26, high: 27, low: 25, close: 26.4, adjclose: 26.4, volume: 1000 }],
+        events: []
+      };
+    }
+  };
+  try {
+    const report = await runDaily(db, {
+      transport: {}, transports: { [SOURCE]: transport }, prices, sources: [source()],
+      now: OPEN, rawDir: null, trigger: "manual"
+    });
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
+    const [signal] = signals(db);
+    assert.equal(signal.price_usd, 26.4, "the trade-date close reached the store");
+    assert.equal(signal.price_at_disclosure, 26.4);
+    assert.equal(signal.price_fallback, 1);
+    assert.deepEqual(signal.source_id, SOURCE);
+  } finally {
+    db.close();
+  }
+});
+
 test("run counts flow through the shared classifier: parsed, needs_ocr and rejected", async () => {
   const db = liveDb();
   db.prepare(`INSERT INTO universe(cik, ticker, name, exchange, source, added_at, refreshed_at)

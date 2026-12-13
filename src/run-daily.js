@@ -183,7 +183,7 @@ export async function runDaily(db, {
    */
   const ingestCandidate = async (source, candidate, stageName = "issuer") => {
     const result = await intakeCandidate({
-      db, source, transport: transports[source.descriptor.id] ?? transport, at, rawDir, runId, dryRun
+      db, source, transport: transports[source.descriptor.id] ?? transport, prices, at, rawDir, runId, dryRun
     }, candidate);
     const entry = { ...countOutcome(report, result), result };
     if (entry.kind === "dry") {
