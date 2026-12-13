@@ -9,6 +9,7 @@ Asymmetry is a distance on a clock. The market was blind between the trade and t
 ## Rules
 
 1. No headline, standfirst or page copy. Pages open on data. Counts sit in the header as data.
+   A physical quantity is set in mono and grouped, never in dollars: tonnage and lots carry no `$`.
 2. The latency axis is the only signature: informed → accepted → now, one per row.
 3. Colour is data only: ember for critical tier and lag ≥ 7 days, cobalt for high tier, measured span and tickers, green/red for direction and signed drift, ash for watch/ambient.
 4. No cards, radii, shadows or gradients. Hairlines and alignment only.
@@ -32,6 +33,7 @@ Header: wordmark, section links, live filing count, New York clock, day/night to
 
 - **Tape (front):** ranked table; issuer/filing, per-row axis with lag days, tier-coloured AIX with bar, drift. Filters as bare selects and text toggles.
 - **Dossier:** poster treatment of the issuer (name, AIX, days blind, axis, fields), then evidence table with accession and source, counters, notes.
+- **Contract dossier:** the same page for a delivery month. The kicker reads `SIZ26 / COMEX / delivery month`; the fields become delivery month, first notice day, cover with its state, registered, withdrawn, paper interest, then the score fields. Under them a registered-stock table (session, registered, withdrawn) and a notice tape (session, notices, stopped), oldest first, numerals right-aligned. Below that the ordinary evidence table. A cover under three days is ember; `unavailable` is ash. Empty series read `No registered stock` / `No notices`, never a zero.
 - **Signals:** chronological wire grouped by acceptance day, time gutter.
 - **Actors, watchlist, alerts, filings, ledger:** tables in the same system; ledger keeps thresholds and health as figures plus a table.
 - **Methodology, API, about:** prose with mono code, no headlines beyond functional section titles.

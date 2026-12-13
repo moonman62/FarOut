@@ -33,6 +33,8 @@ const SIGNAL_COLUMNS = {
   days_to_cover: "REAL",
   days_to_cover_state: "TEXT",
   ratio_tiers_json: "TEXT",
+  // A signal readable before its contract's delivery window: the anticipation, not the event.
+  anticipatory: "INTEGER NOT NULL DEFAULT 0",
   notification_date: "TEXT",
   document_type: "TEXT",
   plan_flag: "INTEGER NOT NULL DEFAULT 0",
@@ -89,7 +91,14 @@ const MEMBER_COLUMNS = {
 // Ticket 10: the SEC shares-outstanding float proxy is cached with the date it was fetched. The
 // float itself already exists; only the age marker is new.
 const ISSUER_COLUMNS = {
-  float_fetched_at: "TEXT"
+  float_fetched_at: "TEXT",
+  // A contract is a subject but not an issuer. The check is app-side because SQLite cannot add one
+  // to an existing table; the default keeps every older row an issuer.
+  subject_class: "TEXT NOT NULL DEFAULT 'issuer'",
+  contract_root: "TEXT",
+  contract_month: "TEXT",
+  contract_first_notice_day: "TEXT",
+  contract_open_interest: "REAL"
 };
 
 const QUEUE_COLUMNS = {
@@ -344,6 +353,27 @@ function detachWatchlistFromIssuers(db) {
   });
 }
 
+// SQLite cannot add a value to an existing CHECK. Rather than rebuilding `signals` and re-pointing
+// the three tables that reference it, rewrite the stored DDL in place and bump the schema version so
+// the connection re-reads it. The rows are untouched because nothing about them changes.
+function widenSignalsLens(db) {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'signals'").get();
+  if (!table?.sql || table.sql.includes("'futures'")) return;
+  const ddl = table.sql.replace(
+    "CHECK (lens IN ('insiders','disclosures','positioning'))",
+    "CHECK (lens IN ('insiders','disclosures','positioning','futures'))"
+  );
+  if (ddl === table.sql) return;
+  const version = db.prepare("PRAGMA schema_version").get().schema_version;
+  db.exec("PRAGMA writable_schema = ON");
+  try {
+    db.prepare("UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'signals'").run(ddl);
+  } finally {
+    db.exec("PRAGMA writable_schema = OFF");
+  }
+  db.exec(`PRAGMA schema_version = ${version + 1}`);
+}
+
 function initMetadata(db, mode) {
   const live = mode === "live";
   const seed = (key, value) => db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)").run(key, value);
@@ -366,6 +396,7 @@ export function openDb(path = ":memory:", { mode = "demo" } = {}) {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(SCHEMA);
   addMissingColumns(db);
+  widenSignalsLens(db);
   detachWatchlistFromIssuers(db);
   initMetadata(db, mode);
   return db;

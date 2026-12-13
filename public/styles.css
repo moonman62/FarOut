@@ -153,6 +153,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 30px 130px; outline: 0; }
 .actor-name { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
 .actor-name:hover { color: var(--cobalt); }
 .up { color: var(--up); }
+.field .hot { color: var(--ember-text); }
 .down { color: var(--down); }
 .positive { color: var(--up); }
 .negative { color: var(--down); }

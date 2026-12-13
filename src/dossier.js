@@ -3,10 +3,12 @@
 import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
   actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
-  latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
+  latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer,
+  contractOpenInterest, noticeSeries, registeredSeries
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 import { coverText, ratioText } from "../public/ui.js";
+import { registeredCover } from "./physicals.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
@@ -37,6 +39,29 @@ function enrich(signal, actorById, issuer, now, { version, peers }) {
       eligible: scored.eligible
     },
     actor_reliability: actor ? actor.alpha : null
+  };
+}
+
+/**
+ * The physical facts behind a contract. Series run oldest first so a table reads like a tape; the
+ * cover carries its own state because the reports do not supply paper interest.
+ */
+function contractFacts(db, issuer) {
+  const openInterest = contractOpenInterest(db, issuer.ticker);
+  const series = registeredSeries(db, issuer.ticker, { days: 30 });
+  const latest = series[0] ?? null;
+  const cover = latest ? registeredCover(latest.registered, openInterest) : { days: null, state: "unavailable" };
+  return {
+    root: issuer.contract_root,
+    month: issuer.contract_month,
+    first_notice_day: issuer.contract_first_notice_day ?? null,
+    registered: latest?.registered ?? null,
+    withdrawn: latest?.withdrawn ?? null,
+    open_interest: openInterest,
+    cover_days: cover.days,
+    cover_state: cover.state,
+    series: [...series].reverse(),
+    notices: [...noticeSeries(db, issuer.ticker, { days: 30 })].reverse()
   };
 }
 
@@ -72,10 +97,11 @@ export function buildDossier(db, ticker, now = new Date()) {
         unpricedDays: countUnpricedDays(db, issuer.ticker),
         belowFloor: actorsBelowCohortFloor(db, issuer.ticker, AIX2.alphaUsableCohorts)
       };
+  const contract = issuer.subject_class === "contract" ? contractFacts(db, issuer) : null;
 
   const brief = buildBrief({
     db, issuer, score, signals, counters, notes, now, meta, excluded, superseded, withdrawn,
-    foreign, ingestRun: evidenceRun, calibrationRows, ...liveShape
+    foreign, ingestRun: evidenceRun, calibrationRows, contract, ...liveShape
   });
 
   return {
@@ -90,8 +116,10 @@ export function buildDossier(db, ticker, now = new Date()) {
     lens_counts: {
       insiders: signals.filter((s) => s.lens === "insiders").length,
       disclosures: signals.filter((s) => s.lens === "disclosures").length,
-      positioning: signals.filter((s) => s.lens === "positioning").length
+      positioning: signals.filter((s) => s.lens === "positioning").length,
+      futures: signals.filter((s) => s.lens === "futures").length
     },
+    contract,
     median_lag_days: median(signals.map((s) => s.evidence.lag_days)),
     primary_sources: signals.filter((s) => s.provenance_quality >= 0.85).length,
     positioning: signals.filter((s) => s.lens === "positioning").map((s) => positioningEvidence(s)),
@@ -100,7 +128,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   };
 }
 
-export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0, superseded = 0, withdrawn = 0, foreign = 0, unpricedDays = 0, belowFloor = 0, calibrationRows = 0, ingestRun = null }) {
+export function buildBrief({ issuer, score, signals, counters, now, meta = { demo: true, as_of: null, methodology_version: METHODOLOGY_VERSION }, excluded = 0, superseded = 0, withdrawn = 0, foreign = 0, unpricedDays = 0, belowFloor = 0, calibrationRows = 0, ingestRun = null, contract = null }) {
   const ranked = [...signals].sort(byWeight).slice(0, 6);
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
@@ -114,6 +142,18 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   });
 
   const unknowns = [];
+  // A contract has no actor, no float and no price. Say so instead of citing empty equity fields.
+  if (contract) {
+    facts.push(`Delivery month ${contract.root} ${contract.month}; first notice day ${contract.first_notice_day ?? "unknown"}.`);
+    if (contract.registered != null) {
+      const cover = contract.cover_state === "reported" ? `cover ${Number(contract.cover_days).toFixed(2)} days` : "cover unavailable";
+      facts.push(`${contract.registered} registered, ${contract.withdrawn ?? 0} withdrawn, ${cover}.`);
+    }
+    unknowns.push("A contract carries no actor identity, no float and no price series; the read is physical only.");
+    if (contract.cover_state !== "reported") unknowns.push("Paper interest is unavailable, so cover and queue building cannot be evaluated.");
+    if (!contract.first_notice_day) unknowns.push("No first notice day on record, so no notice signal can fire.");
+    unknowns.push("No book slot: futures prints are index-only until a paper-interest source and a second lens exist.");
+  }
   for (const lens of ["insiders", "disclosures", "positioning"]) {
     if (!signals.some((s) => s.lens === lens)) unknowns.push(`No ${lens} evidence in the window; the read is one-sided by construction.`);
   }

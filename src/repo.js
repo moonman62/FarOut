@@ -8,7 +8,9 @@ const mapIssuer = (r) => ({
   market_cap: r.market_cap, float_shares: r.float_shares, float_fetched_at: r.float_fetched_at ?? null,
   avg_volume: r.avg_volume,
   price: r.price, price_5d_ago: r.price_5d_ago, description: r.description,
-  tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat
+  tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat,
+  subject_class: r.subject_class ?? "issuer", contract_root: r.contract_root ?? null,
+  contract_month: r.contract_month ?? null, contract_first_notice_day: r.contract_first_notice_day ?? null
 });
 
 const mapActor = (r) => ({
@@ -55,6 +57,7 @@ const mapSignal = (r) => ({
   half_life_days: r.half_life_days ?? null, notification_date: r.notification_date ?? null,
   publication_date: r.publication_date ?? null, settlement_date: r.settlement_date ?? null,
   ratio: r.ratio ?? null, days_to_cover: r.days_to_cover ?? null, ratio_tiers: r.ratio_tiers_json ?? null,
+  anticipatory: Boolean(r.anticipatory),
   days_to_cover_state: daysToCoverState(r), attribution: r.source_ref ?? null,
   sector: r.issuer_sector ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
@@ -126,11 +129,12 @@ export function countSignals(db) {
   return db.prepare("SELECT COUNT(*) AS n FROM signals").get().n;
 }
 
-export function listIssuers(db, { q, sector, limit = 50, offset = 0 } = {}) {
+export function listIssuers(db, { q, sector, subjectClass, limit = 50, offset = 0 } = {}) {
   const where = [];
   const params = [];
   if (q) { where.push("(ticker LIKE ? OR name LIKE ?)"); params.push(`%${q}%`, `%${q}%`); }
   if (sector) { where.push("sector = ?"); params.push(sector); }
+  if (subjectClass) { where.push("subject_class = ?"); params.push(subjectClass); }
   const sql = `SELECT * FROM issuers ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ticker LIMIT ? OFFSET ?`;
   return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map((row) => withPriceNow(db, mapIssuer(row)));
 }
@@ -618,11 +622,11 @@ export function ingestSignal(db, signal) {
       co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
       amount_high, strength_model, band_cap, band_unknown, band_tiers_json, relationship_discount,
       half_life_days, publication_date, settlement_date, ratio, days_to_cover, days_to_cover_state,
-      ratio_tiers_json,
+      ratio_tiers_json, anticipatory,
       notification_date, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
@@ -644,6 +648,7 @@ export function ingestSignal(db, signal) {
       days_to_cover = COALESCE(excluded.days_to_cover, signals.days_to_cover),
       days_to_cover_state = COALESCE(excluded.days_to_cover_state, signals.days_to_cover_state),
       ratio_tiers_json = COALESCE(excluded.ratio_tiers_json, signals.ratio_tiers_json),
+      anticipatory = MAX(signals.anticipatory, excluded.anticipatory),
       notification_date = COALESCE(excluded.notification_date, signals.notification_date),
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
@@ -674,7 +679,7 @@ export function ingestSignal(db, signal) {
       signal.band_tiers ?? null, signal.relationship_discount ?? null,
       signal.half_life_days ?? null, signal.publication_date ?? "", signal.settlement_date ?? null,
       signal.ratio ?? null, signal.days_to_cover ?? null, signal.days_to_cover_state ?? null,
-      signal.ratio_tiers ?? null,
+      signal.ratio_tiers ?? null, signal.anticipatory ?? 0,
       signal.notification_date ?? null,
       signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
@@ -713,6 +718,94 @@ export function upsertIssuerStub(db, { ticker, name, cik, floatShares = 0, float
       float_fetched_at = CASE WHEN excluded.float_shares > 0 THEN excluded.float_fetched_at ELSE issuers.float_fetched_at END
     WHERE issuers.market_cap = 0 OR excluded.float_shares > 0`)
     .run(ticker, name || ticker, cik, ticker, cik, shares, floatFetchedAt);
+}
+
+/**
+ * A contract stub. Same table as an issuer so the dossier and alerts work, but no CIK, no float and
+ * no shares: `subject_class` is what every equity-only path reads to leave it alone.
+ */
+export function upsertContractStub(db, { ticker, name, root, month, firstNoticeDay = null }) {
+  const key = String(ticker).toUpperCase();
+  const industry = { GC: "Gold", SI: "Silver", HG: "Copper" }[String(root).toUpperCase()] ?? "Unknown";
+  db.prepare(`
+    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
+      price, price_5d_ago, description, subject_class, contract_root, contract_month,
+      contract_first_notice_day)
+    VALUES(?, ?, 'Futures', ?, '', 0, 0, 0, 0, 0, 'A COMEX delivery month, not an issuer.', 'contract',
+      ?, ?, ?)
+    ON CONFLICT(ticker) DO UPDATE SET
+      subject_class = 'contract',
+      contract_root = excluded.contract_root,
+      contract_month = excluded.contract_month,
+      contract_first_notice_day = COALESCE(excluded.contract_first_notice_day, issuers.contract_first_notice_day)`)
+    .run(key, name || key, industry, String(root).toUpperCase(), String(month).toUpperCase(), firstNoticeDay);
+}
+
+export function contractStub(db, ticker) {
+  return db.prepare("SELECT * FROM issuers WHERE ticker = ? AND subject_class = 'contract'")
+    .get(String(ticker).toUpperCase()) ?? null;
+}
+
+/** Paper interest if anything has supplied it; the COMEX reports do not, so it is usually null. */
+export function contractOpenInterest(db, ticker) {
+  const value = db.prepare("SELECT contract_open_interest FROM issuers WHERE ticker = ?").get(String(ticker).toUpperCase())?.contract_open_interest;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** One signal by its row key, for a source that derives rows from its own identity. */
+export function signalByRowKey(db, rowKey) {
+  const row = db.prepare(`${SIGNAL_SELECT} WHERE s.row_key = ?`).get(String(rowKey));
+  return row ? mapSignal(row) : null;
+}
+
+/** The registered row `sessions` sessions before `day`, for the drain comparison. */
+export function registeredRowBefore(db, ticker, day, sessions) {
+  return db.prepare(`SELECT d, registered, withdrawn FROM registered_stock WHERE ticker = ? AND d < ?
+    ORDER BY d DESC LIMIT 1 OFFSET ?`).get(String(ticker).toUpperCase(), day, sessions - 1) ?? null;
+}
+
+/** The notice tape, one row per contract and day. The series lands before any signal derives from it. */
+export function upsertDeliveryNotice(db, ticker, day, { notices, stopped }) {
+  db.prepare(`
+    INSERT INTO delivery_notice(ticker, d, notices, stopped) VALUES(?, ?, ?, ?)
+    ON CONFLICT(ticker, d) DO UPDATE SET notices = excluded.notices, stopped = excluded.stopped`)
+    .run(String(ticker).toUpperCase(), day, Number(notices), Number(stopped));
+}
+
+/** The registered and cancelled lots, one row per contract and day. */
+export function upsertRegisteredStock(db, ticker, day, { registered, withdrawn }) {
+  db.prepare(`
+    INSERT INTO registered_stock(ticker, d, registered, withdrawn) VALUES(?, ?, ?, ?)
+    ON CONFLICT(ticker, d) DO UPDATE SET registered = excluded.registered, withdrawn = excluded.withdrawn`)
+    .run(String(ticker).toUpperCase(), day, Number(registered), Number(withdrawn));
+}
+
+export function deliveryNotice(db, ticker, day) {
+  const row = db.prepare("SELECT notices, stopped FROM delivery_notice WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), day);
+  return row ? { notices: row.notices, stopped: row.stopped } : null;
+}
+
+export function registeredSeries(db, ticker, { days = 30 } = {}) {
+  return db.prepare("SELECT d, registered, withdrawn FROM registered_stock WHERE ticker = ? ORDER BY d DESC LIMIT ?")
+    .all(String(ticker).toUpperCase(), days);
+}
+
+export function noticeSeries(db, ticker, { days = 30 } = {}) {
+  return db.prepare("SELECT d, notices, stopped FROM delivery_notice WHERE ticker = ? ORDER BY d DESC LIMIT ?")
+    .all(String(ticker).toUpperCase(), days);
+}
+
+/** The contract stubs, for the desk's contract count and the FND refresh. */
+/** Everything the go-live doctor asks about the futures desk, in one read. */
+export function contractHealth(db) {
+  const contracts = db.prepare(`SELECT ticker, contract_root, contract_first_notice_day
+    FROM issuers WHERE subject_class = 'contract' ORDER BY ticker`).all();
+  const newestByRoot = db.prepare(`SELECT i.contract_root AS root, MAX(r.d) AS d FROM registered_stock r
+    JOIN issuers i ON i.ticker = r.ticker GROUP BY i.contract_root`).all();
+  const stocked = new Set(db.prepare("SELECT DISTINCT ticker FROM registered_stock").all().map((row) => row.ticker));
+  const priced = new Set(db.prepare("SELECT ticker FROM issuers WHERE COALESCE(contract_open_interest, 0) > 0")
+    .all().map((row) => row.ticker));
+  return { contracts, newestByRoot, stocked, priced };
 }
 
 export function upsertActor(db, {

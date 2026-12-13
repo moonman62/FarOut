@@ -21,7 +21,32 @@ CREATE TABLE IF NOT EXISTS issuers (
   description TEXT NOT NULL,
   tag_json TEXT NOT NULL DEFAULT '[]',
   analyst_coverage INTEGER NOT NULL DEFAULT 0,
-  social_heat REAL NOT NULL DEFAULT 0
+  social_heat REAL NOT NULL DEFAULT 0,
+  -- A futures contract is a subject but not an issuer: same row shape, its own class. The delivery
+  -- month is the immutable half of the key, and the first notice day gates the notice kinds.
+  subject_class TEXT NOT NULL DEFAULT 'issuer',
+  contract_root TEXT,
+  contract_month TEXT,
+  contract_first_notice_day TEXT,
+  -- Paper interest, when a source can supply it; cover stays unavailable until then.
+  contract_open_interest REAL
+);
+
+-- The physical series behind a contract, written before any classification so signals rebuild.
+CREATE TABLE IF NOT EXISTS registered_stock (
+  ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
+  d TEXT NOT NULL,
+  registered REAL NOT NULL,
+  withdrawn REAL NOT NULL,
+  PRIMARY KEY (ticker, d)
+);
+
+CREATE TABLE IF NOT EXISTS delivery_notice (
+  ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
+  d TEXT NOT NULL,
+  notices REAL NOT NULL,
+  stopped REAL NOT NULL,
+  PRIMARY KEY (ticker, d)
 );
 
 CREATE TABLE IF NOT EXISTS price_points (
@@ -59,7 +84,7 @@ CREATE TABLE IF NOT EXISTS signals (
   external_id TEXT NOT NULL,
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
   actor_id TEXT REFERENCES actors(id),
-  lens TEXT NOT NULL CHECK (lens IN ('insiders','disclosures','positioning')),
+  lens TEXT NOT NULL CHECK (lens IN ('insiders','disclosures','positioning','futures')),
   kind TEXT NOT NULL,
   direction TEXT NOT NULL CHECK (direction IN ('bullish','bearish','neutral')),
   title TEXT NOT NULL,
@@ -115,6 +140,8 @@ CREATE TABLE IF NOT EXISTS signals (
   days_to_cover REAL,
   days_to_cover_state TEXT,
   ratio_tiers_json TEXT,
+  -- A signal readable before its contract's delivery window: the anticipation, not the event.
+  anticipatory INTEGER NOT NULL DEFAULT 0,
   notification_date TEXT,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,

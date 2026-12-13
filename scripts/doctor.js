@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { DB_PATH, MODE } from "../src/config.js";
+import { contractHealth } from "../src/repo.js";
 
 const hard = [];
 const warn = [];
@@ -32,6 +33,28 @@ try {
 
   const queued = count("SELECT COUNT(*) n FROM identity_queue");
   if (queued) warn.push(`${queued} unresolved filers queued`);
+
+  // The futures desk. A contract without a first notice day cannot gate its notice kinds, and a
+  // stale registered series means the supply side has stopped reporting.
+  const health = contractHealth(db);
+  if (health.contracts.length) {
+    const undated = health.contracts.filter((row) => !row.contract_first_notice_day);
+    if (undated.length) hard.push(`${undated.length} contracts have no first notice day`);
+    const malformed = health.contracts.filter((row) => row.contract_first_notice_day
+      && !/^\d{4}-\d{2}-\d{2}$/.test(row.contract_first_notice_day));
+    if (malformed.length) hard.push(`${malformed.length} contracts have a non-ISO first notice day`);
+
+    const stranded = health.contracts.filter((row) => !health.stocked.has(row.ticker));
+    if (stranded.length) warn.push(`${stranded.length} contracts have no registered stock row`);
+
+    const today = new Date().toISOString().slice(0, 10);
+    for (const root of health.newestByRoot) {
+      const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.d}T00:00:00Z`)) / 86_400_000);
+      if (age > 4) warn.push(`registered ${root.root} series is ${age} days old`);
+    }
+    const unpriced = health.contracts.filter((row) => !health.priced.has(row.ticker));
+    console.log(`contracts ${health.contracts.length}, ${unpriced.length} without paper interest (cover unavailable)`);
+  }
 
   const last = db.prepare("SELECT status, started_at FROM ingest_runs ORDER BY id DESC LIMIT 1").get();
   console.log(`universe ${active} active, aliases ${aliases}, floats ${coverage}%, unresolved ${queued}`);

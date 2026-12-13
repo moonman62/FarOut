@@ -70,6 +70,8 @@ export const fmt = {
   day: (iso) => dayFmt.format(new Date(iso)),
   pct: (n, digits = 1) => `${n > 0 ? "+" : ""}${(n * 100).toFixed(digits)}%`,
   money: (n) => n >= 1e12 ? `$${(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(0)}M` : `$${n.toFixed(2)}`,
+  /** Tonnage and contract counts: grouped, no currency mark. */
+  qty: (n) => (n == null ? "—" : Number(n).toLocaleString("en-US", { maximumFractionDigits: 0 })),
   amountBand: (low, high) => {
     const part = (n) => n >= 1e6 ? `$${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`;
     if (low == null && high == null) return "amount not printed";
