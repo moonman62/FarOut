@@ -128,10 +128,18 @@ House access is personal, non-commercial under 5 U.S.C. app. § 105(c), with the
 `occ-options` pulls the prior completed session for every active universe symbol after the close:
 call volume, put volume and the per-series call/put open interest, three paced requests behind a raw
 JSON cache keyed by symbol and report day. Volume is summed across account types and exchanges and
-kept beside the per-account breakdown; the series list is kept in full so a later moneyness read has
-its contracts. Spot is the report session's cached close. No signal row is written yet: ticket 05
-classifies the aggregate, so this source currently emits only an inbox row and one
-`occ_observations` row.
+kept beside the per-account breakdown; the series list is kept in full so the moneyness read has
+its contracts. Spot is the report session's cached close.
+
+Classification is against the symbol's own 20-session median: a side needs four times that median,
+rising open interest and 500 contracts, and calls read bullish while puts read bearish. Fewer than
+twenty prior sessions is a cold start and emits nothing; there is no median to multiply. The skew
+signal is the put/call open-interest ratio inside ten percent of spot, with series inside two days
+of expiry excluded, and needs at least two contracts and twenty open contracts on each side. A
+missing spot or thinner coverage leaves the day volume-only and writes the reason on the inbox and
+on every signal. `observed_at` is the report session, never the fetch instant; every row copies the
+descriptor's model, edges and dates, and the key is the accession and side, so a rerun updates the
+row rather than duplicating it.
 
 `occ_observations` is unique on `(symbol, report_date)` and carries `publication_date`, the volume
 and open-interest totals, `series_json`, `spot`/`spot_source`, the raw path and hash, the source id
