@@ -328,17 +328,21 @@ export async function priceLedgerDay(db, { transport, day, now = new Date(), for
 }
 
 /**
- * Fill a live row's entry price from a cached trade-date close. The store may run before the price
- * stage has fetched the history; this pass runs after it, never invents a close and leaves a row
- * without a bar unpriced. Calibration rows are excluded: the backfill owns their historical bars,
- * and a later nightly must not quietly re-price evidence the calibration run called unpriced.
+ * Fill a live row's entry price from a cached trade-date close. A row without a `publication_date`
+ * keeps its trade date (`informed_at`, else the observation day). A structural row is entered on
+ * its publication day, not the settlement or report session it describes, so the cache lookup
+ * prefers `publication_date` whenever the row carries one. The store may run before the price stage
+ * has fetched the history; this pass runs after it, never invents a close and leaves a row without
+ * a bar unpriced. Calibration rows are excluded: the backfill owns their historical bars, and a
+ * later nightly must not quietly re-price evidence the calibration run called unpriced.
  * Returns the rows it priced so their alert days can be replayed.
  */
 export function priceSignalsFromCache(db, { ticker = null } = {}) {
   const where = ticker ? "AND s.ticker = ?" : "";
+  const priceDay = "CASE WHEN NULLIF(s.publication_date, '') IS NOT NULL THEN s.publication_date"
+    + " ELSE COALESCE(s.informed_at, substr(s.observed_at, 1, 10)) END";
   const rows = db.prepare(`
-    SELECT s.id, s.ticker, s.observed_at, s.publication_date,
-           COALESCE(s.informed_at, substr(s.observed_at, 1, 10)) AS price_day
+    SELECT s.id, s.ticker, s.observed_at, s.publication_date, ${priceDay} AS price_day
     FROM signals s
     WHERE s.source = 'live' AND s.price_usd IS NULL AND COALESCE(s.calibration, 0) = 0 ${where}`)
     .all(...(ticker ? [String(ticker).toUpperCase()] : []));
@@ -353,7 +357,8 @@ export function priceSignalsFromCache(db, { ticker = null } = {}) {
     const day = String(row.price_day ?? "").slice(0, 10);
     const stillUnpriced = db.prepare(`
       SELECT COUNT(*) AS n FROM signals
-      WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
+      WHERE ticker = ? AND CASE WHEN NULLIF(publication_date, '') IS NOT NULL THEN publication_date
+        ELSE COALESCE(informed_at, substr(observed_at, 1, 10)) END = ?
         AND (price_usd IS NULL OR price_usd <= 0)`).get(String(row.ticker).toUpperCase(), day).n;
     if (!stillUnpriced) clearUnpricedDay(db, row.ticker, day);
     priced.push(row);

@@ -328,6 +328,28 @@ test("a null-spot report is volume-only, held from alerting until a close prices
   }
 });
 
+test("a structural row re-prices from its publication day, never its session", () => {
+  const db = liveDb();
+  const publication = "2026-11-23";
+  try {
+    seedHistory(db, history20);
+    store(db, record({ report_date: DAY, publication_date: publication, spot: null, series: [] }));
+    const [signal] = db.prepare("SELECT * FROM signals WHERE lens = 'positioning'").all();
+    assert.equal(signal.price_usd, null);
+
+    db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES(?,?,?,?)").run(signal.ticker, DAY, 91, AT);
+    assert.deepEqual(priceSignalsFromCache(db), [], "a bar on the report session does not price it");
+    assert.equal(db.prepare("SELECT price_usd FROM signals WHERE id = ?").get(signal.id).price_usd, null);
+
+    db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES(?,?,?,?)")
+      .run(signal.ticker, publication, 99, AT);
+    assert.equal(priceSignalsFromCache(db).length, 1, "the publication-day close prices it");
+    assert.equal(db.prepare("SELECT price_usd FROM signals WHERE id = ?").get(signal.id).price_usd, 99);
+  } finally {
+    db.close();
+  }
+});
+
 /* ------------------------------------------------------------- cohort gate */
 
 test("cohort eligibility follows index eligibility, not the book gate", () => {
