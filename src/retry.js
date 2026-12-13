@@ -10,7 +10,7 @@ import { transaction } from "./db.js";
 import { intakeAccession } from "./intake.js";
 import { classifyOutcome } from "./outcome.js";
 import { getSource } from "./sources/index.js";
-import { advanceSourceCursor, retryRejectedFiling } from "./repo.js";
+import { advanceSourceCursor, inboxRow, retryRejectedFiling } from "./repo.js";
 
 export const RETRY_OUTCOMES = Object.freeze([
   "parsed", "needs_ocr", "rejected", "deleted", "error", "throttled", "skipped"
@@ -28,13 +28,16 @@ export async function retryFiling(db, accession, {
   transport = null, transports = {}, at = new Date().toISOString(), rawDir, runId = null,
   sourceId = null, log = () => {}
 } = {}) {
+  // The inbox row names its source; every re-open and restore below is scoped by it so two sources
+  // that happen to share an accession never move each other's row.
+  const known = inboxRow(db, accession, sourceId);
+  const sourceIdOfRow = sourceId ?? known?.source_id ?? "sec-form4";
   const row = retryRejectedFiling(db, accession, {
     at,
-    sourceId,
+    sourceId: sourceIdOfRow,
     note: `Reopened for retry at ${at} after an operator fix.`
   });
   if (!row) return { reopened: null, outcome: "skipped", accession };
-  const sourceIdOfRow = row.source_id ?? "sec-form4";
   const subject = row.subject ?? row.cik;
   log(`Reopened ${accession} (${row.ticker ?? subject}); the cursor for ${subject} was rewound.`);
 

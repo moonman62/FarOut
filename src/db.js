@@ -16,6 +16,11 @@ const SIGNAL_COLUMNS = {
   accession: "TEXT",
   table: "TEXT",
   row_index: "INTEGER",
+  asset: "TEXT",
+  relationship: "TEXT",
+  committee_fit: "INTEGER NOT NULL DEFAULT 0 CHECK (committee_fit IN (0,1))",
+  amount_low: "REAL",
+  amount_high: "REAL",
   document_type: "TEXT",
   plan_flag: "INTEGER NOT NULL DEFAULT 0",
   timeliness: "TEXT",
@@ -125,6 +130,7 @@ function addMissingColumns(db) {
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_row_key ON signals(row_key) WHERE row_key IS NOT NULL");
   db.exec("CREATE INDEX IF NOT EXISTS idx_signals_accession ON signals(accession) WHERE accession IS NOT NULL");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_signals_amendment_match ON signals(actor_id, asset, informed_at)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_signals_calibration ON signals(calibration, observed_at) WHERE calibration = 1");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_signals_source_external ON signals(source_id, external_id)");
 

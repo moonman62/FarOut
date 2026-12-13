@@ -121,10 +121,11 @@ export async function intakeCandidate(context, candidate) {
   const rawSha256 = createHash("sha256").update(bytes).digest("hex");
   const sourceUrl = document?.url ?? source.documentUrl(candidate, context);
 
-  // The source dispatches its own parser; the seam never knows the document format.
+  // The source dispatches its own parser; the seam never knows the document format. A parser may
+  // await a document-text seam (the House PDF), so it is awaited here and not assumed synchronous.
   let parsed;
   try {
-    parsed = source.parse(bytes, candidate, { ...context, rawPath, sourceUrl });
+    parsed = await source.parse(bytes, candidate, { ...context, rawPath, sourceUrl });
   } catch (err) {
     return { outcome: "error", accession, error: err };
   }
