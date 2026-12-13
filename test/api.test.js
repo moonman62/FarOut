@@ -54,7 +54,8 @@ test("meta carries lenses, tiers and demo flag", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.json.demo, true);
   assert.equal(r.json.methodology_version, "aix-1");
-  assert.equal(r.json.lenses.length, 3);
+  assert.equal(r.json.lenses.length, 4);
+  assert.ok(r.json.lenses.some((lens) => lens.id === "futures" || lens.key === "futures" || lens === "futures"));
   assert.ok(r.json.disclaimers.length >= 2);
 });
 

@@ -350,6 +350,27 @@ function detachWatchlistFromIssuers(db) {
   });
 }
 
+// SQLite cannot add a value to an existing CHECK. Rather than rebuilding `signals` and re-pointing
+// the three tables that reference it, rewrite the stored DDL in place and bump the schema version so
+// the connection re-reads it. The rows are untouched because nothing about them changes.
+function widenSignalsLens(db) {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'signals'").get();
+  if (!table?.sql || table.sql.includes("'futures'")) return;
+  const ddl = table.sql.replace(
+    "CHECK (lens IN ('insiders','disclosures','positioning'))",
+    "CHECK (lens IN ('insiders','disclosures','positioning','futures'))"
+  );
+  if (ddl === table.sql) return;
+  const version = db.prepare("PRAGMA schema_version").get().schema_version;
+  db.exec("PRAGMA writable_schema = ON");
+  try {
+    db.prepare("UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'signals'").run(ddl);
+  } finally {
+    db.exec("PRAGMA writable_schema = OFF");
+  }
+  db.exec(`PRAGMA schema_version = ${version + 1}`);
+}
+
 function initMetadata(db, mode) {
   const live = mode === "live";
   const seed = (key, value) => db.prepare("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)").run(key, value);
@@ -372,6 +393,7 @@ export function openDb(path = ":memory:", { mode = "demo" } = {}) {
   db.exec("PRAGMA journal_mode = WAL");
   db.exec(SCHEMA);
   addMissingColumns(db);
+  widenSignalsLens(db);
   detachWatchlistFromIssuers(db);
   initMetadata(db, mode);
   return db;

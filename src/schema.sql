@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS signals (
   external_id TEXT NOT NULL,
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
   actor_id TEXT REFERENCES actors(id),
-  lens TEXT NOT NULL CHECK (lens IN ('insiders','disclosures','positioning')),
+  lens TEXT NOT NULL CHECK (lens IN ('insiders','disclosures','positioning','futures')),
   kind TEXT NOT NULL,
   direction TEXT NOT NULL CHECK (direction IN ('bullish','bearish','neutral')),
   title TEXT NOT NULL,

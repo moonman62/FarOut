@@ -136,7 +136,8 @@ export const KEY_PATH = process.env.FAROUT_KEY || fileURLToPath(new URL("../data
 export const LENSES = {
   insiders: { label: "Informed holders", blurb: "Insider open-market activity, 13F conviction changes, committee-relevant congressional trades." },
   disclosures: { label: "Disclosure texture", blurb: "What changed between filings: risk factors, guidance language, concentration, segment reporting." },
-  positioning: { label: "Positioning", blurb: "Short-interest surges, options skew flips, unusual directional volume." }
+  positioning: { label: "Positioning", blurb: "Short-interest surges, options skew flips, unusual directional volume." },
+  futures: { label: "Physical supply", blurb: "Registered COMEX metal behind open interest, and the delivery notices filed against it." }
 };
 
 // half_life: days until a signal keeps half its weight. expected: nominal move still available.
@@ -168,7 +169,12 @@ export const KINDS = {
   options_skew_bearish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bearish skew flip" },
   options_skew_bullish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bullish skew flip" },
   unusual_call_volume:   { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual call volume" },
-  unusual_put_volume:    { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual put volume" }
+  unusual_put_volume:    { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual put volume" },
+  // The futures lens says one thing four ways: paper outruns metal. Every kind is bullish.
+  registered_cover_low:  { lens: "futures",     halfLife: 10, expected: 0.08, label: "Registered cover low" },
+  warrant_cancel_surge:  { lens: "futures",     halfLife: 12, expected: 0.06, label: "Warrant cancellation surge" },
+  notice_unstopped:      { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Unowned delivery notices" },
+  notice_queue_build:    { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Delivery queue building" }
 };
 
 export const DIRECTIONS = ["bullish", "bearish", "neutral"];
@@ -305,6 +311,24 @@ export function committeesForSector(sector) {
 
 /** A structural positioning print needs a same-direction second lens or this AIX to reach a book. */
 export const POSITIONING_BOOK_AIX = 72;
+
+// COMEX physicals. The lens carries no book slot: a contract is research, and the evidence that
+// would earn one is written up in ADR-0012. One unit of a ratio is the threshold named beside it, so
+// the tier edges below are multiples of that threshold and not of a contract count.
+/** Registered stock under this many days of paper interest is scarce. */
+export const FUTURES_COVER_LOW_DAYS = 3;
+/** Registrations falling by this share over the drain window is a drain; a drain leg needs both. */
+export const FUTURES_REGISTERED_DRAIN_RATIO = 0.3;
+export const FUTURES_REGISTERED_DRAIN_SESSIONS = 10;
+/** Cancelled tonnage above this share of registered stock is metal already spoken for. */
+export const FUTURES_CANCEL_SHARE = 0.2;
+/** Notices without a stop above this share are shorts still hunting metal. */
+export const FUTURES_UNSTOPPED_SHARE = 0.5;
+/** Day-one notices above this share of paper interest is a queue being built. */
+export const FUTURES_QUEUE_BUILD_SHARE = 0.2;
+/** Notice kinds fire only this many days before the contract's first notice day. */
+export const FUTURES_DELIVERY_WINDOW_DAYS = 30;
+export const FUTURES_RATIO_TIERS = Object.freeze([1, 1.5, 2, 3, 4]);
 
 /** Fallback threshold-multiple edges when a ratio row carries no descriptor tiers. */
 export const RATIO_TIERS = Object.freeze([4, 6, 8, 12]);
