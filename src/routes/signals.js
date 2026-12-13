@@ -1,4 +1,4 @@
-import { actorsWithEvidence, dataMeta, filterSignals, getSignal, signalsForIssuer } from "../repo.js";
+import { allActorsWithEvidence, dataMeta, filterSignals, getSignal, signalsForIssuer } from "../repo.js";
 import { scoreSignal } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
 
@@ -31,7 +31,7 @@ export function register(router) {
   });
 }
 
-const actorsMap = (db) => new Map(actorsWithEvidence(db, { limit: 100 }).map((a) => [a.id, a]));
+const actorsMap = (db) => new Map(allActorsWithEvidence(db).map((a) => [a.id, a]));
 
 /**
  * Signal evidence through the database's selected version. Peers are the ticker's other signals so
@@ -40,7 +40,10 @@ const actorsMap = (db) => new Map(actorsWithEvidence(db, { limit: 100 }).map((a)
 export function withEvidence(db, signal, actors, now, version) {
   const actor = signal.actor_id ? actors.get(signal.actor_id) : null;
   const peers = signalsForIssuer(db, signal.ticker, { today: now.toISOString().slice(0, 10) });
-  const scored = scoreSignal(signal, actor, now, signal.entry_price ?? signal.price_at_disclosure, { version, peers });
+  const scored = scoreSignal(
+    signal, actor, now, signal.entry_price ?? signal.price_at_disclosure,
+    { version, peers, sector: signal.sector }
+  );
   return {
     ...signal,
     pipeline_path: "/api/v1/signals",

@@ -89,7 +89,7 @@ const signals = (db, sourceId = SOURCE) =>
 
 /* --------------------------------------------------------------- the store */
 
-test("a parsed PTR stores signals with the contract, relationship, band and a false fit placeholder", async () => {
+test("a parsed PTR stores signals with the contract, relationship, band and a derived fit", async () => {
   const db = withMembers(liveDb());
   try {
     const transport = transportFor({ "20035807": PDF.normal });
@@ -108,7 +108,7 @@ test("a parsed PTR stores signals with the contract, relationship, band and a fa
     assert.equal(signal.relationship, "self");
     assert.equal(signal.amount_low, 1001);
     assert.equal(signal.amount_high, 15000);
-    assert.equal(signal.committee_fit, 0, "committee fit is a false placeholder until ticket 06");
+    assert.equal(signal.committee_fit, 0, "no universe sector is known for this stub");
     assert.equal(signal.kind, "committee_adjacent_sell");
     assert.equal(signal.direction, "bearish");
     assert.equal(signal.informed_at, "2026-11-09");

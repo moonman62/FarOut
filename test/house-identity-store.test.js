@@ -95,7 +95,7 @@ test("an unmatched filer stores visible rows on an unresolved actor and a queue 
     assert.equal(result.outcome, "parsed");
     const signal = db.prepare("SELECT * FROM signals").get();
     assert.match(signal.actor_id, /^unresolved:/);
-    assert.equal(signal.committee_fit, 0, "the fit placeholder stays out of AIX");
+    assert.equal(signal.committee_fit, 0, "an unresolved filer is never a fit");
 
     const actor = getActor(db, signal.actor_id);
     assert.equal(actor.status, "unresolved");

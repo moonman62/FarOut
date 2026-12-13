@@ -2,7 +2,7 @@
 
 import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
-  actorsBelowCohortFloor, actorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
+  actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
@@ -11,7 +11,10 @@ const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
 function enrich(signal, actorById, issuer, now, { version, peers }) {
   const actor = signal.actor_id ? actorById.get(signal.actor_id) : null;
-  const scored = scoreSignal(signal, actor, now, issuer.price_now ?? issuer.price, { version, peers });
+  const scored = scoreSignal(
+    signal, actor, now, issuer.price_now ?? issuer.price,
+    { version, peers, sector: issuer.sector }
+  );
   return {
     ...signal,
     components: scored.components,
@@ -38,7 +41,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const meta = dataMeta(db);
   const version = meta.methodology_version;
 
-  const actors = actorsWithEvidence(db, { limit: 100 });
+  const actors = allActorsWithEvidence(db);
   const actorById = new Map(actors.map((a) => [a.id, a]));
   // A briefing cites the mode's own rows: a stray row from the other database mode never leaks
   // into a score, a fact or a provenance link.

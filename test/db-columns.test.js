@@ -19,6 +19,10 @@ test("an older database gains the amendment and withdrawal columns on open", () 
     for (const column of ["source_id", "provenance_floor", "reliability_discount", "eligibility_rule", "expected_move", "lag_kind"]) {
       first.exec(`ALTER TABLE signals DROP COLUMN ${column}`);
     }
+    // Ticket 06: the descriptor's scoring shape and the notification date.
+    for (const column of ["strength_model", "band_cap", "band_unknown", "band_tiers_json", "relationship_discount", "half_life_days", "notification_date"]) {
+      first.exec(`ALTER TABLE signals DROP COLUMN ${column}`);
+    }
     first.exec("ALTER TABLE filings_inbox DROP COLUMN period_of_report");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN raw_sha256");
     first.exec("ALTER TABLE filings_inbox DROP COLUMN original_submission_date");
@@ -71,7 +75,11 @@ test("an older database gains the amendment and withdrawal columns on open", () 
       for (const column of ["calibration", "calibration_run", "actor_role"]) {
         assert.ok(signalColumns.has(column), `${column} is added back`);
       }
-      for (const column of ["source_id", "provenance_floor", "reliability_discount", "eligibility_rule", "expected_move", "lag_kind"]) {
+      for (const column of [
+        "source_id", "provenance_floor", "reliability_discount", "eligibility_rule", "expected_move", "lag_kind",
+        "strength_model", "band_cap", "band_unknown", "band_tiers_json", "relationship_discount", "half_life_days",
+        "notification_date"
+      ]) {
         assert.ok(signalColumns.has(column), `${column} is added back`);
       }
       for (const column of ["period_of_report", "raw_sha256", "original_submission_date", "deleted_at", "source_id", "provenance_floor"]) {

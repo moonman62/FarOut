@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { parseMemberData } from "../src/house.js";
 import { refreshMembers } from "../src/members.js";
-import { getActor, replaceMembers, upsertActor } from "../src/repo.js";
+import { allActorsWithEvidence, getActor, replaceMembers, upsertActor } from "../src/repo.js";
 import { resolveActorToMember, ensureFilerActor } from "../src/identity.js";
 
 const AT = "2026-12-10T22:00:00.000Z";
@@ -35,6 +35,27 @@ test("a refresh stores committees on the member and as normalized assignments", 
     const assignments = db.prepare("SELECT * FROM member_committees WHERE bioguide_id = 'P000197'").all();
     assert.deepEqual(assignments.map((a) => [a.comcode, a.rank]), [["AP00", 3]]);
     assert.equal(db.prepare("SELECT name FROM committees WHERE comcode = 'AP00'").get().name, "Appropriations");
+  } finally {
+    db.close();
+  }
+});
+
+test("the scoring roster is unpaged and carries the live committee join", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    await refreshMembers(db, transport(MEMBER_DATA), AT);
+    upsertActor(db, {
+      id: "bioguide:H001072", name: "James French Hill", role: "Representative",
+      org: "House", kind: "politician", bioguideId: "H001072"
+    });
+    const insert = db.prepare(`INSERT INTO actors(id, name, kind, role, alpha, hit_rate, sample_size, bio)
+      VALUES(?,?,'insider','director',?,0.5,0,'')`);
+    for (let index = 0; index < 150; index++) insert.run(`extra-${index}`, `Extra ${index}`, 0.99);
+
+    const roster = allActorsWithEvidence(db);
+    assert.equal(roster.length, 151, "every actor is present, not only the first hundred");
+    const hill = roster.find((actor) => actor.id === "bioguide:H001072");
+    assert.deepEqual(hill.committees, ["FS00"]);
   } finally {
     db.close();
   }
