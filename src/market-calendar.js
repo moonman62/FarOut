@@ -105,7 +105,7 @@ export function marketClosedReason(now) {
 
 /* ------------------------------------------------- ledger scheduling */
 
-const addDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+const addDay = (day, n = 1) => new Date(Date.parse(`${day}T12:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
 
 /** A regular trading session: a weekday that is not an observed exchange holiday. */
 export function isTradingDay(day) {
@@ -120,6 +120,16 @@ export function nextTradingDay(day) {
     if (isTradingDay(cursor)) return cursor;
   }
   throw new Error(`No trading day found within ten days of ${day}.`);
+}
+
+/** The prior completed session strictly before `day`; OCC's published report date. */
+export function previousTradingDay(day) {
+  let cursor = day;
+  for (let guard = 0; guard < 10; guard++) {
+    cursor = addDay(cursor, -1);
+    if (isTradingDay(cursor)) return cursor;
+  }
+  throw new Error(`No trading day found within ten days before ${day}.`);
 }
 
 /** The close `count` trading sessions after `day`; the exact horizon. */

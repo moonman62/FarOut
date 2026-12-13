@@ -36,6 +36,7 @@
     "house:probe": "node --disable-warning=ExperimentalWarning scripts/house-probe.js",
     "finra:probe": "node --disable-warning=ExperimentalWarning scripts/finra-probe.js",
     "members:probe": "node --disable-warning=ExperimentalWarning scripts/members-probe.js",
+    "occ:probe": "node --disable-warning=ExperimentalWarning scripts/occ-probe.js",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   },
   "dependencies": {

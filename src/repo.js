@@ -1371,6 +1371,54 @@ export function getPriceBar(db, ticker, d) {
   return db.prepare("SELECT * FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
 }
 
+/** Insert or replace one parsed OCC report. A rerun of the same symbol and day stays one row. */
+export function upsertOccObservation(db, row) {
+  const json = (value) => JSON.stringify(value ?? {});
+  db.prepare(`
+    INSERT INTO occ_observations(symbol, report_date, publication_date, fetched_at, call_volume,
+      put_volume, call_volume_accounts_json, put_volume_accounts_json, series_count,
+      call_open_interest, put_open_interest, series_json, spot, spot_source, raw_path, raw_sha256,
+      source_id, ingest_run_id, calibration, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(symbol, report_date) DO UPDATE SET
+      publication_date = excluded.publication_date,
+      fetched_at = excluded.fetched_at,
+      call_volume = excluded.call_volume,
+      put_volume = excluded.put_volume,
+      call_volume_accounts_json = excluded.call_volume_accounts_json,
+      put_volume_accounts_json = excluded.put_volume_accounts_json,
+      series_count = excluded.series_count,
+      call_open_interest = excluded.call_open_interest,
+      put_open_interest = excluded.put_open_interest,
+      series_json = excluded.series_json,
+      spot = excluded.spot,
+      spot_source = excluded.spot_source,
+      raw_path = COALESCE(excluded.raw_path, occ_observations.raw_path),
+      raw_sha256 = COALESCE(excluded.raw_sha256, occ_observations.raw_sha256),
+      source_id = excluded.source_id,
+      ingest_run_id = excluded.ingest_run_id,
+      calibration = excluded.calibration`)
+    .run(
+      String(row.symbol).toUpperCase(), row.report_date, row.publication_date, row.fetched_at,
+      row.call_volume ?? 0, row.put_volume ?? 0, json(row.call_volume_accounts),
+      json(row.put_volume_accounts), row.series_count ?? 0, row.call_open_interest ?? 0,
+      row.put_open_interest ?? 0, JSON.stringify(row.series ?? []), row.spot ?? null,
+      row.spot_source ?? null, row.raw_path ?? null, row.raw_sha256 ?? null,
+      row.source_id ?? "occ-options", row.ingest_run_id ?? null, row.calibration ?? 0,
+      row.created_at
+    );
+}
+
+export function getOccObservation(db, symbol, reportDate) {
+  return db.prepare("SELECT * FROM occ_observations WHERE symbol = ? AND report_date = ?")
+    .get(String(symbol).toUpperCase(), reportDate) ?? null;
+}
+
+export function occObservationsForDay(db, reportDate) {
+  return db.prepare("SELECT * FROM occ_observations WHERE report_date = ? ORDER BY symbol")
+    .all(reportDate);
+}
+
 /**
  * Settle every still-unpriced row on a ticker/day with a close the price hook just cached, the
  * calibration rows included; the clearing timestamp is the caller's.

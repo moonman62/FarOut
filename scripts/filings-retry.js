@@ -14,6 +14,7 @@ import { createFinraTransport } from "../src/finra.js";
 import { createHouseTransport } from "../src/house.js";
 import { retryFiling, retryReport } from "../src/retry.js";
 import { createSecTransport } from "../src/sec.js";
+import { createOccTransport } from "../src/sources/occ.js";
 
 const accession = process.argv.slice(2).find((arg) => !arg.startsWith("-"));
 
@@ -34,7 +35,8 @@ try {
     transports = {
       "sec-form4": createSecTransport(),
       "house-ptr": createHouseTransport(),
-      "finra-short": createFinraTransport()
+      "finra-short": createFinraTransport(),
+      "occ-options": createOccTransport()
     };
   } catch (err) {
     console.warn(`${err.message.split("\n")[0]} The accession is reopened but not refetched.`);

@@ -332,6 +332,36 @@ CREATE TABLE IF NOT EXISTS price_history_ranges (
   PRIMARY KEY (ticker, from_d, to_d)
 );
 
+-- One OCC report per symbol and session, stored before any classification. Volume is summed over
+-- account types and exchanges; the contract list carries the per-series open interest a later skew
+-- read needs. Spot is the report session's cached close and stays null when no bar exists.
+CREATE TABLE IF NOT EXISTS occ_observations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  symbol TEXT NOT NULL,
+  report_date TEXT NOT NULL,
+  publication_date TEXT NOT NULL,
+  fetched_at TEXT NOT NULL,
+  call_volume INTEGER NOT NULL DEFAULT 0,
+  put_volume INTEGER NOT NULL DEFAULT 0,
+  call_volume_accounts_json TEXT,
+  put_volume_accounts_json TEXT,
+  series_count INTEGER NOT NULL DEFAULT 0,
+  call_open_interest INTEGER NOT NULL DEFAULT 0,
+  put_open_interest INTEGER NOT NULL DEFAULT 0,
+  series_json TEXT NOT NULL DEFAULT '[]',
+  spot REAL,
+  spot_source TEXT,
+  raw_path TEXT,
+  raw_sha256 TEXT,
+  source_id TEXT NOT NULL DEFAULT 'occ-options',
+  ingest_run_id INTEGER,
+  calibration INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1)),
+  created_at TEXT NOT NULL,
+  UNIQUE (symbol, report_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_occ_observations_report ON occ_observations(report_date DESC);
+
 CREATE TABLE IF NOT EXISTS daily_ranks (
   d TEXT NOT NULL,
   ticker TEXT NOT NULL,

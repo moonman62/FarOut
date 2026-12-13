@@ -147,7 +147,7 @@ test("an empty history lists every registered source as never run", async () => 
     const res = await status(base);
     assert.deepEqual(
       res.json.sources.map((entry) => entry.source_id).sort(),
-      ["finra-short", "house-ptr", "sec-form4"]
+      ["finra-short", "house-ptr", "occ-options", "sec-form4"]
     );
     assert.ok(res.json.sources.every((entry) => entry.health === "never"));
   } finally {

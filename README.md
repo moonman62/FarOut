@@ -4,7 +4,7 @@
 
 Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
 
-> v0.2 live mode: a nightly, polite EDGAR Form 4 and House Clerk PTR ingest on a committed ~500-name universe, scored by AIX-3 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
+> v0.2 live mode: a nightly, polite EDGAR Form 4, House Clerk PTR, FINRA short-interest and OCC options ingest on a committed ~500-name universe, scored by AIX-4 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
 
 ## Quick start
 
@@ -146,7 +146,7 @@ swapped for Poppler later. Everything else is Node built-ins. See `docs/ARCHITEC
 
 ## Limits
 
-No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4 and House Clerk PTRs; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/SOURCES.md` and `docs/DATA.md`.
+No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4 and House Clerk PTRs, with FINRA short interest and OCC options as the structural positioning lens; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/SOURCES.md` and `docs/DATA.md`.
 
 ## License
 
