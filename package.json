@@ -40,8 +40,7 @@
     "members:probe": "node --disable-warning=ExperimentalWarning scripts/members-probe.js",
     "occ:probe": "node --disable-warning=ExperimentalWarning scripts/occ-probe.js",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js",
-    "comex:probe": "node --disable-warning=ExperimentalWarning scripts/comex-probe.js",
-    "comex:ingest": "node --disable-warning=ExperimentalWarning scripts/comex-ingest.js"
+    "comex:probe": "node --disable-warning=ExperimentalWarning scripts/comex-probe.js"
   },
   "dependencies": {
     "pdfjs-dist": "5.4.624"

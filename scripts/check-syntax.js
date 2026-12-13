@@ -6,6 +6,9 @@ import { spawnSync } from "node:child_process";
 const ROOTS = ["src", "public", "scripts", "test"];
 const SKIP = new Set(["node_modules", "data", "shots", "prototype", ".git", ".scratch"]);
 const MOJIBAKE = /â€|Â·|Â |â€™|â€œ/;
+// SQL belongs in src/repo.js. The seeder authors fixture rows and the e2e inspector is a debug
+// print, so both are allowed their own statements; anything else in scripts/ must go through repo.
+const SQL_EXEMPT = new Set(["scripts/seed.js", "scripts/e2e-inspect.js"]);
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -18,7 +21,9 @@ function walk(dir, out = []) {
   return out;
 }
 
-const files = ROOTS.flatMap((root) => {
+// A path argument scopes the run, so a test can prove one rule without walking the tree.
+const targets = process.argv.slice(2);
+const files = targets.length ? targets : ROOTS.flatMap((root) => {
   try { return walk(root); } catch { return []; }
 });
 
@@ -38,6 +43,11 @@ for (const file of files) {
   if (MOJIBAKE.test(bytes.toString("utf8"))) {
     failed++;
     console.error(`encoding: ${file} carries double-encoded punctuation`);
+  }
+  const normalized = file.replace(/\\/g, "/");
+  if (normalized.startsWith("scripts/") && !SQL_EXEMPT.has(normalized) && /\bdb\.prepare\(/.test(bytes.toString("utf8"))) {
+    failed++;
+    console.error(`sql: ${file} runs db.prepare(); move the statement to src/repo.js`);
   }
 }
 

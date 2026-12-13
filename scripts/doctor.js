@@ -1,8 +1,9 @@
-// Read-only go-live doctor. Fails on hard gaps; reports soft coverage.
+// Read-only go-live doctor. Fails on hard gaps; reports soft coverage. Every statement it needs comes
+// from `repo.doctorFacts`, so this file holds none of its own.
 import { existsSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { DB_PATH, MODE } from "../src/config.js";
-import { contractHealth } from "../src/repo.js";
+import { doctorFacts } from "../src/repo.js";
 
 const hard = [];
 const warn = [];
@@ -14,29 +15,19 @@ if (!existsSync(DB_PATH)) {
 
 const db = openDb(DB_PATH, { mode: MODE });
 try {
-  const count = (sql, ...args) => db.prepare(sql).get(...args).n;
-
-  const active = count("SELECT COUNT(*) n FROM universe WHERE delisted_at IS NULL");
+  const facts = doctorFacts(db);
   if (MODE !== "live") warn.push(`mode is ${MODE}, not live`);
-  if (active < 400) hard.push(`active universe is ${active}, expected at least 400`);
+  if (facts.active < 400) hard.push(`active universe is ${facts.active}, expected at least 400`);
+  if (facts.aliases === 0) hard.push("ticker_aliases is empty; run pnpm universe");
+  if (facts.structural && facts.undated) hard.push(`${facts.undated} positioning signals have no publication date`);
 
-  const aliases = count("SELECT COUNT(*) n FROM ticker_aliases");
-  if (aliases === 0) hard.push("ticker_aliases is empty; run pnpm universe");
-
-  const structural = count("SELECT COUNT(*) n FROM signals WHERE lens = 'positioning'");
-  const undated = count("SELECT COUNT(*) n FROM signals WHERE lens = 'positioning' AND COALESCE(publication_date,'') = ''");
-  if (structural && undated) hard.push(`${undated} positioning signals have no publication date`);
-
-  const floated = count("SELECT COUNT(*) n FROM issuers WHERE float_shares > 0 AND ticker IN (SELECT ticker FROM universe WHERE delisted_at IS NULL)");
-  const coverage = active ? Math.round((floated / active) * 100) : 0;
+  const coverage = facts.active ? Math.round((facts.floated / facts.active) * 100) : 0;
   if (coverage < 80) warn.push(`float coverage ${coverage}% (run pnpm floats)`);
-
-  const queued = count("SELECT COUNT(*) n FROM identity_queue");
-  if (queued) warn.push(`${queued} unresolved filers queued`);
+  if (facts.queued) warn.push(`${facts.queued} unresolved filers queued`);
 
   // The futures desk. A contract without a first notice day cannot gate its notice kinds, and a
   // stale registered series means the supply side has stopped reporting.
-  const health = contractHealth(db);
+  const health = facts.contracts;
   if (health.contracts.length) {
     const undated = health.contracts.filter((row) => !row.contract_first_notice_day);
     if (undated.length) hard.push(`${undated.length} contracts have no first notice day`);
@@ -56,8 +47,8 @@ try {
     console.log(`contracts ${health.contracts.length}, ${unpriced.length} without paper interest (cover unavailable)`);
   }
 
-  const last = db.prepare("SELECT status, started_at FROM ingest_runs ORDER BY id DESC LIMIT 1").get();
-  console.log(`universe ${active} active, aliases ${aliases}, floats ${coverage}%, unresolved ${queued}`);
+  const last = facts.lastRun;
+  console.log(`universe ${facts.active} active, aliases ${facts.aliases}, floats ${coverage}%, unresolved ${facts.queued}`);
   console.log(`last run ${last ? `${last.status} ${last.started_at}` : "never"}`);
 } finally {
   db.close();

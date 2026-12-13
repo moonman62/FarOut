@@ -72,6 +72,7 @@ export async function runDaily(db, {
   transport,
   transports = {},
   sources = listSources(),
+  only = null,
   prices = null,
   now = new Date(),
   dryRun = false,
@@ -168,12 +169,16 @@ export async function runDaily(db, {
     setMetaValue(db, "ingest_throttle_until", until);
   };
 
+  // Named sources mean the operator asked for those and those only, so the universe and the market
+  // calendar stop being gatekeepers: an exchange report can be read at a weekend, an EDGAR poll cannot.
+  const scoped = Array.isArray(only) && only.length > 0;
+  const selected = scoped ? sources.filter((source) => only.includes(source.descriptor.id)) : sources;
   const universe = ingestUniverse(db);
-  if (!universe.length) {
+  if (!universe.length && !scoped) {
     return skip("The universe is empty; run pnpm universe before the first ingest.");
   }
 
-  const closed = marketClosedReason(now);
+  const closed = scoped ? null : marketClosedReason(now);
   if (closed) return skip(`Market closed. ${closed.message} Nothing was fetched.`);
 
   /**
@@ -210,7 +215,7 @@ export async function runDaily(db, {
 
   // Each source owns its own discovery and cursor subject; the job never names one. Health is kept
   // per source, so a House outage leaves the EDGAR stage and its candidates untouched.
-  discovery: for (const registered of sources) {
+  discovery: for (const registered of selected) {
     let source;
     try {
       source = validateSource(registered);

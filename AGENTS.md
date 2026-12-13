@@ -15,10 +15,10 @@ pnpm house:probe  # read-only index + one PTR parse
 pnpm finra:probe  # read-only FINRA cycle fetch and hash
 pnpm occ:probe    # read-only OCC volume + series parse for one symbol
 pnpm comex:probe  # read-only COMEX stock workbook + notice report parse
-pnpm comex:ingest # futures pass only, for a closed nightly guard (weekend/holiday)
 pnpm contact --email=you@example.com
 pnpm universe     # live first: resolve universe + watchlist to CIKs
 pnpm ingest       # polite EDGAR pass, then prices, snapshot and ledger
+                  # `pnpm ingest --source=<id>` runs only that source and ignores the closed-market guard
 pnpm members:refresh # refresh the official member list and committees now
 pnpm resolve --actor=<id> --bioguide=<id> # promote a queued unresolved filer
 pnpm backfill     # 12 months of history, calibration only
@@ -40,7 +40,8 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 ## Layout
 
 - `src/router.js` is hand-rolled; add routes in `src/routes/*.js` and register in `src/routes/index.js`.
-- All SQL belongs in `src/repo.js`. Pure math belongs in `src/scoring.js` and stays I/O-free.
+- All SQL belongs in `src/repo.js`; `scripts/check-syntax.js` fails a script that keeps its own. The seeder and the e2e inspector are the named exemptions. Pure math belongs in `src/scoring.js` and stays I/O-free.
+- DDL is `src/schema.sql`; migrations are column maps in `src/db.js` and must move with it. A new column belongs in both.
 - `src/config.js` holds tunables and both kind catalogues; a weight change bumps `METHODOLOGY_VERSION`.
 - `src/db.js` opens a mode database and stamps `demo`/`source`/`as_of`; payloads read those, never hardcode them.
 - Sources are modules behind `src/sources/contract.js`: descriptor plus discover/fetch/parse/store, registered in `src/sources/index.js`. Add a source there and in the descriptor's allowed kinds; never edit the jobs or branch on a source id in scoring.
@@ -57,6 +58,7 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 - New signal kind ⇒ add to `config.KINDS` with lens, half-life and expected move, then test it.
 - UI text is sentence case. No `innerHTML` with unsanitised data.
 - Timestamps come from a single injected `now` so tests are stable.
+- Write files with the write and edit tools. On Windows `Set-Content -Encoding utf8` prepends a BOM and `-replace` does not expand backticks, so both bite silently.
 
 ## Local rules
 

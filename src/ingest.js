@@ -25,6 +25,7 @@ import { createHouseTransport } from "./house.js";
 import { createOccTransport } from "./sources/occ.js";
 import { runDaily } from "./run-daily.js";
 import { createSecTransport } from "./sec.js";
+import { getSource } from "./sources/index.js";
 import { createRotatingLog } from "./rotating-log.js";
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -37,17 +38,23 @@ function parseOptions(argv) {
       resume: { type: "boolean", default: false },
       quiet: { type: "boolean", default: false },
       "log-file": { type: "string" },
-      date: { type: "string" }
+      date: { type: "string" },
+      source: { type: "string" }
     },
     allowPositionals: false
   });
   if (values.date && !DATE.test(values.date)) throw new Error(`--date needs YYYY-MM-DD, got "${values.date}".`);
+  const only = values.source ? values.source.split(",").map((id) => id.trim()).filter(Boolean) : null;
+  for (const id of only ?? []) {
+    if (!getSource(id)) throw new Error(`--source names no registered source: "${id}".`);
+  }
   return {
     dryRun: values["dry-run"],
     resume: values.resume,
     quiet: values.quiet,
     logFile: values["log-file"] === "" ? INGEST_LOG_PATH : values["log-file"] ?? null,
-    date: values.date ?? null
+    date: values.date ?? null,
+    only
   };
 }
 
@@ -84,6 +91,7 @@ if (MODE !== "live") {
   const db = openDb(DB_PATH, { mode: MODE });
   try {
     const report = await runDaily(db, {
+      only: options.only,
       transport: createSecTransport(),
       transports: {
         "house-ptr": createHouseTransport(),
@@ -94,7 +102,7 @@ if (MODE !== "live") {
       now: nowFor(options.date),
       dryRun: options.dryRun,
       resume: options.resume,
-      trigger: options.resume ? "manual-resume" : options.date ? "manual-backdated" : "manual",
+      trigger: options.only ? "manual-source" : options.resume ? "manual-resume" : options.date ? "manual-backdated" : "manual",
       rawDir: RAW_DIR,
       log: say
     });

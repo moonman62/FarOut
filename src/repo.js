@@ -796,6 +796,23 @@ export function noticeSeries(db, ticker, { days = 30 } = {}) {
 }
 
 /** The contract stubs, for the desk's contract count and the FND refresh. */
+/** Everything the go-live doctor asks, so the script holds no SQL of its own. */
+export function doctorFacts(db) {
+  const count = (sql) => db.prepare(sql).get().n;
+  return {
+    mode: getMetaValue(db, "source") ?? "unknown",
+    active: count("SELECT COUNT(*) n FROM universe WHERE delisted_at IS NULL"),
+    aliases: count("SELECT COUNT(*) n FROM ticker_aliases"),
+    structural: count("SELECT COUNT(*) n FROM signals WHERE lens = 'positioning'"),
+    undated: count("SELECT COUNT(*) n FROM signals WHERE lens = 'positioning' AND COALESCE(publication_date, '') = ''"),
+    floated: count(`SELECT COUNT(*) n FROM issuers WHERE float_shares > 0
+      AND ticker IN (SELECT ticker FROM universe WHERE delisted_at IS NULL)`),
+    queued: count("SELECT COUNT(*) n FROM identity_queue"),
+    contracts: contractHealth(db),
+    lastRun: db.prepare("SELECT status, started_at FROM ingest_runs ORDER BY id DESC LIMIT 1").get() ?? null
+  };
+}
+
 /** Everything the go-live doctor asks about the futures desk, in one read. */
 export function contractHealth(db) {
   const contracts = db.prepare(`SELECT ticker, contract_root, contract_first_notice_day

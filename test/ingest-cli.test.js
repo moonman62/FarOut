@@ -68,6 +68,30 @@ test("the CLI exits cheaply on a backdated weekend without a network call", () =
   }
 });
 
+test("--source names registered sources only", () => {
+  const file = fileFor("ingest-cli-source");
+  try {
+    const out = run(file, ["--source=comex-notices,not-a-source", "--dry-run"]);
+    assert.equal(out.status, 2);
+    assert.match(out.stderr, /not-a-source/);
+  } finally {
+    cleanup(file);
+  }
+});
+
+test("a named source is read even on a closed market and without a universe", () => {
+  const file = fileFor("ingest-cli-scoped");
+  try {
+    const out = run(file, ["--source=comex-notices", "--date=2026-12-12", "--dry-run"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.doesNotMatch(out.stdout, /Weekend/);
+    assert.match(out.stdout, /would fetch/);
+    assert.match(out.stdout, /2026-12-11/);
+  } finally {
+    cleanup(file);
+  }
+});
+
 test("a malformed --date is a usage error", () => {
   const file = fileFor("ingest-cli-date");
   try {
