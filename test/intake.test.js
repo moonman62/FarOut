@@ -270,7 +270,7 @@ test("backfill runs through the seam and gains the URL fallback and run attribut
     urls: false
   });
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: () => {} });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: () => {} });
     assert.equal(report.status, "ok");
     assert.ok(report.signals_stored >= 1);
 
@@ -303,7 +303,7 @@ test("both jobs share one fake adapter and one store, and a rerun stays one row 
   try {
     const night = await runDaily(db, { transport, sources: [form4Source], now: OPEN, rawDir: null, trigger: "manual" });
     assert.equal(night.status, "ok");
-    const backfill = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: () => {} });
+    const backfill = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: () => {} });
     assert.equal(backfill.status, "ok");
 
     const counts = () => [CVCO_ACCESSION, ELTK_ACCESSION]
@@ -312,7 +312,7 @@ test("both jobs share one fake adapter and one store, and a rerun stays one row 
     assert.ok(first.every((n) => n >= 1));
     assert.ok(first[1] > 1, "the ELTK fixture carries several rows");
 
-    await runBackfill(db, { transport, now: OPEN, restart: true, rawDir: null, log: () => {} });
+    await runBackfill(db, { sources: [form4Source], transport, now: OPEN, restart: true, rawDir: null, log: () => {} });
     assert.deepEqual(counts(), first, "a replay stores nothing twice");
 
     for (const accession of [CVCO_ACCESSION, ELTK_ACCESSION]) {

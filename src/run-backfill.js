@@ -59,6 +59,7 @@ function reportBase(runId, window, dryRun) {
     deletions: 0,
     priced: 0,
     unpriced: 0,
+    unpriced_expectations: [],
     evaluated: 0,
     pending: 0,
     would_fetch: [],
@@ -79,6 +80,7 @@ function reportBase(runId, window, dryRun) {
 export async function runBackfill(db, {
   transport,
   transports = {},
+  prices = null,
   sources = listSources(),
   now = new Date(),
   dryRun = false,
@@ -160,18 +162,30 @@ export async function runBackfill(db, {
     }
     const sourceId = source.descriptor.id;
     const sourceTransport = transports[sourceId] ?? transport;
-    report.issuers_total += universe.length;
+    const priceTransport = prices ?? sourceTransport;
 
-    const plan = await source.discover({
-      db,
-      transport: sourceTransport,
-      members: universe,
-      progressFor: (subject) => backfillProgress(db, subject, sourceId),
-      window,
-      mode: "backfill"
-    });
+    let plan;
+    try {
+      plan = await source.discover({
+        db,
+        transport: sourceTransport,
+        members: universe,
+        progressFor: (subject) => backfillProgress(db, subject, sourceId),
+        window,
+        now,
+        mode: "backfill"
+      });
+    } catch (err) {
+      // A source-wide discovery failure (member list, first index) leaves every progress row as it
+      // was, so the next run retries from the same page rather than skipping a source.
+      report.errors.push({ cik: sourceId, ticker: null, message: err.message });
+      continue;
+    }
 
-    for (const subject of plan.subjects) {
+    const planned = Number.isFinite(limit) && limit > 0 ? plan.subjects.slice(0, limit) : plan.subjects;
+    report.issuers_total += planned.length;
+
+    for (const subject of planned) {
       const issuer = subject.issuer ?? { cik: subject.subject, ticker: subject.subject, name: subject.subject };
       const progressKey = subject.subject;
       if (subject.finished) { report.issuers_done += 1; continue; }
@@ -186,7 +200,7 @@ export async function runBackfill(db, {
           report.filings_seen += group.candidates.length;
           for (const candidate of group.candidates) {
             const result = await intakeCandidate({
-              db, source, transport: sourceTransport, at, runId, dryRun: true, refetchKnown: true
+              db, source, transport: sourceTransport, prices: priceTransport, at, runId, dryRun: true, refetchKnown: true
             }, candidate);
             if (result.outcome !== "dry") continue;
             report.would_fetch.push({
@@ -202,7 +216,7 @@ export async function runBackfill(db, {
       startBackfillIssuer(db, progressKey, at, sourceId);
 
       const candidates = subject.groups.flatMap((group) => group.candidates);
-      if (candidates.length) {
+      if (candidates.length && typeof source.price !== "function" && issuer.ticker) {
         const dates = candidates.map((candidate) => candidate.reportDate).filter(Boolean).sort();
         if (dates.length) {
           const from = addDays(dates[0], -10);
@@ -236,10 +250,16 @@ export async function runBackfill(db, {
           // Intake owns the fetch, the raw hash and path, the store-or-deletion and the run
           // attribution. It also restores the document-URL fallback the backfill lacked.
           const result = await intakeCandidate({
-            db, source, transport: sourceTransport, at, rawDir, runId, refetchKnown: true,
+            db, source, transport: sourceTransport, prices: priceTransport, at, rawDir, runId, refetchKnown: true,
             calibration: true, calibrationRun: runId
           }, candidate);
           const entry = countOutcome(report, result);
+          for (const error of result.price_errors ?? []) {
+            report.price_errors.push({ ticker: error.ticker ?? null, message: error.message, accession: candidate.external_id });
+          }
+          for (const expectation of result.unpriced ?? []) {
+            report.unpriced_expectations.push({ ...expectation, accession: candidate.external_id });
+          }
 
           if (entry.kind === "error" || entry.kind === "throttled") {
             report.errors.push({ cik: issuer.cik, ticker: issuer.ticker, message: result.error.message });
@@ -251,9 +271,9 @@ export async function runBackfill(db, {
           if (entry.deletions) deletions += 1;
           if (entry.kind === "skipped") continue;
           stored += entry.rows ? (result.row_keys?.length ?? 0) : 0;
-          const prices = accessionPriceCounts(db, candidate.external_id);
-          report.priced += prices.priced;
-          report.unpriced += prices.unpriced;
+          const counts = accessionPriceCounts(db, candidate.external_id);
+          report.priced += counts.priced;
+          report.unpriced += counts.unpriced;
         }
 
         if (aborted) break;
@@ -272,7 +292,7 @@ export async function runBackfill(db, {
     for (const extra of plan.extra ?? []) {
       for (const candidate of extra.candidates ?? []) {
         const result = await intakeCandidate({
-          db, source, transport: sourceTransport, at, runId, dryRun, refetchKnown: true,
+          db, source, transport: sourceTransport, prices: priceTransport, at, runId, dryRun, refetchKnown: true,
           calibration: !dryRun, calibrationRun: dryRun ? null : runId
         }, candidate);
         const entry = countOutcome(report, result);

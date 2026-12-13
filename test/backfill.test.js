@@ -255,7 +255,7 @@ test("a backfill dry run counts the filings it would fetch and writes no signal 
     documents: { "A-1": form4Xml() }
   });
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, dryRun: true, rawDir: null, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, dryRun: true, rawDir: null, log: noLog });
     assert.equal(report.dry_run, true);
     assert.equal(report.would_fetch.length, 1);
     assert.deepEqual(report.would_fetch[0], {
@@ -292,7 +292,7 @@ test("a backfill stores calibration-marked live rows, prices the history and lea
     }
   });
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(report.status, "ok");
     assert.equal(report.signals_stored, 2);
     assert.equal(report.deletions, 0);
@@ -350,14 +350,14 @@ test("an interrupted backfill resumes at the unfinished page without refetching 
     return fetchAccession(cik, accession);
   };
   try {
-    const first = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const first = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(first.status, "partial");
     assert.equal(first.signals_stored, 1);
     assert.equal(db.prepare("SELECT pages_done, finished_at FROM backfill_progress").get().pages_done, 1);
     assert.equal(db.prepare("SELECT finished_at FROM backfill_progress").get().finished_at, null);
 
     transport.calls.length = 0;
-    const second = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const second = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(second.status, "ok");
     assert.equal(second.signals_stored, 2);
     assert.deepEqual(
@@ -381,14 +381,14 @@ test("a 403 on a re-offered accession is recorded as a deletion and the page con
   const documents = { "A-1": form4Xml({ date: iso(21).slice(0, 10) }), "A-2": form4Xml({ date: iso(22).slice(0, 10) }) };
   const transport = fixtureTransport({ submissions: { "0000000001": body }, documents });
   try {
-    await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 2);
 
     // The page is offered again, as a resume would, and EDGAR now answers 403.
     db.prepare("UPDATE backfill_progress SET pages_done = 0, finished_at = NULL").run();
     documents["A-1"] = "gone";
     transport.calls.length = 0;
-    const second = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const second = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(second.status, "ok");
     assert.equal(second.deletions, 1);
     const withdrawn = db.prepare("SELECT withdrawn_at FROM signals WHERE accession = 'A-1'").get();
@@ -414,7 +414,7 @@ test("a delisted universe name is backfilled too, so the sample is not survivor-
     documents: { "A-1": form4Xml({ date: iso(21).slice(0, 10) }), "G-1": form4Xml({ ticker: "GONE", cik: "0000000002", date: iso(21).slice(0, 10) }) }
   });
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(report.status, "ok");
     assert.deepEqual(transport.calls.filter((c) => c.kind === "submissions").map((c) => c.cik).sort(), ["0000000001", "0000000002"]);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 2);
@@ -441,7 +441,7 @@ test("newest-first history still derives the cluster on every out-of-order row",
   };
   const transport = fixtureTransport({ submissions: { "0000000001": recentBody(rows) }, documents });
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(report.status, "ok");
     const stored = db.prepare("SELECT kind, strength FROM signals").all();
     assert.equal(stored.length, 3);
@@ -475,7 +475,7 @@ test("calibration measures role evidence, excludes open horizons and recomputes 
   });
   const notesPath = join(mkdtempSync(join(tmpdir(), "farout-notes-")), "notes.md");
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, rawDir: null, notesPath, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, notesPath, log: noLog });
     assert.equal(report.status, "ok");
     assert.equal(report.evaluated, 2, "the two closed horizons are evaluated");
     assert.equal(report.pending, 1, "the recent purchase has no exit yet");
@@ -535,7 +535,7 @@ test("the backfill refuses a demo database and an empty universe", async () => {
 
   const db = liveDb();
   try {
-    const report = await runBackfill(db, { transport: fixtureTransport(), now: OPEN, rawDir: null, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport: fixtureTransport(), now: OPEN, rawDir: null, log: noLog });
     assert.equal(report.status, "skipped");
     assert.match(report.skipped_reason, /universe is empty/);
   } finally {
@@ -551,14 +551,14 @@ test("a completed issuer is skipped on a rerun and refetched only with restart",
     documents: { "A-1": form4Xml({ date: iso(21).slice(0, 10) }) }
   });
   try {
-    await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     transport.calls.length = 0;
 
-    const rerun = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const rerun = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(rerun.status, "ok");
     assert.deepEqual(transport.calls, [], "a completed issuer costs no request");
 
-    const restarted = await runBackfill(db, { transport, now: OPEN, rawDir: null, restart: true, log: noLog });
+    const restarted = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, restart: true, log: noLog });
     assert.equal(restarted.status, "ok");
     assert.equal(restarted.filings_fetched, 1, "restart replays the issuer");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 1, "and does not duplicate");
@@ -575,12 +575,12 @@ test("a fresh running backfill blocks a second one, a stale one does not", async
     .run(new Date(OPEN.getTime() - 5 * 60_000).toISOString(), "2025-12-10T00:00:00.000Z", at);
   const transport = fixtureTransport({ submissions: { "0000000001": recentBody([{ accession: "A-1", accepted: iso(20) }]) }, documents: { "A-1": form4Xml() } });
   try {
-    const blocked = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const blocked = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(blocked.status, "skipped");
     assert.match(blocked.skipped_reason, /already running/);
 
     db.prepare("UPDATE backfill_runs SET started_at = ?").run(new Date(OPEN.getTime() - 4 * 3_600_000).toISOString());
-    const stale = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const stale = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(stale.status, "ok");
     assert.equal(stale.signals_stored, 1);
   } finally {
@@ -597,7 +597,7 @@ test("one issuer's transport failure leaves the run partial and the others compl
     documents: { "B-1": form4Xml({ ticker: "BBB", cik: "0000000002", date: iso(21).slice(0, 10) }) }
   });
   try {
-    const report = await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    const report = await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(report.status, "partial");
     assert.equal(report.errors.length, 1);
     assert.equal(report.errors[0].cik, "0000000001");
@@ -615,7 +615,7 @@ test("a later nightly refetch keeps the calibration mark on the stored row", asy
   const documents = { "A-1": form4Xml({ date: iso(21).slice(0, 10) }) };
   const transport = fixtureTransport({ submissions: { "0000000001": body }, documents });
   try {
-    await runBackfill(db, { transport, now: OPEN, rawDir: null, log: noLog });
+    await runBackfill(db, { sources: [form4Source], transport, now: OPEN, rawDir: null, log: noLog });
     assert.equal(db.prepare("SELECT calibration FROM signals").get().calibration, 1);
     assert.equal(db.prepare("SELECT COUNT(*) n FROM cohorts").get().n, 0, "the backfill itself opened no cohort");
 
