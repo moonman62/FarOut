@@ -81,6 +81,36 @@ export function cyclesForYear(year) {
 }
 
 /**
+ * Every cycle published inside `window`, oldest first. A backfill needs the oldest first so each
+ * cycle's prior exists before it is compared.
+ *
+ * @param {{from:string, to:string}} window
+ * @returns {Array<{settlement_date:string, publication_date:string}>}
+ */
+export function cyclesInWindow(window) {
+  const floor = String(window.from).slice(0, 10);
+  const ceiling = String(window.to).slice(0, 10);
+  const first = Number(floor.slice(0, 4)) - 1;
+  const last = Number(ceiling.slice(0, 4)) + 1;
+  const cycles = [];
+  for (let year = first; year <= last; year++) cycles.push(...cyclesForYear(year));
+  return cycles
+    .filter((cycle) => cycle.publication_date >= floor && cycle.publication_date <= ceiling)
+    .sort((a, b) => a.publication_date.localeCompare(b.publication_date)
+      || a.settlement_date.localeCompare(b.settlement_date));
+}
+
+/** The cycle immediately before `settlement`, even when it precedes a backfill window. */
+export function previousCycle(settlement) {
+  const year = Number(String(settlement).slice(0, 4));
+  const before = [year - 1, year]
+    .flatMap((value) => cyclesForYear(value))
+    .filter((cycle) => cycle.settlement_date < settlement)
+    .sort((a, b) => a.settlement_date.localeCompare(b.settlement_date));
+  return before.at(-1) ?? null;
+}
+
+/**
  * The cycles due by `today` that the cursor has not taken. With no cursor only the latest due
  * cycle is offered, so a fresh install takes one print rather than a history. With a cursor every
  * cycle past it is offered in publication order, so missed publications catch up.

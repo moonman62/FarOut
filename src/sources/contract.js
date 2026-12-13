@@ -4,10 +4,13 @@
 //
 // A candidate is source-agnostic: a stable `external_id`, a cursor `subject` (a CIK for EDGAR, a
 // name or bioguide id elsewhere), an optional `issuer`, and whatever locations the source's own
-// `fetch` needs. The source declares its document kind; the intake seam derives the raw extension
-// from that, writes bytes, and dispatches the parser. An optional `price(db, context)` hook runs
-// after the parse and before the store for document-only tickers it must price from history; the
-// context carries the candidate, parsed document, prices transport and run instant.
+// `fetch` needs. A backfill candidate may also carry `prior`: the immediately preceding document
+// whose retained bytes the store will compare against. The job makes that prior readable (a pruned
+// prior is fetched again) or skips the candidate with a reason. The source declares its document
+// kind; the intake seam derives the raw extension from it, writes bytes, and dispatches the parser.
+// An optional `price(db, context)` hook runs after the parse and before the store for document-only
+// tickers it must price from history; the context carries the candidate, parsed document, prices
+// transport, run instant and whether the row is calibration evidence.
 //
 // Descriptor fields:
 //   id                  stable kebab-case source id, unique in the registry

@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  dueCycles, publicationDateFor, settlementDatesForMonth, validateCycleResult
+  cyclesInWindow, dueCycles, previousCycle, publicationDateFor, settlementDatesForMonth, validateCycleResult
 } from "../src/finra.js";
 
 const row = (over = {}) => ({
@@ -35,6 +35,20 @@ test("publication is the seventh business day after settlement, holidays skipped
   assert.equal(publicationDateFor("2026-12-15"), "2026-12-24");
   // Christmas 2026 is a Friday holiday: seven business days from the 18th is the 30th.
   assert.equal(publicationDateFor("2026-12-18"), "2026-12-30");
+});
+
+test("a backfill window is publication-inclusive and walks oldest first, crossing a year", () => {
+  const cycles = cyclesInWindow({
+    from: "2025-12-20T00:00:00.000Z", to: "2026-02-15T00:00:00.000Z"
+  });
+  assert.deepEqual(cycles.map((cycle) => cycle.settlement_date), ["2025-12-15", "2025-12-31", "2026-01-15", "2026-01-30"]);
+  assert.deepEqual(cycles.map((cycle) => cycle.publication_date), ["2025-12-24", "2026-01-12", "2026-01-27", "2026-02-10"]);
+});
+
+test("the prior cycle is the immediately preceding print, even across a year boundary", () => {
+  assert.equal(previousCycle("2026-01-15").settlement_date, "2025-12-31");
+  assert.equal(previousCycle("2026-01-30").settlement_date, "2026-01-15");
+  assert.equal(previousCycle("2026-01-01").settlement_date, "2025-12-31");
 });
 
 test("a cycle is due only on its publication day, never before", () => {

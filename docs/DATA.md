@@ -159,16 +159,24 @@ The alert is append-only with a partial unique index on `(ticker, day)`, where `
 ## Calibration backfill
 
 `pnpm backfill` is a manual, live-only job that walks twelve months of history for the resolved
-universe and stores the parsed rows with `calibration = 1`: EDGAR submissions for Form 4 and the
-annual House Clerk disclosure indexes for PTRs, through the same intake seam and optional `price`
-hook as the nightly. It is evidence for priors and half-lives, not a ledger: no cohort or pick row is
-written. `pnpm backfill:dry` counts the filings and pages it would fetch and stores nothing;
-`pnpm backfill:report` prints the role evidence without network. `--restart` clears progress,
-`--limit` and `--months` narrow the run.
+universe and stores the parsed rows with `calibration = 1`: EDGAR submissions for Form 4, the annual
+House Clerk disclosure indexes for PTRs and FINRA's published short-interest cycles, through the same
+intake seam and optional `price` hook as the nightly. It is evidence for priors and half-lives, not a
+ledger: no cohort or pick row is written. `pnpm backfill:dry` counts the filings and pages it would
+fetch and stores nothing; `pnpm backfill:report` prints the role evidence without network.
+`--restart` clears progress, `--limit` and `--months` narrow the run.
 
-The job uses `filings.files[]` pages (`submissionsPage`) for EDGAR and `{year}-{class}` House pages,
-keeps per-issuer and per-page progress in `backfill_progress`, and leaves `ingest_cursors` alone so
-the nightly seven-day window does not grow. A completed issuer or page is skipped on a rerun. A
+FINRA is walked oldest cycle first, one cycle per progress row, so every signal compares against the
+immediately preceding official print. The predecessor of the oldest cycle is fetched as a prior seed
+even when it falls outside the window. A prior whose raw bytes retention pruned is fetched again
+before the comparison; if it still cannot be read, its dependent cycle is skipped with a reason and
+keeps its progress for the next run. Options are forward-only, so the FINRA walk carries no OCC
+history.
+
+The job uses `filings.files[]` pages (`submissionsPage`) for EDGAR, `{year}-{class}` House pages and
+one settlement per FINRA cycle, keeps per-issuer, per-page and per-cycle progress in
+`backfill_progress`, and leaves `ingest_cursors` alone so the nightly seven-day window does not grow.
+A completed issuer, page or cycle is skipped on a rerun. A
 403/404 on a re-offered accession is the same tolerated deletion as the nightly path. `observed_at` is
 the filing (or acceptance) timestamp and `informed_at` the transaction date; a missing historical bar
 is recorded in `price_unpriced_days` and reported as an explicit unpriced expectation instead of being
