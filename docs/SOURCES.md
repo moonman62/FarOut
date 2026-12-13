@@ -45,8 +45,9 @@ throw, never an empty plan. A dry run gets `mode: "nightly"` and the caller fetc
 
 ### fetch
 
-Returns the raw bytes plus an optional document name and canonical URL. A `403`/`404` error with a
-numeric `status` is a tolerated post-acceptance deletion. Any other throw is that document's error;
+Returns the raw bytes plus an optional document name and canonical URL. When the URL is omitted the
+intake seam falls back to `documentUrl(candidate)`, which is why that method is required. A `403`/`404`
+error with a numeric `status` is a tolerated post-acceptance deletion. Any other throw is that document's error;
 the caller keeps its cursor and continues or stops per the typed intake outcome.
 
 ### parse

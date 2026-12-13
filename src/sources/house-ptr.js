@@ -417,7 +417,8 @@ export function store(db, record) {
     fetchedAt: at,
     rawPath: record.rawPath ?? null,
     rawSha256: record.rawSha256 ?? null,
-    sourceUrl: record.sourceUrl ?? documentUrl(item),
+    // The intake seam already resolved the canonical URL, falling back to `documentUrl`.
+    sourceUrl: record.sourceUrl,
     sourceId: id,
     provenanceFloor: provenance_floor
   };
