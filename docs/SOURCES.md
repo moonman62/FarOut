@@ -59,8 +59,8 @@ inbox with their stable code and never invent rows.
 ### price (optional)
 
 Only a source whose document names its own tickers and dates but carries no price needs this hook. It
-runs after `parse` and before the store transaction, receives
-`{ db, candidate, parsed, at, prices, rawPath, sourceUrl }`, and prepares the raw bars the store will
+runs after `parse` and before the store transaction with the signature `price(db, context)`, where
+`context` is `{ candidate, parsed, at, prices, rawPath, sourceUrl }`; it prepares the raw bars the store will
 read. `house-ptr` requests explicit chart chunks around each printed trade date (ten days before,
 forty after, capped at the run instant) and returns `{ errors[], unpriced[] }`. A missing historical
 bar stays missing: it is recorded in `price_unpriced_days` and returned as an explicit unpriced

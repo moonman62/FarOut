@@ -14,6 +14,7 @@ import { refreshWatchedAlert } from "./alerts.js";
 import { transaction } from "./db.js";
 import { AIX2, ALERT_MIN_STRENGTH, LIVE_METHODOLOGY_VERSION } from "./config.js";
 import { etDate } from "./market-calendar.js";
+import { sourceFields } from "./sources/contract.js";
 import { deriveStrength, directionSign, entryPrice, inferCrowding, isPriced, kindParams } from "./scoring.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
@@ -256,14 +257,10 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
       signal.ingest_run_id = filing.ingestRunId ?? null;
       signal.calibration = filing.calibration ? 1 : 0;
       signal.calibration_run = filing.calibrationRun ?? null;
-      // The source's declared contract, never a source-id branch downstream.
+      // The source's declared contract, never a source-id branch downstream. `sourceFields` is the
+      // one copy list, so a new descriptor field cannot be dropped by a store's hand-written shape.
       if (source) {
-        signal.source_id = source.id;
-        signal.provenance_floor = source.provenance_floor;
-        signal.reliability_discount = source.reliability_discount;
-        signal.eligibility_rule = source.eligibility_rule;
-        signal.expected_move = source.expected_move;
-        signal.lag_kind = source.lag_kind;
+        Object.assign(signal, sourceFields(source));
         signal.lens = source.lens;
         signal.provenance_quality = Math.max(Number(signal.provenance_quality) || 0, source.provenance_floor);
       }

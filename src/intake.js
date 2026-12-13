@@ -140,8 +140,8 @@ export async function intakeCandidate(context, candidate) {
   let unpriced = [];
   if (typeof source.price === "function") {
     try {
-      const prepared = await source.price({
-        db, candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl
+      const prepared = await source.price(db, {
+        candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl
       });
       priceErrors = prepared?.errors ?? [];
       unpriced = prepared?.unpriced ?? [];

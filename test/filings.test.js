@@ -22,6 +22,23 @@ function liveDb() {
   return openDb(":memory:", { mode: "live" });
 }
 
+test("a store copies every descriptor scoring field through sourceFields", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    const { getSource } = await import("../src/sources/index.js");
+    const source = getSource("sec-form4").descriptor;
+    storeFiling(db, { ...PLAN_SALE }, { source });
+    const signal = db.prepare("SELECT * FROM signals").get();
+    assert.equal(signal.strength_model, "value_role");
+    assert.equal(signal.half_life_days, source.half_life);
+    assert.equal(signal.relationship_discount, 1);
+    assert.equal(signal.band_cap, null);
+    assert.equal(signal.source_id, "sec-form4");
+  } finally {
+    db.close();
+  }
+});
+
 test("a fetched filing lands in the inbox as parsed with its signal and provenance", () => {
   const db = liveDb();
   try {
@@ -184,3 +201,5 @@ test("an amendment records its original-submission date and form type", () => {
     db.close();
   }
 });
+
+

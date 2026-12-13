@@ -22,7 +22,7 @@ import {
   recordUnpricedDay, restoreAccession, setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
-import { registerEligibilityRule } from "./contract.js";
+import { registerEligibilityRule, sourceFields } from "./contract.js";
 
 /** Committee fit is required for index eligibility and ledger books; non-fit trades stay in the feed. */
 registerEligibilityRule("committee_fit", (signal) => signal.committee_fit === 1 || signal.committee_fit === true);
@@ -187,7 +187,7 @@ const PRICE_TAIL_DAYS = 40;
  * stays missing: it is recorded as an explicit unpriced expectation, never filled from an older
  * close. Returns errors for the caller's report instead of throwing, like the daily price path.
  */
-export async function price({ db, parsed, prices, at }) {
+export async function price(db, { parsed, prices, at }) {
   if (!parsed?.ok || typeof prices?.getDailyBars !== "function") return { errors: [], unpriced: [] };
   const rows = parsed.document.rows.filter((row) => row.ticker && row.trade_date);
   const cap = String(at).slice(0, 10);
@@ -514,18 +514,9 @@ export function store(db, record) {
       source_kind: "house_stock_act",
       source_ref: `${document.amended ? "PTR/A" : "PTR"} ${item.external_id}`,
       source_url: base.sourceUrl,
+      ...sourceFields(record.source),
       source_id: id,
       provenance_floor,
-      reliability_discount: record.source.reliability_discount,
-      eligibility_rule: record.source.eligibility_rule,
-      expected_move: record.source.expected_move,
-      lag_kind: record.source.lag_kind,
-      strength_model: record.source.strength_model,
-      band_cap: record.source.band_cap,
-      band_unknown: record.source.band_unknown,
-      band_tiers: record.source.band_tiers?.length ? JSON.stringify(record.source.band_tiers) : null,
-      relationship_discount: record.source.relationship_discount,
-      half_life_days: record.source.half_life,
       excerpt: row.raw_text.slice(0, 400),
       provenance_quality: provenance_floor,
       crowding: AIX2.crowdingBase,

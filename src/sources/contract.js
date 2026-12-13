@@ -6,7 +6,8 @@
 // name or bioguide id elsewhere), an optional `issuer`, and whatever locations the source's own
 // `fetch` needs. The source declares its document kind; the intake seam derives the raw extension
 // from that, writes bytes, and dispatches the parser. An optional `price(db, context)` hook runs
-// after the parse and before the store for document-only tickers it must price from history.
+// after the parse and before the store for document-only tickers it must price from history; the
+// context carries the candidate, parsed document, prices transport and run instant.
 //
 // Descriptor fields:
 //   id                  stable kebab-case source id, unique in the registry

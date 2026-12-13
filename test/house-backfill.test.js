@@ -1,4 +1,4 @@
-﻿// House PTR calibration backfill: annual index years inside the twelve-month window, candidate
+// House PTR calibration backfill: annual index years inside the twelve-month window, candidate
 // pages that resume at the unfinished page, typed scan/unresolved barriers that never abort the
 // page, calibration marks dated by trade and filing, chunked history pricing before the store, and
 // explicit unpriced expectations when a historical bar is missing. No ledger pick or cohort.
@@ -390,7 +390,7 @@ test("a ticker's scattered trade dates are priced in chunks under the provider l
   };
   try {
     const { price } = await import("../src/sources/house-ptr.js");
-    const result = await price({ db, parsed, prices, at: AT });
+    const result = await price(db, { parsed, prices, at: AT });
     assert.ok(calls.length > 1, "a span over one chunk is split");
     for (const call of calls) {
       const width = (Date.parse(call.to) - Date.parse(call.from)) / 86_400_000 + 1;
