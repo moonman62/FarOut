@@ -496,23 +496,24 @@ export function liveQualifyingSignals(db, ticker, days, minStrength) {
   const marks = days.map(() => "?").join(",");
   return db.prepare(`
     SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at,
-           s.kind, s.strength_model, s.price_usd, s.price_at_disclosure, s.price_fallback,
-           s.actor_id, a.status AS actor_status, a.committee AS actor_committee,
-           i.sector AS issuer_sector
+           s.publication_date, s.kind, s.lens, s.strength_model, s.eligibility_rule, s.price_usd,
+           s.price_at_disclosure, s.price_fallback, s.actor_id, a.status AS actor_status,
+           a.committee AS actor_committee, i.sector AS issuer_sector
     FROM signals s
     LEFT JOIN actors a ON a.id = s.actor_id
     LEFT JOIN issuers i ON i.ticker = s.ticker
-    WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
+    WHERE s.ticker = ? AND s.source = 'live'
+      AND substr(COALESCE(s.publication_date, s.observed_at), 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
       AND s.calibration = 0
     ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
     .all(String(ticker).toUpperCase(), ...days, minStrength);
 }
 
-/** The ticker/observed-instant pairs an accession contributed rows to, for a deletion recount. */
+/** The ticker, observation and publication pairs an accession contributed rows to, for a deletion recount. */
 export function accessionAlertDays(db, accession) {
   return db.prepare(`
-    SELECT DISTINCT ticker, observed_at FROM signals
+    SELECT DISTINCT ticker, observed_at, publication_date FROM signals
     WHERE accession = ? AND source = 'live'`).all(accession);
 }
 

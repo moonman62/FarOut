@@ -117,8 +117,20 @@ export function isPriced(signal) {
  * Whether a stored row can alert. A value-model row keeps the strength-only rule. A band-model
  * (congressional) row also needs a usable price, a resolved filer and the fit derived from the
  * actor's live assignments against the issuer sector.
+ *
+ * A positioning row is stricter: it is a threshold print, it must be priced, and it must clear the
+ * source's separate book gate. `peers` are the issuer's current rows for the second lens and `aix`
+ * is the score the gate's high-AIX escape reads; a caller with neither can only refuse.
  */
-export function alertEligible(signal) {
+export function alertEligible(signal, { peers = [], aix = null } = {}) {
+  if (signal.lens === "positioning") {
+    if (signal.strength_model !== "ratio_tiers") return false;
+    if (!isPriced(signal)) return false;
+    if (!signal.eligibility_rule) return true;
+    const corroborated = hasSameDirectionSecondLens(signal, peers);
+    if (!isEligible(signal.eligibility_rule, signal)) return false;
+    return isBookEligible(signal.eligibility_rule, { ...signal, corroborated, aix });
+  }
   if (signal.strength_model !== "band_midpoint") return true;
   if (!isPriced(signal)) return false;
   if (signal.actor?.status === "unresolved") return false;
@@ -127,7 +139,8 @@ export function alertEligible(signal) {
 
 /**
  * Whether a current row may open a ledger cohort: priced, identity resolved and eligible under its
- * source's rule, with committee fit derived from live assignments rather than the stored column.
+ * source's index rule. A cohort measures the lens even when the row is held from a book: the
+ * separate book gate is asked later, by `ledger.isEligible` against the rank, never here.
  */
 export function ledgerEligible(signal) {
   if (!isPriced(signal)) return false;

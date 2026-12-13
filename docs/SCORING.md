@@ -8,7 +8,7 @@ AIX-4 keeps the AIX-2 insider model and the AIX-3 congressional model and adds t
 
 Each descriptor owns its own edges, so they differ by data: short interest declares `[1.5, 2, 3, 4]`, in units of its statutory 20% threshold, and the options descriptor declares `[4, 6, 8, 12]` against its 20-day median, with an 8-day half-life and 7% expected move. The options kinds are deliberately absent from the live kind table, so the descriptor is also the only source of their decay and expected move.
 
-A positioning row is index-eligible alone but reaches a book only through `corroborated_or_high`: a same-direction second lens inside the 45-day corroboration window, or AIX ≥ 72. A lone structural print is therefore visible and scored without owning a book slot. Cohorts still open either way. The signals themselves are ticket 05's; ticket 04 stores the parsed OCC aggregate and wires this model.
+A positioning row is index-eligible alone but reaches a book only through `corroborated_or_high`: a same-direction second lens inside the 45-day corroboration window, or AIX ≥ 72. A lone structural print is therefore visible and scored without owning a book slot. Cohorts still open either way. Alerts are watchlist-only, need a threshold row at derived strength 4–5, and fire only after this same book gate; they are keyed by issuer and publication day, so both sides of one report share one alert. The signals themselves are ticket 05's; ticket 04 stores the parsed OCC aggregate and wires this model.
 
 ## AIX-3 (inherited)
 

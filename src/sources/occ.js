@@ -497,9 +497,11 @@ export function store(db, record) {
   const ticker = String(document.symbol).toUpperCase();
   const universe = universeByTicker(db, ticker);
   const observedAt = `${document.report_date}T00:00:00.000Z`;
+  const alertDay = document.publication_date ?? document.report_date;
   const spot = Number.isFinite(Number(document.spot)) && Number(document.spot) > 0 ? Number(document.spot) : null;
   const fields = sourceFields(record.source);
   const rowKeys = [];
+  const alertDays = new Map();
   if (classification.signals.length) {
     upsertIssuerStub(db, { ticker, name: universe?.name ?? ticker, cik: universe?.cik ?? "" });
   }
@@ -556,6 +558,7 @@ export function store(db, record) {
     signal.strength = deriveStrength(signal).strength;
     ingestSignal(db, signal);
     rowKeys.push(externalId);
+    alertDays.set(`${ticker}|${alertDay}`, { ticker, day: alertDay });
   });
 
   upsertInboxRow(db, base, "parsed", {
@@ -563,7 +566,7 @@ export function store(db, record) {
       + `${classification.signals.length} signal(s). ${classification.note}`,
     periodOfReport: document.report_date
   });
-  return { state: "parsed", rejection: null, row_keys: rowKeys };
+  return { state: "parsed", rejection: null, row_keys: rowKeys, alert_days: [...alertDays.values()] };
 }
 
 export function documentUrl(item) {

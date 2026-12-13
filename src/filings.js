@@ -339,7 +339,12 @@ export function recordDeletedFiling(db, {
     // No new alert for a deletion; an alert already standing for that day is recounted so the
     // withdrawn rows leave its body too.
     for (const pair of accessionAlertDays(db, trimmed)) {
-      refreshWatchedAlert(db, { ticker: pair.ticker, day: etDate(new Date(pair.observed_at)), at: fetchedAt, runId: ingestRunId });
+      refreshWatchedAlert(db, {
+        ticker: pair.ticker,
+        day: pair.publication_date ?? etDate(new Date(pair.observed_at)),
+        at: fetchedAt,
+        runId: ingestRunId
+      });
     }
     return { state: "deleted", withdrawn };
   });

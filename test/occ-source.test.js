@@ -253,7 +253,7 @@ test("the store upserts one observation, writes no signal, and is idempotent", a
       rawSha256: "abc", sourceUrl: "https://marketdata.theocc.com/volume-query", calibration: 0
     };
     const first = store(db, record);
-    assert.deepEqual(first, { state: "parsed", rejection: null, row_keys: [] });
+    assert.deepEqual(first, { state: "parsed", rejection: null, row_keys: [], alert_days: [] });
 
     const observation = getOccObservation(db, "IBM", DAY);
     assert.equal(observation.call_volume, 9_044);
