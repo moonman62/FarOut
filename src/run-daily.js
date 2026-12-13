@@ -18,7 +18,8 @@ import { listSources } from "./sources/index.js";
 import { validateSource } from "./sources/contract.js";
 import { runLedgerDay } from "./ledger-run.js";
 import { etDate, marketClosedReason } from "./market-calendar.js";
-import { priceLedgerDay } from "./prices.js";
+import { priceLedgerDay, priceSignalsFromCache } from "./prices.js";
+import { replayAlertsForSignals } from "./alerts.js";
 import { pruneRawXml } from "./retention.js";
 import {
   advanceSourceCursor,
@@ -269,6 +270,12 @@ export async function runDaily(db, {
     await stage("ledger", async () => {
       if (prices) {
         report.prices = await priceLedgerDay(db, { transport: prices, day, now });
+      }
+      // A row stored before its trade-date close existed was unpriced at the store seam. Price it
+      // from the cached history, then replay the alert days that close just made possible.
+      const repriced = transaction(db, () => priceSignalsFromCache(db));
+      if (repriced.length) {
+        transaction(db, () => replayAlertsForSignals(db, repriced, { at, runId }));
       }
       report.ledger = transaction(db, () => runLedgerDay(db, { day, now, log }));
       if (report.ledger.corrections) log(`Ledger corrections appended: ${report.ledger.corrections}.`);

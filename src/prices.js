@@ -327,6 +327,28 @@ export async function priceLedgerDay(db, { transport, day, now = new Date(), for
   return report;
 }
 
+/**
+ * Fill a live row's entry price from a cached trade-date close. The store may run before the price
+ * stage has fetched the history; this pass runs after it, never invents a close and leaves a row
+ * without a bar unpriced. Returns the rows it priced so their alert days can be replayed.
+ */
+export function priceSignalsFromCache(db, { ticker = null } = {}) {
+  const where = ticker ? "AND s.ticker = ?" : "";
+  const rows = db.prepare(`
+    SELECT s.id, s.ticker, s.observed_at, COALESCE(s.informed_at, substr(s.observed_at, 1, 10)) AS price_day
+    FROM signals s
+    WHERE s.source = 'live' AND s.price_usd IS NULL ${where}`).all(...(ticker ? [String(ticker).toUpperCase()] : []));
+  const priced = [];
+  for (const row of rows) {
+    const close = rawClose(db, row.ticker, String(row.price_day ?? "").slice(0, 10));
+    if (close == null || !(close > 0)) continue;
+    db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
+      WHERE id = ? AND price_usd IS NULL`).run(close, close, row.id);
+    priced.push(row);
+  }
+  return priced;
+}
+
 /* --------------------------------------------------- ledger values and returns */
 /** Share count on `to`, adjusted for splits strictly after `from`. */
 export function splitAdjustedShares(db, { ticker, shares, from, to }) {

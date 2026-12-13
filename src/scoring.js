@@ -113,6 +113,32 @@ export function isPriced(signal) {
   return entryPrice(signal) != null;
 }
 
+/**
+ * Whether a stored row can alert. A value-model row keeps the strength-only rule. A band-model
+ * (congressional) row also needs a usable price, a resolved filer and the fit derived from the
+ * actor's live assignments against the issuer sector.
+ */
+export function alertEligible(signal) {
+  if (signal.strength_model !== "band_midpoint") return true;
+  if (!isPriced(signal)) return false;
+  if (signal.actor?.status === "unresolved") return false;
+  return committeeFitFor(signal.actor, signal.sector);
+}
+
+/**
+ * Whether a current row may open a ledger cohort: priced, identity resolved and eligible under its
+ * source's rule, with committee fit derived from live assignments rather than the stored column.
+ */
+export function ledgerEligible(signal) {
+  if (!isPriced(signal)) return false;
+  if (signal.actor?.status === "unresolved") return false;
+  if (!signal.eligibility_rule) return true;
+  const fit = signal.strength_model === "band_midpoint"
+    ? committeeFitFor(signal.actor, signal.sector)
+    : Boolean(signal.committee_fit);
+  return isEligible(signal.eligibility_rule, { ...signal, committee_fit: fit ? 1 : 0 });
+}
+
 /* ------------------------------------------------ congressional inputs */
 
 /**
@@ -127,7 +153,10 @@ export function committeeFitFor(actor, sector) {
     ? carried
     : carried ? String(carried).split(",") : [];
   const raw = listed.length ? listed : actor.committee ?? [];
-  const codes = Array.isArray(raw) ? raw : String(raw).split(",");
+  const entries = Array.isArray(raw) ? raw : String(raw).split(",");
+  const codes = entries
+    .map((entry) => (typeof entry === "string" ? entry : entry?.comcode ?? entry?.code ?? ""))
+    .filter(Boolean);
   const wanted = new Set(committeesForSector(sector));
   return codes.some((code) => wanted.has(String(code).trim().toUpperCase()));
 }
@@ -694,11 +723,15 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
       alpha_usable: indexed.some((s) => s.components.alpha_usable),
       clusters: indexed.filter((s) => s.components.cluster).length,
       priced_count: indexed.length,
+      fit_count: indexed.filter((s) => s.components.committee_fit).length,
+      resolved_count: indexed.filter((s) => s.components.identity_resolved).length,
       unpriced_count: unpriced,
       non_fit_count: nonFit,
       unresolved_count: unresolved,
-      // Ledger eligibility gates on this: a name with no priced signal is not bookable, whatever
-      // its `priced_since` drift says.
+      // Price alone is not enough for a book. This is the explicit conjunction ADR-0006 needs:
+      // a priced, identity-resolved row that passed its source's eligibility rule (committee fit).
+      // `priced` above is kept as the issuer's index count for display and older payloads.
+      book_eligible: indexed.some((s) => s.priced && s.components.identity_resolved && s.components.eligible_by_rule),
       priced: indexed.length > 0
     });
   }

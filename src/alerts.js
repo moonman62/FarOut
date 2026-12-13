@@ -7,6 +7,7 @@
 
 import { ALERT_CRITICAL_STRENGTH, ALERT_MIN_STRENGTH } from "./config.js";
 import { etDate } from "./market-calendar.js";
+import { alertEligible } from "./scoring.js";
 import {
   alertForDay, insertAlert, isWatched, liveQualifyingSignals, updateAlert
 } from "./repo.js";
@@ -35,8 +36,30 @@ function bodyFor({ count, day, rows, prior, amends }) {
  * rows are history: counting them would double an amendment or resurrect a deletion.
  */
 function candidates(db, ticker, day) {
-  return liveQualifyingSignals(db, ticker, [day, nextUtcDay(day)], ALERT_MIN_STRENGTH)
-    .filter((row) => alertDayFor(row.observed_at) === day);
+  const rows = liveQualifyingSignals(db, ticker, [day, nextUtcDay(day)], ALERT_MIN_STRENGTH)
+    .filter((row) => alertDayFor(row.observed_at) === day)
+    .map((row) => ({
+      ...row,
+      source: "live",
+      sector: row.issuer_sector ?? null,
+      actor: row.actor_id
+        ? {
+          id: row.actor_id,
+          status: row.actor_status ?? "resolved",
+          committee: row.actor_committee ?? null,
+          committees: row.actor_committee ? String(row.actor_committee).split(",") : []
+        }
+        : null
+    }))
+    .filter(alertEligible);
+
+  // A trade and its late-disclosure sibling share an accession and one disclosure event, so the
+  // sibling never counts beside the row it duplicates. Other rows of the same accession (a joint
+  // filing, an amendment) are distinct transactions and stay.
+  const primaryAccessions = new Set(
+    rows.filter((row) => row.kind !== "late_disclosure" && row.accession).map((row) => row.accession)
+  );
+  return rows.filter((row) => row.kind !== "late_disclosure" || !primaryAccessions.has(row.accession));
 }
 
 /**
@@ -110,6 +133,34 @@ export function recordWatchedAlert(db, { ticker, day, at, amends = null, runId =
   const rows = candidates(db, upper, day);
   if (!prior && !rows.length) return null;
   return recount(db, { upper, day, at, amends, runId, prior, rows });
+}
+
+/**
+ * Record the alerts a successful store just made possible. The store seam reports the ticker and
+ * ET day pairs its parsed rows (and any earlier peer a cluster rewrite raised) belong to; the
+ * watched check and the (ticker, day) guard stay here, so both sources use one path.
+ */
+export function recordStoreAlerts(db, { alertDays = [], at, runId = null, amends = null }) {
+  const seen = new Set();
+  for (const entry of alertDays) {
+    const ticker = entry?.ticker;
+    const day = entry?.day;
+    if (!ticker || !day) continue;
+    const key = `${ticker}|${day}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    recordWatchedAlert(db, { ticker, day, at, amends, runId });
+  }
+}
+
+/** Recount every day a set of rows touches, after pricing or an identity resolution made them new. */
+export function replayAlertsForSignals(db, rows, { at, runId = null }) {
+  const days = new Map();
+  for (const row of rows ?? []) {
+    if (!row?.ticker || !row?.observed_at) continue;
+    days.set(`${row.ticker}|${row.observed_at}`, { ticker: row.ticker, day: alertDayFor(row.observed_at) });
+  }
+  recordStoreAlerts(db, { alertDays: [...days.values()], at, runId });
 }
 
 /** A post-acceptance deletion withdrew an accession: recount its day, never add an alert. */

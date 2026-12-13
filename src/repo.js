@@ -57,13 +57,16 @@ const mapSignal = (r) => ({
   actor: r.actor_name ? {
     id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role_now ?? r.actor_role,
     org: r.actor_org, alpha: r.actor_alpha, status: r.actor_status ?? "resolved",
-    chamber: r.actor_chamber ?? null
+    chamber: r.actor_chamber ?? null,
+    committee: r.actor_committee ?? null,
+    committees: r.actor_committee ? String(r.actor_committee).split(",") : []
   } : null
 });
 
 const SIGNAL_SELECT = `
   SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role_now,
          a.org AS actor_org, a.alpha AS actor_alpha, a.status AS actor_status, a.chamber AS actor_chamber,
+         a.committee AS actor_committee,
          i.sector AS issuer_sector
   FROM signals s
   LEFT JOIN actors a ON a.id = s.actor_id
@@ -314,6 +317,17 @@ export function updateSignalDerived(db, rowKey, { strength, kind, crowding, titl
     .run(strength, kind, crowding, title, rowKey);
 }
 
+/** Every signal a promoted actor holds, with the joined actor and issuer sector for re-derivation. */
+export function signalsForActor(db, actorId) {
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.id`).all(actorId).map(mapSignal);
+}
+
+/** Overwrite the derived fit and strength of one row after an identity resolution. */
+export function updateSignalFit(db, id, { committeeFit, strength }) {
+  db.prepare("UPDATE signals SET committee_fit = ?, strength = ? WHERE id = ?")
+    .run(committeeFit ? 1 : 0, strength, Number(id));
+}
+
 /** Unpriced days recorded for an issuer; a brief states them rather than hiding the outage. */
 export function countUnpricedDays(db, ticker) {
   return db.prepare("SELECT COUNT(*) AS n FROM price_unpriced_days WHERE ticker = ?")
@@ -463,8 +477,13 @@ export function alertForDay(db, ticker, day) {
 export function liveQualifyingSignals(db, ticker, days, minStrength) {
   const marks = days.map(() => "?").join(",");
   return db.prepare(`
-    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at
+    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at,
+           s.kind, s.strength_model, s.price_usd, s.price_at_disclosure, s.price_fallback,
+           s.actor_id, a.status AS actor_status, a.committee AS actor_committee,
+           i.sector AS issuer_sector
     FROM signals s
+    LEFT JOIN actors a ON a.id = s.actor_id
+    LEFT JOIN issuers i ON i.ticker = s.ticker
     WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
       AND s.calibration = 0

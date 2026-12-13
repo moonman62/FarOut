@@ -7,10 +7,12 @@ import {
   firstNameToken, normalizeName
 } from "./house.js";
 import {
-  allMemberRows, identityAlias, identityQueue as queueRows, identityQueueCount, identityQueueRow,
-  memberByBioguide, openIdentityQueueForActor, promoteActorToMember, upsertActor,
-  upsertIdentityQueue
+  allMemberRows, getActor, identityAlias, identityQueue as queueRows, identityQueueCount,
+  identityQueueRow, memberByBioguide, openIdentityQueueForActor, promoteActorToMember,
+  signalsForActor, updateSignalFit, upsertActor, upsertIdentityQueue
 } from "./repo.js";
+import { replayAlertsForSignals } from "./alerts.js";
+import { committeeFitFor, deriveStrength } from "./scoring.js";
 
 const REASONS = Object.freeze({ unmatched: "unmatched", ambiguous: "ambiguous", missing: "missing_filer" });
 
@@ -163,7 +165,26 @@ export function resolveActorToMember(db, { actorId, bioguideId, at, note = null 
   if (result.conflict === "member_unknown") {
     throw Object.assign(new Error(`No official member ${bioguideId}.`), { status: 404, code: "member_not_found" });
   }
+  // The promoted rows were stored while the fit could not be derived. Re-derive it from the live
+  // assignments and replay their alert days, so a resolution is not a second silent ingest.
+  const reevaluated = reevaluateActorSignals(db, result.actorId);
+  if (reevaluated.length) replayAlertsForSignals(db, reevaluated, { at });
   return result;
+}
+
+/** Re-derive fit and strength for every band-model row a just-resolved actor holds. */
+function reevaluateActorSignals(db, actorId) {
+  const actor = getActor(db, actorId);
+  if (!actor) return [];
+  const rows = signalsForActor(db, actorId).filter((row) => row.strength_model === "band_midpoint");
+  for (const row of rows) {
+    const fit = committeeFitFor(actor, row.sector ?? null);
+    const strength = deriveStrength(row, { committeeFit: fit }).strength;
+    updateSignalFit(db, row.id, { committeeFit: fit, strength });
+    row.committee_fit = fit;
+    row.strength = strength;
+  }
+  return rows;
 }
 
 /** The open rows one actor holds, for a resolution preview. */

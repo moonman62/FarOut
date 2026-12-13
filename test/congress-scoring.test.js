@@ -318,6 +318,29 @@ test("issuer counts separate unpriced from non-fit", () => {
   assert.equal(withUnpriced.non_fit_count, 0);
 });
 
+test("book eligibility is the explicit price, fit and identity conjunction, not the priced count", () => {
+  const issuer = { ticker: "TEST", name: "Test", sector: "Financials" };
+  const actors = new Map([
+    ["fit", actor({ id: "fit" })],
+    ["nonfit", actor({ id: "nonfit", committees: ["AP00"] })],
+    ["unresolved", actor({ id: "unresolved", status: "unresolved" })]
+  ]);
+  const score = (over) => scoreIssuer(
+    issuer,
+    [{ ...signal({ id: 1, accession: "A-1", row_key: "A-1|0" }), ...over }],
+    NOW, 100, actors, opts()
+  );
+
+  assert.equal(score({ actor_id: "fit" }).components.book_eligible, true);
+  assert.equal(score({ actor_id: "nonfit" }).components.book_eligible, false,
+    "a priced non-fit row is not bookable");
+  assert.equal(score({ actor_id: "unresolved" }).components.book_eligible, false,
+    "a priced unresolved row is not bookable");
+  const unpriced = score({ actor_id: "fit", price_usd: 0, price_at_disclosure: 0 });
+  assert.equal(unpriced.components.priced, false, "the row is visibly unpriced");
+  assert.equal(unpriced.components.book_eligible, false);
+});
+
 test("aix-1 is untouched and the live version is aix-3", () => {
   assert.equal(METHODOLOGY_VERSION, "aix-1");
   assert.equal(VERSION, "aix-3");
