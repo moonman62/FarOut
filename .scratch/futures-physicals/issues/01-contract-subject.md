@@ -1,4 +1,4 @@
-Status: ready-for-agent
+﻿Status: done
 Blocked by: none
 
 # Contract subjects
@@ -9,8 +9,8 @@ Make a futures contract a storable subject without a second dossier path.
 
 ## Work
 
-- `issuers` gains `subject_class TEXT NOT NULL DEFAULT 'issuer' CHECK (subject_class IN ('issuer','contract'))`, `contract_root TEXT`, `contract_month TEXT`, `contract_first_notice_day TEXT` — via the `addColumns` migration path in `src/db.js`.
-- `src/contracts.js`: `contractKey(root, month)` → `GCZ26`, `parseContractKey(key)` → `{ root, month }` or null, `MONTH_CODES` (F G H J K M N Q U V X Z), and validation that root is one of `GC`, `SI`, `HG`.
+- `issuers` gains `subject_class TEXT NOT NULL DEFAULT 'issuer' CHECK (subject_class IN ('issuer','contract'))`, `contract_root TEXT`, `contract_month TEXT`, `contract_first_notice_day TEXT` â€” via the `addColumns` migration path in `src/db.js`.
+- `src/contracts.js`: `contractKey(root, month)` â†’ `GCZ26`, `parseContractKey(key)` â†’ `{ root, month }` or null, `MONTH_CODES` (F G H J K M N Q U V X Z), and validation that root is one of `GC`, `SI`, `HG`.
 - `upsertIssuerStub` gains a contract form: `cik = ''`, `sector = 'Futures'`, `industry` = the metal name, zeros for `market_cap`, `float_shares`, `avg_volume`, `price`, `price_5d_ago`.
 - Universe refresh and every "the issuers are equities" assumption filters on `subject_class = 'issuer'`: universe listing, price fetches, float fetches, alias refresh.
 - Price stages skip contracts rather than attempting a ticker fetch.

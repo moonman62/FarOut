@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 
 CREATE TABLE IF NOT EXISTS issuers (
+  -- A futures contract is a subject but not an issuer: same row shape, its own class. The delivery
+  -- month is the immutable half of the key, and the first notice day gates the notice kinds.
   ticker TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   sector TEXT NOT NULL,
@@ -21,7 +23,30 @@ CREATE TABLE IF NOT EXISTS issuers (
   description TEXT NOT NULL,
   tag_json TEXT NOT NULL DEFAULT '[]',
   analyst_coverage INTEGER NOT NULL DEFAULT 0,
-  social_heat REAL NOT NULL DEFAULT 0
+  social_heat REAL NOT NULL DEFAULT 0,
+  -- A futures contract is a subject but not an issuer: same row shape, its own class. The delivery
+  -- month is the immutable half of the key, and the first notice day gates the notice kinds.
+  subject_class TEXT NOT NULL DEFAULT 'issuer',
+  contract_root TEXT,
+  contract_month TEXT,
+  contract_first_notice_day TEXT
+);
+
+-- The physical series behind a contract, written before any classification so signals rebuild.
+CREATE TABLE IF NOT EXISTS registered_stock (
+  ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
+  d TEXT NOT NULL,
+  registered REAL NOT NULL,
+  cancelled REAL NOT NULL,
+  PRIMARY KEY (ticker, d)
+);
+
+CREATE TABLE IF NOT EXISTS delivery_notice (
+  ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
+  d TEXT NOT NULL,
+  notices REAL NOT NULL,
+  stopped REAL NOT NULL,
+  PRIMARY KEY (ticker, d)
 );
 
 CREATE TABLE IF NOT EXISTS price_points (

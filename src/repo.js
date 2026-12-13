@@ -8,7 +8,9 @@ const mapIssuer = (r) => ({
   market_cap: r.market_cap, float_shares: r.float_shares, float_fetched_at: r.float_fetched_at ?? null,
   avg_volume: r.avg_volume,
   price: r.price, price_5d_ago: r.price_5d_ago, description: r.description,
-  tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat
+  tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat,
+  subject_class: r.subject_class ?? "issuer", contract_root: r.contract_root ?? null,
+  contract_month: r.contract_month ?? null, contract_first_notice_day: r.contract_first_notice_day ?? null
 });
 
 const mapActor = (r) => ({
@@ -126,11 +128,12 @@ export function countSignals(db) {
   return db.prepare("SELECT COUNT(*) AS n FROM signals").get().n;
 }
 
-export function listIssuers(db, { q, sector, limit = 50, offset = 0 } = {}) {
+export function listIssuers(db, { q, sector, subjectClass, limit = 50, offset = 0 } = {}) {
   const where = [];
   const params = [];
   if (q) { where.push("(ticker LIKE ? OR name LIKE ?)"); params.push(`%${q}%`, `%${q}%`); }
   if (sector) { where.push("sector = ?"); params.push(sector); }
+  if (subjectClass) { where.push("subject_class = ?"); params.push(subjectClass); }
   const sql = `SELECT * FROM issuers ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ticker LIMIT ? OFFSET ?`;
   return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset).map((row) => withPriceNow(db, mapIssuer(row)));
 }
@@ -713,6 +716,32 @@ export function upsertIssuerStub(db, { ticker, name, cik, floatShares = 0, float
       float_fetched_at = CASE WHEN excluded.float_shares > 0 THEN excluded.float_fetched_at ELSE issuers.float_fetched_at END
     WHERE issuers.market_cap = 0 OR excluded.float_shares > 0`)
     .run(ticker, name || ticker, cik, ticker, cik, shares, floatFetchedAt);
+}
+
+/**
+ * A contract stub. Same table as an issuer so the dossier and alerts work, but no CIK, no float and
+ * no shares: `subject_class` is what every equity-only path reads to leave it alone.
+ */
+export function upsertContractStub(db, { ticker, name, root, month, firstNoticeDay = null }) {
+  const key = String(ticker).toUpperCase();
+  const industry = { GC: "Gold", SI: "Silver", HG: "Copper" }[String(root).toUpperCase()] ?? "Unknown";
+  db.prepare(`
+    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
+      price, price_5d_ago, description, subject_class, contract_root, contract_month,
+      contract_first_notice_day)
+    VALUES(?, ?, 'Futures', ?, '', 0, 0, 0, 0, 0, 'A COMEX delivery month, not an issuer.', 'contract',
+      ?, ?, ?)
+    ON CONFLICT(ticker) DO UPDATE SET
+      subject_class = 'contract',
+      contract_root = excluded.contract_root,
+      contract_month = excluded.contract_month,
+      contract_first_notice_day = COALESCE(excluded.contract_first_notice_day, issuers.contract_first_notice_day)`)
+    .run(key, name || key, industry, String(root).toUpperCase(), String(month).toUpperCase(), firstNoticeDay);
+}
+
+export function contractStub(db, ticker) {
+  return db.prepare("SELECT * FROM issuers WHERE ticker = ? AND subject_class = 'contract'")
+    .get(String(ticker).toUpperCase()) ?? null;
 }
 
 export function upsertActor(db, {
