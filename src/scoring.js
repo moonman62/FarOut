@@ -1,13 +1,15 @@
 // Pure scoring. No I/O, no clock reads: callers pass `now`.
 //
 // Two methodologies live here. `aix-1` is the authored demo model: strength and crowding arrive
-// on the row and alpha is seeded. `aix-2` is the live model (ADR-0007): strength and crowding are
-// derived from the filing, alpha is shrunk toward a role prior, and a signal without a usable
-// entry price stays in history but contributes nothing to AIX. Versions never mix in one score.
+// on the row and alpha is seeded. The live model (`aix-3`, ADR-0007 + ADR-0008) derives strength
+// and crowding from the filing, shrinks alpha toward a role prior, and reads the source descriptor
+// for the congressional band, half-life and relationship discount. A signal without a usable entry
+// price, without committee fit or on an unresolved filer stays in history but contributes nothing
+// to AIX. Versions never mix in one score.
 
 import {
-  AIX2, AIX2_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES, TIERS,
-  METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION
+  AIX2, AIX2_KINDS, AIX3_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES,
+  TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, committeesForSector
 } from "./config.js";
 import { isEligible } from "./sources/contract.js";
 
@@ -42,7 +44,13 @@ export function tradingDaysBetween(a, b) {
   return days;
 }
 
-export const isAix2 = (version) => version === LIVE_METHODOLOGY_VERSION;
+// The live model is selected by version, never by a source id. `aix-3` is the current live model;
+// the alias keeps older callers that only ask "is this live?" reading the same predicate.
+export const isLiveVersion = (version) => version === LIVE_METHODOLOGY_VERSION;
+export const isAix2 = isLiveVersion;
+
+/** The late kind's own params; every other congressional kind takes the descriptor's. */
+const LIVE_KIND_TABLE = Object.freeze(AIX3_KINDS);
 
 export function tierFor(aix) {
   return TIERS.find((t) => aix >= t.min)?.id ?? "ambient";
@@ -105,6 +113,102 @@ export function isPriced(signal) {
   return entryPrice(signal) != null;
 }
 
+/* ------------------------------------------------ congressional inputs */
+
+/**
+ * Fit is a join, not a stored branch: the actor's live official assignments against the sector's
+ * committee jurisdictions. An unresolved filer is never a fit, whatever assignments a placeholder
+ * happens to carry.
+ */
+export function committeeFitFor(actor, sector) {
+  if (!actor || actor.status === "unresolved") return false;
+  const carried = actor.committees;
+  const listed = Array.isArray(carried)
+    ? carried
+    : carried ? String(carried).split(",") : [];
+  const raw = listed.length ? listed : actor.committee ?? [];
+  const codes = Array.isArray(raw) ? raw : String(raw).split(",");
+  const wanted = new Set(committeesForSector(sector));
+  return codes.some((code) => wanted.has(String(code).trim().toUpperCase()));
+}
+
+/** Owner relationships that trade through someone else's hand: spouse and dependent child. */
+const DISCOUNTED_RELATIONSHIPS = new Set(["spouse", "dependent"]);
+
+/**
+ * The posterior-alpha multiplier for the row's owner relationship, from the source descriptor.
+ * A row owned by the member (or held jointly) takes no discount.
+ */
+export function relationshipDiscountFor(signal) {
+  if (!DISCOUNTED_RELATIONSHIPS.has(String(signal?.relationship ?? ""))) return 1;
+  const value = Number(signal?.relationship_discount);
+  return Number.isFinite(value) ? clamp(value, 0, 1) : 1;
+}
+
+/** The descriptor's tier edges for the band model, clamped to positive ascending numbers. */
+function bandTiers(signal) {
+  let raw = signal.band_tiers;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      raw = null;
+    }
+  }
+  if (Array.isArray(raw) && raw.length) {
+    const tiers = raw.map(Number).filter((edge) => Number.isFinite(edge) && edge > 0).sort((a, b) => a - b);
+    if (tiers.length) return tiers;
+  }
+  return AIX2.valueTiers;
+}
+
+/** The midpoint of the reported band, an exact amount's own value, or null when unknown. */
+function bandMidpoint(signal) {
+  const low = signal.amount_low == null ? NaN : Number(signal.amount_low);
+  const high = signal.amount_high == null ? NaN : Number(signal.amount_high);
+  const hasLow = Number.isFinite(low) && low >= 0;
+  const hasHigh = Number.isFinite(high) && high >= 0;
+  if (hasLow && hasHigh) return (low + high) / 2;
+  if (hasLow) return low;
+  if (hasHigh) return high;
+  return null;
+}
+
+/**
+ * Statutory due date: the earlier of 30 days after notification and 45 days after the trade
+ * (5 U.S.C. § 13105(l)). Missing notification leaves the 45-day outer bound.
+ */
+export function statutoryDueDate(informedAt, notificationDate) {
+  const trade = utcDay(informedAt);
+  const notification = notificationDate ? utcDay(notificationDate) : NaN;
+  const bounds = [trade + 45 * DAY_MS];
+  if (Number.isFinite(notification)) bounds.push(notification + 30 * DAY_MS);
+  return new Date(Math.min(...bounds)).toISOString().slice(0, 10);
+}
+
+/**
+ * Lateness against the statutory dates. A filing after the due date is late; a filing more than 45
+ * days after the trade is a late disclosure, the failure that scores as its own event.
+ */
+export function timelinessOf(signal) {
+  const trade = utcDay(signal.informed_at);
+  const filed = utcDay(signal.observed_at);
+  if (!Number.isFinite(trade) || !Number.isFinite(filed)) {
+    return { late: false, beyond45: false, late_disclosure: false, due_date: null, days_late: 0 };
+  }
+  const due = statutoryDueDate(signal.informed_at, signal.notification_date);
+  const dueMs = Date.parse(`${due}T00:00:00Z`);
+  const late = filed > dueMs;
+  const beyond45 = filed - trade > 45 * DAY_MS;
+  return {
+    late,
+    beyond45,
+    late_disclosure: beyond45,
+    due_date: due,
+    days_late: late ? Math.round((filed - dueMs) / DAY_MS) : 0
+  };
+}
+
 const filingKey = (signal) => signal.accession ?? signal.row_key ?? signal.external_id ?? `signal:${signal.id}`;
 
 /** Distinct same-direction filings around this one inside the cluster or repeat window. */
@@ -144,7 +248,50 @@ const money = (value) =>
  * below 4. Unknown values are unknown, not zero: they hold the midpoint, and a value is computed
  * from shares × entry price when the transaction price is unreported but a close exists.
  */
-export function deriveStrength(signal, { role = null, peers = [] } = {}) {
+export function deriveStrength(signal, { role = null, peers = [], committeeFit = false } = {}) {
+  return signal.strength_model === "band_midpoint"
+    ? deriveBandStrength(signal, { committeeFit })
+    : deriveValueStrength(signal, { role, peers });
+}
+
+/**
+ * Congressional strength: the band midpoint through the value tiers, clamped to the descriptor's
+ * cap, then one tier for committee fit up to 5. An unknown band holds the descriptor's base.
+ */
+function deriveBandStrength(signal, { committeeFit = false } = {}) {
+  const midpoint = bandMidpoint(signal);
+  const cap = clamp(Math.round(Number(signal.band_cap) || 4), 1, 5);
+  const unknown = clamp(Math.round(Number(signal.band_unknown) || 3), 1, 5);
+  const tiers = bandTiers(signal);
+  const tierBase = midpoint == null ? unknown : 1 + tiers.filter((edge) => midpoint >= edge).length;
+  const base = clamp(tierBase, 1, cap);
+  const fitBonus = committeeFit ? 1 : 0;
+  return {
+    strength: clamp(base + fitBonus, 1, 5),
+    kind: signal.kind,
+    base,
+    strength_base: base,
+    value_usd: midpoint,
+    value_source: midpoint == null ? "unknown" : "band",
+    band_midpoint: midpoint,
+    band_low: Number.isFinite(Number(signal.amount_low)) ? Number(signal.amount_low) : null,
+    band_high: Number.isFinite(Number(signal.amount_high)) ? Number(signal.amount_high) : null,
+    band_cap: cap,
+    fit_bonus: fitBonus,
+    committee_fit: committeeFit,
+    relationship_discount: relationshipDiscountFor(signal),
+    role_bonus: 0,
+    sale_penalty: 0,
+    plan_penalty: 0,
+    cluster_bonus: 0,
+    same_direction_5d: 1,
+    cluster: false,
+    role: null,
+    strength_model: "band_midpoint"
+  };
+}
+
+function deriveValueStrength(signal, { role = null, peers = [] } = {}) {
   const given = Number(signal.value_usd);
   const shares = Number(signal.shares);
   // The reported (unadjusted) price values the trade; the adjusted one drives drift.
@@ -186,7 +333,9 @@ export function deriveStrength(signal, { role = null, peers = [] } = {}) {
     cluster_bonus: clusterBonus,
     same_direction_5d: sameDirection5d,
     cluster,
-    role: key
+    role: key,
+    committee_fit: false,
+    strength_model: "value_role"
   };
 }
 
@@ -223,26 +372,60 @@ export function posteriorAlpha({ role = null, cohorts = 0, hits = 0 } = {}) {
   };
 }
 
-/** Half-life and expected move for a kind under the selected version. */
-export function kindParams(kind, version = METHODOLOGY_VERSION) {
+/**
+ * Half-life and expected move for a kind. A kind the live table names wins outright; otherwise the
+ * live model falls back to the row's descriptor (half-life and expected move), so a congressional
+ * source never needs a branch here. Demo `aix-1` keeps the kind table.
+ */
+export function kindParams(kind, version = METHODOLOGY_VERSION, signal = null) {
   const base = KINDS[kind] ?? KINDS.open_market_buy;
-  const override = isAix2(version) ? AIX2_KINDS[kind] : null;
-  return override ? { ...base, ...override } : base;
+  if (!isLiveVersion(version)) return base;
+  const override = LIVE_KIND_TABLE[kind];
+  if (override) return { ...base, ...override };
+  const halfLife = Number(signal?.half_life_days);
+  const expected = Number(signal?.expected_move);
+  return {
+    ...base,
+    halfLife: Number.isFinite(halfLife) && halfLife > 0 ? halfLife : base.halfLife,
+    expected: Number.isFinite(expected) && expected > 0 ? expected : base.expected
+  };
 }
 
-function strengthReasons(derived, { priced, crowding, driftRatio, repeats }) {
+function strengthReasons(derived, { priced, crowding, driftRatio, repeats, late = null, relationship = null }) {
   const reasons = [];
-  if (derived.value_usd == null) {
-    reasons.push(`value unknown — strength held at the midpoint ${AIX2.unknownValueBase}`);
+  if (derived.strength_model === "band_midpoint") {
+    if (derived.band_midpoint == null) {
+      reasons.push(`amount band unknown — strength held at the descriptor base ${derived.strength_base}`);
+    } else {
+      const low = derived.band_low == null ? "?" : money(derived.band_low);
+      const high = derived.band_high == null ? "?" : money(derived.band_high);
+      reasons.push(`band ${low}–${high}, midpoint ${money(derived.band_midpoint)} — tier base ${derived.strength_base}, capped at ${derived.band_cap}`);
+    }
+    if (derived.committee_fit) {
+      reasons.push("committee fit on the sector adds one tier");
+    } else {
+      reasons.push("no committee fit — the trade stays in history and out of AIX");
+    }
+    if (relationship && relationship !== "self" && relationship !== "joint") {
+      reasons.push(`${relationship} owner — posterior alpha discounted by ${derived.relationship_discount ?? 1}`);
+    }
+    if (late?.late) {
+      reasons.push(`late filing: filed after the statutory due date ${late.due_date} (${late.days_late} day(s))`);
+      if (late.beyond45) reasons.push("late disclosure beyond 45 days after the trade");
+    }
   } else {
-    reasons.push(`${money(derived.value_usd)} ${derived.sale_penalty ? "sale" : "purchase"} — value tier ${derived.base}`);
-    if (derived.value_source === "fallback_close") reasons.push("value from the cached close, transaction price unreported");
-  }
-  if (derived.role_bonus) reasons.push(`${ROLE_LABELS[derived.role]} purchase adds a tier`);
-  if (derived.sale_penalty) reasons.push("a sale removes a tier");
-  if (derived.plan_penalty) reasons.push("a flagged 10b5-1 sale removes another");
-  if (derived.cluster) {
-    reasons.push(`${derived.same_direction_5d} same-direction filings within ${AIX2.clusterWindowTradingDays} trading days — kind ${derived.kind}, strength floored at ${AIX2.clusterStrengthFloor}`);
+    if (derived.value_usd == null) {
+      reasons.push(`value unknown — strength held at the midpoint ${AIX2.unknownValueBase}`);
+    } else {
+      reasons.push(`${money(derived.value_usd)} ${derived.sale_penalty ? "sale" : "purchase"} — value tier ${derived.base}`);
+      if (derived.value_source === "fallback_close") reasons.push("value from the cached close, transaction price unreported");
+    }
+    if (derived.role_bonus) reasons.push(`${ROLE_LABELS[derived.role]} purchase adds a tier`);
+    if (derived.sale_penalty) reasons.push("a sale removes a tier");
+    if (derived.plan_penalty) reasons.push("a flagged 10b5-1 sale removes another");
+    if (derived.cluster) {
+      reasons.push(`${derived.same_direction_5d} same-direction filings within ${AIX2.clusterWindowTradingDays} trading days — kind ${derived.kind}, strength floored at ${AIX2.clusterStrengthFloor}`);
+    }
   }
   if (driftRatio > 0) reasons.push(`price already moved ${(driftRatio * 100).toFixed(0)}% of the expected move`);
   if (repeats > 1) reasons.push(`${repeats} same-direction filings in ${AIX2.repeatWindowDays} days`);
@@ -255,32 +438,45 @@ function strengthReasons(derived, { priced, crowding, driftRatio, repeats }) {
  * Score one signal.
  *
  * @param {object} signal mapped signal row
- * @param {object|null} actor its actor (role is used for the aix-2 prior)
+ * @param {object|null} actor its actor (role feeds the role prior; committees feed fit)
  * @param {Date|string} now
  * @param {number} priceNow current issuer price
  * @param {{version?:string, peers?:object[]}} options `peers` is the issuer's signal list; the
  *        caller passes it so cluster, repeat and derived inputs need no I/O.
  * @returns score evidence including `components`, `reasons`, `inIndex` and the version
  */
-export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOGY_VERSION, peers = [signal] } = {}) {
+export function scoreSignal(
+  signal, actor, now, priceNow,
+  { version = METHODOLOGY_VERSION, peers = [signal], sector = null } = {}
+) {
   const t = asDate(now);
   const observed = asDate(signal.observed_at);
   const informed = asDate(signal.informed_at);
-  const live = isAix2(version);
-  const params = kindParams(signal.kind, version);
+  const live = isLiveVersion(version);
+  const params = kindParams(signal.kind, version, signal);
   const halfLife = params.halfLife;
-  // The kind table dictates the move where it has an entry; the source descriptor is the fallback.
-  const kindHasMove = !live || Object.hasOwn(AIX2_KINDS, signal.kind);
-  const expected = !kindHasMove && Number(signal.expected_move) > 0 ? Number(signal.expected_move) : params.expected;
+  const expected = params.expected;
 
   const ageDays = Math.max(0, daysBetween(observed, t));
   const lagDays = Math.max(0, daysBetween(informed, observed));
 
-  const derived = live ? deriveStrength(signal, { role: actor?.role ?? null, peers }) : null;
+  // Fit is derived here, from the live assignments on the actor and the sector's jurisdictions.
+  // A signal not on the band model keeps whatever fit a source wrote; a band-model row always
+  // recomputes it, so a committee change shows up without re-storing the filing.
+  const computedFit = signal.strength_model === "band_midpoint"
+    ? committeeFitFor(actor, sector ?? signal.sector ?? null)
+    : Boolean(signal.committee_fit);
+  const derived = live
+    ? deriveStrength(signal, { role: actor?.role ?? null, peers, committeeFit: computedFit })
+    : null;
+  if (derived) derived.committee_fit = computedFit;
   const strength = live ? derived.strength : signal.strength;
 
   const posterior = live ? posteriorAlpha({ role: actor?.role ?? null, cohorts: actor?.cohort_n, hits: actor?.cohort_hits }) : null;
-  const alpha = live ? posterior.alpha : actor ? actor.alpha : null;
+  const relationshipDiscount = live ? relationshipDiscountFor(signal) : 1;
+  const alpha = live
+    ? round(posterior.alpha * relationshipDiscount, 6)
+    : actor ? actor.alpha : null;
   const reliability = (actor && alpha != null
     ? WEIGHTS.reliabilityFloor + WEIGHTS.reliabilitySpan * alpha
     : WEIGHTS.structuralReliability) * reliabilityFactor(signal);
@@ -289,8 +485,8 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
   const recency = 0.5 ** (ageDays / halfLife);
   const lagValue = clamp(Math.log1p(lagDays) / Math.log1p(WEIGHTS.lagSaturationDays), 0, 1);
 
-  // Ticket 06 owns prices. Aix-1 keeps its authored price; aix-2 requires a price the store
-  // resolved, and an unpriced signal earns no weight even before the issuer filter runs.
+  // Aix-1 keeps its authored price; the live model requires a price the store resolved, and an
+  // unpriced signal earns no weight even before the issuer filter runs.
   const priced = live ? isPriced(signal) : priceNow > 0 && signal.price_at_disclosure > 0;
   const entry = entryPrice(signal);
   // Without a current close there is no observed drift; neutral beats a fake −100%.
@@ -300,8 +496,13 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
   const edgeRemaining = priced ? clamp(1 - realized / expected, 0, 1) : 0.5;
   const repeats = live ? sameDirectionFilings(signal, peers, "repeat") : 1;
   const crowding = live ? inferCrowding({ driftRatio, repeatFilings: repeats }) : signal.crowding;
-  // The source's eligibility rule decides index membership; a source with no rule is always eligible.
-  const eligibleByRule = signal.eligibility_rule ? isEligible(signal.eligibility_rule, signal) : true;
+  const late = live ? timelinessOf(signal) : null;
+  // The source's eligibility rule decides index membership; a source with no rule is always
+  // eligible. The rule sees the fit derived above, not a possibly stale stored placeholder.
+  const policySignal = Boolean(signal.committee_fit) === computedFit
+    ? signal
+    : { ...signal, committee_fit: computedFit ? 1 : 0 };
+  const eligibleByRule = signal.eligibility_rule ? isEligible(signal.eligibility_rule, policySignal) : true;
   // A filer the official list has not identified cannot carry actor alpha, so it waits in the queue.
   const identityResolved = !actor || actor.status !== "unresolved";
   const inIndex = (live ? priced : true) && eligibleByRule && identityResolved;
@@ -329,23 +530,42 @@ export function scoreSignal(signal, actor, now, priceNow, { version = METHODOLOG
       cluster: derived.cluster,
       same_direction_5d: derived.same_direction_5d,
       kind: derived.kind,
+      strength_model: derived.strength_model,
+      committee_fit: derived.committee_fit,
+      fit_bonus: derived.fit_bonus ?? 0,
+      band_midpoint: derived.band_midpoint == null ? null : round(derived.band_midpoint, 2),
+      band_low: derived.band_low ?? null,
+      band_high: derived.band_high ?? null,
+      band_cap: derived.band_cap ?? null,
+      relationship: signal.relationship ?? "self",
+      relationship_discount: relationshipDiscount,
+      late: late.late,
+      late_disclosure: late.late_disclosure,
+      due_date: late.due_date,
+      timeliness: late.late ? "late" : "on_time",
       half_life_days: halfLife,
       expected_move: expected,
       eligible_by_rule: eligibleByRule,
-      alpha: posterior.alpha,
+      alpha: alpha,
       alpha_prior: posterior.prior,
+      alpha_before_relationship: posterior.alpha,
       alpha_cohorts: posterior.cohorts,
       alpha_empirical: posterior.empirical,
       alpha_usable: posterior.usable,
       split_adjustment: signal.split_factor ?? 1
     });
-    components.reasons = strengthReasons(derived, { priced, crowding, driftRatio, repeats });
+    components.reasons = strengthReasons(derived, {
+      priced, crowding, driftRatio, repeats, late, relationship: signal.relationship
+    });
     if (!eligibleByRule) components.reasons.push(`excluded by the source eligibility rule "${signal.eligibility_rule}"`);
     if (!identityResolved) components.reasons.push("unresolved filer: the identity queue holds it out of AIX");
+    if (relationshipDiscount < 1) {
+      components.reasons.push(`${signal.relationship} owner: posterior alpha ${posterior.alpha} discounted to ${alpha}`);
+    }
     if (posterior.usable) {
-      components.reasons.push(`actor alpha ${posterior.alpha} from ${posterior.cohorts} cohorts against a ${posterior.prior} prior`);
+      components.reasons.push(`actor alpha ${alpha} from ${posterior.cohorts} cohorts against a ${posterior.prior} prior`);
     } else {
-      components.reasons.push(`actor alpha ${posterior.alpha} held near the ${posterior.prior} prior — thin at ${posterior.cohorts} cohort(s), usable from ${AIX2.alphaUsableCohorts}`);
+      components.reasons.push(`actor alpha ${alpha} held near the ${posterior.prior} prior — thin at ${posterior.cohorts} cohort(s), usable from ${AIX2.alphaUsableCohorts}`);
     }
   }
 
@@ -374,7 +594,10 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
   const scored = signals
     .map((s) => {
       const actor = s.actor_id ? actorById.get(s.actor_id) : null;
-      return { signal: s, actor, ...scoreSignal(s, actor, t, priceNow, { version, peers: signals }) };
+      return {
+        signal: s, actor,
+        ...scoreSignal(s, actor, t, priceNow, { version, peers: signals, sector: issuer.sector })
+      };
     })
     .filter((s) => s.eligible);
 

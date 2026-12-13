@@ -24,7 +24,10 @@ export const descriptor = {
   reliability_discount: 0,
   expected_move: 0.05,
   cadence: "daily",
-  kinds: ["open_market_buy", "open_market_sell", "plan_exit", "cluster_buy", "cluster_sell"]
+  kinds: ["open_market_buy", "open_market_sell", "plan_exit", "cluster_buy", "cluster_sell"],
+  strength_model: "value_role",
+  half_life: 21,
+  relationship_discount: 1
 };
 
 /** One source-agnostic candidate. The subject is the reporting CIK; no job assumes that. */

@@ -14,7 +14,8 @@ import { parsePtrPages } from "../house-ptr.js";
 import { extractPdfText } from "../document-text.js";
 import { ensureMembers } from "../members.js";
 import { ensureFilerActor, matchMember } from "../identity.js";
-import { AIX2 } from "../config.js";
+import { AIX2, HOUSE_BAND_TIERS } from "../config.js";
+import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
   houseAmendmentCandidates, ingestSignal, restoreAccession, setInboxTicker,
   supersedeAccession, upsertInboxRow, upsertIssuerStub
@@ -35,7 +36,15 @@ export const descriptor = {
   reliability_discount: 0.35,
   expected_move: 0.04,
   cadence: "daily",
-  kinds: ["committee_adjacent_buy", "committee_adjacent_sell", "late_disclosure"]
+  kinds: ["committee_adjacent_buy", "committee_adjacent_sell", "late_disclosure"],
+  // A disclosed amount band is coarse: the midpoint drives strength, capped below filing-exact
+  // certainty, and only committee fit can lift it to the top.
+  strength_model: "band_midpoint",
+  half_life: 14,
+  relationship_discount: 0.8,
+  band_cap: 4,
+  band_unknown: 3,
+  band_tiers: HOUSE_BAND_TIERS
 };
 
 const yearOf = (now) => etDate(now).slice(0, 4);
@@ -295,11 +304,28 @@ export function store(db, record) {
   const kindOf = new Map([["bullish", "purchase"], ["bearish", "sale"], ["neutral", "acquisition"]]);
   const relationshipOf = new Map([["self", ""], ["spouse", "spouse "], ["dependent", "dependent-child "], ["joint", "joint "]]);
 
+  // The live assignments of the member actor, joined to the issuer's sector at store time. Scoring
+  // re-derives this from the live tables, so a committee change is picked up without a re-store.
+  const committees = identity.status === "resolved" && identity.member
+    ? db.prepare("SELECT comcode FROM member_committees WHERE bioguide_id = ?")
+      .all(identity.member.bioguide_id).map((entry) => entry.comcode)
+    : [];
+  const sectorOf = (ticker) =>
+    db.prepare("SELECT sector FROM issuers WHERE ticker = ?").get(ticker)?.sector ?? null;
+
   const rowKeys = [];
   for (const row of rows) {
     const company = companyOf(row.asset) || row.ticker;
     const phrase = `${relationshipOf.get(row.relationship) ?? ""}${kindOf.get(row.direction) ?? "transaction"}`;
     const article = /^[aeiou]/i.test(phrase) ? "an" : "a";
+    const observedAt = item.acceptedAt ?? `${item.filing_date}T00:00:00.000Z`;
+    upsertIssuerStub(db, { ticker: row.ticker, name: company, cik: `house-ptr:${row.ticker}` });
+    const fit = committeeFitFor({ status: identity.status, committees }, sectorOf(row.ticker)) ? 1 : 0;
+    const timing = timelinessOf({
+      informed_at: row.trade_date,
+      notification_date: row.notification_date,
+      observed_at: observedAt
+    });
     const signal = {
       external_id: row.external_id,
       row_key: row.external_id,
@@ -310,9 +336,10 @@ export function store(db, record) {
       direction: row.direction,
       title: `${filedName} reports ${article} ${phrase} of ${company}`,
       detail: `${row.amount_text || "amount not printed"}; ${row.relationship} owner; traded ${row.trade_date}; filed ${item.filing_date ?? "unknown"}; FILINGS ${document.filings || "unread"}.`,
-      strength: 1, // Ticket 06 replaces this with the band-midpoint score.
+      strength: 1,
       informed_at: row.trade_date,
-      observed_at: item.acceptedAt ?? `${item.filing_date}T00:00:00.000Z`,
+      observed_at: observedAt,
+      notification_date: row.notification_date,
       source_kind: "house_stock_act",
       source_ref: `${document.amended ? "PTR/A" : "PTR"} ${item.external_id}`,
       source_url: base.sourceUrl,
@@ -322,6 +349,12 @@ export function store(db, record) {
       eligibility_rule: record.source.eligibility_rule,
       expected_move: record.source.expected_move,
       lag_kind: record.source.lag_kind,
+      strength_model: record.source.strength_model,
+      band_cap: record.source.band_cap,
+      band_unknown: record.source.band_unknown,
+      band_tiers: record.source.band_tiers?.length ? JSON.stringify(record.source.band_tiers) : null,
+      relationship_discount: record.source.relationship_discount,
+      half_life_days: record.source.half_life,
       excerpt: row.raw_text.slice(0, 400),
       provenance_quality: provenance_floor,
       crowding: AIX2.crowdingBase,
@@ -332,19 +365,38 @@ export function store(db, record) {
       row_index: row.row_index,
       asset: row.asset,
       relationship: row.relationship,
-      committee_fit: 0, // Ticket 06 derives fit from committees.
+      committee_fit: fit,
       amount_low: row.amount_low,
       amount_high: row.amount_high,
       document_type: document.amended ? "PTR/A" : "PTR",
       plan_flag: 0,
+      timeliness: timing.late ? "late" : "on_time",
       raw_path: record.rawPath ?? null,
       calibration: record.calibration ? 1 : 0,
       calibration_run: record.calibrationRun ?? null,
       ingest_run_id: record.ingestRunId ?? null
     };
-    upsertIssuerStub(db, { ticker: row.ticker, name: company, cik: `house-ptr:${row.ticker}` });
+    signal.strength = deriveStrength(signal, { committeeFit: fit === 1 }).strength;
     ingestSignal(db, signal);
     rowKeys.push(row.external_id);
+
+    // The disclosure failure scores on its own: a separate signal of its own kind, with its own
+    // half-life and expected move from the kind table.
+    if (timing.beyond45) {
+      const lateId = `${row.external_id}|late`;
+      ingestSignal(db, {
+        ...signal,
+        external_id: lateId,
+        row_key: lateId,
+        kind: "late_disclosure",
+        title: `${filedName} filed a late disclosure of ${article} ${phrase} of ${company}`,
+        detail: `Filed ${observedAt.slice(0, 10)}, ${timing.days_late} day(s) after the statutory due date ${timing.due_date}; `
+          + `the trade was ${row.trade_date}. ${row.amount_text || "amount not printed"}; FILINGS ${document.filings || "unread"}.`,
+        timeliness: "late",
+        source_ref: `${document.amended ? "PTR/A" : "PTR"} ${item.external_id} (late)`
+      });
+      rowKeys.push(lateId);
+    }
   }
 
   setInboxTicker(db, String(item.external_id), rows[0]?.ticker ?? null, id);

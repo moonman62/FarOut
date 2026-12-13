@@ -97,6 +97,15 @@ CREATE TABLE IF NOT EXISTS signals (
   committee_fit INTEGER NOT NULL DEFAULT 0 CHECK (committee_fit IN (0,1)),
   amount_low REAL,
   amount_high REAL,
+  -- The source descriptor's scoring shape, copied on so scoring reads the row and never a source
+  -- id: the strength model, its band ceiling/base/edges and the owner-relationship discount.
+  strength_model TEXT,
+  band_cap INTEGER,
+  band_unknown INTEGER,
+  band_tiers_json TEXT,
+  relationship_discount REAL,
+  half_life_days REAL,
+  notification_date TEXT,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,
   timeliness TEXT,

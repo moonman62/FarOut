@@ -12,7 +12,8 @@ const mapIssuer = (r) => ({
 
 const mapActor = (r) => ({
   id: r.id, name: r.name, kind: r.kind, role: r.role, org: r.org, party: r.party,
-  committee: r.committee, alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio,
+  committee: r.committee, committees: r.committees ? String(r.committees).split(",") : [],
+  alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio,
   status: r.status ?? "resolved", chamber: r.chamber ?? null, state: r.state ?? null,
   district: r.district ?? null, bioguide_id: r.bioguide_id ?? null,
   queue_reason: r.queue_reason ?? null, resolved_at: r.resolved_at ?? null
@@ -30,6 +31,12 @@ const mapSignal = (r) => ({
   superseded_by: r.superseded_by ?? null, withdrawn_at: r.withdrawn_at ?? null, row_key: r.row_key ?? null,
   co_owner_json: r.co_owner_json ?? "[]", co_owners: JSON.parse(r.co_owner_json || "[]"),
   accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
+  asset: r.asset ?? null, relationship: r.relationship ?? null,
+  committee_fit: Boolean(r.committee_fit), amount_low: r.amount_low ?? null, amount_high: r.amount_high ?? null,
+  strength_model: r.strength_model ?? null, band_cap: r.band_cap ?? null, band_unknown: r.band_unknown ?? null,
+  band_tiers: r.band_tiers_json ?? null, relationship_discount: r.relationship_discount ?? null,
+  half_life_days: r.half_life_days ?? null, notification_date: r.notification_date ?? null,
+  sector: r.issuer_sector ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
   shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
@@ -53,8 +60,11 @@ const mapSignal = (r) => ({
 
 const SIGNAL_SELECT = `
   SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role_now,
-         a.org AS actor_org, a.alpha AS actor_alpha, a.status AS actor_status, a.chamber AS actor_chamber
-  FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
+         a.org AS actor_org, a.alpha AS actor_alpha, a.status AS actor_status, a.chamber AS actor_chamber,
+         i.sector AS issuer_sector
+  FROM signals s
+  LEFT JOIN actors a ON a.id = s.actor_id
+  LEFT JOIN issuers i ON i.ticker = s.ticker`;
 
 /**
  * The index a score or ledger build may read: a row a later document replaced, or that a
@@ -202,7 +212,8 @@ export function listActors(db, { kind, status, sort = "alpha", limit = 50, offse
   if (kind) { where.push("kind = ?"); params.push(kind); }
   if (status) { where.push("a.status = ?"); params.push(status); }
   return db.prepare(`
-    SELECT a.*, (SELECT COUNT(*) FROM signals s WHERE s.actor_id = a.id) AS signal_count
+    SELECT a.*, (SELECT COUNT(*) FROM signals s WHERE s.actor_id = a.id) AS signal_count,
+      (SELECT group_concat(mc.comcode) FROM member_committees mc WHERE mc.bioguide_id = a.bioguide_id) AS committees
     FROM actors a ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ? OFFSET ?`)
     .all(...params, clamp(limit, 1, 100), offset)
     .map((r) => ({ ...mapActor(r), signal_count: r.signal_count }));
@@ -493,10 +504,11 @@ export function ingestSignal(db, signal) {
       reliability_discount, eligibility_rule, expected_move, lag_kind, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
-      amount_high, document_type, plan_flag, timeliness, raw_path,
+      amount_high, strength_model, band_cap, band_unknown, band_tiers_json, relationship_discount,
+      half_life_days, notification_date, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
@@ -506,6 +518,13 @@ export function ingestSignal(db, signal) {
       row_index = excluded.row_index, asset = excluded.asset,
       relationship = excluded.relationship, committee_fit = excluded.committee_fit,
       amount_low = excluded.amount_low, amount_high = excluded.amount_high,
+      strength_model = COALESCE(excluded.strength_model, signals.strength_model),
+      band_cap = COALESCE(excluded.band_cap, signals.band_cap),
+      band_unknown = COALESCE(excluded.band_unknown, signals.band_unknown),
+      band_tiers_json = COALESCE(excluded.band_tiers_json, signals.band_tiers_json),
+      relationship_discount = COALESCE(excluded.relationship_discount, signals.relationship_discount),
+      half_life_days = COALESCE(excluded.half_life_days, signals.half_life_days),
+      notification_date = COALESCE(excluded.notification_date, signals.notification_date),
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
       ingest_run_id = COALESCE(excluded.ingest_run_id, signals.ingest_run_id),
@@ -531,6 +550,9 @@ export function ingestSignal(db, signal) {
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
       signal.row_index ?? null, signal.asset ?? null, signal.relationship ?? null,
       signal.committee_fit ? 1 : 0, signal.amount_low ?? null, signal.amount_high ?? null,
+      signal.strength_model ?? null, signal.band_cap ?? null, signal.band_unknown ?? null,
+      signal.band_tiers ?? null, signal.relationship_discount ?? null,
+      signal.half_life_days ?? null, signal.notification_date ?? null,
       signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
       signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
@@ -549,14 +571,17 @@ export function upsertIssuerStub(db, { ticker, name, cik }) {
   db.prepare(`
     INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
       price, price_5d_ago, description)
-    VALUES(?, ?, COALESCE((SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL), 'Unknown'),
+    VALUES(?, ?, COALESCE(
+        (SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL),
+        (SELECT sector FROM universe WHERE ticker = ? AND sector IS NOT NULL),
+        'Unknown'),
       'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
     ON CONFLICT(ticker) DO UPDATE SET
       cik = excluded.cik,
       sector = excluded.sector,
       name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
     WHERE issuers.market_cap = 0`)
-    .run(ticker, name || ticker, cik, cik);
+    .run(ticker, name || ticker, cik, ticker, cik);
 }
 
 export function upsertActor(db, {
@@ -1683,10 +1708,17 @@ export function pendingEntriesDue(db, day) {
   return counts;
 }
 
-/** Every actor with its cohort evidence, unpaged, for one snapshot's shrinkage. */
+/**
+ * Every actor with its cohort evidence and live committee assignments, unpaged, for one
+ * snapshot's shrinkage. Scoring needs the whole roster: a member outside the first hundred by
+ * alpha must still be found when their filing is scored.
+ */
 export function allActorsWithEvidence(db) {
   const evidence = actorEvidence(db);
-  return db.prepare("SELECT * FROM actors").all().map((row) => {
+  return db.prepare(`
+    SELECT a.*, (SELECT group_concat(mc.comcode) FROM member_committees mc
+      WHERE mc.bioguide_id = a.bioguide_id) AS committees
+    FROM actors a`).all().map((row) => {
     const entry = evidence.get(row.id);
     return { ...mapActor(row), cohort_n: entry?.n ?? 0, cohort_hits: entry?.hits ?? 0 };
   });

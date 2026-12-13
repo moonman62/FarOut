@@ -17,6 +17,12 @@
 //   expected_move       positive default expected move when the kind table has no entry
 //   cadence             daily | weekly | monthly | manual
 //   kinds               non-empty allowlist of config.KINDS this source may emit
+//   strength_model      value_role | band_midpoint — how the scorer derives strength
+//   half_life           positive base half-life in days, for kinds with no table entry
+//   relationship_discount 0–1 posterior-alpha multiplier for a spouse or dependent row
+//   band_cap            band_midpoint only: the coarse-band strength ceiling (1–5)
+//   band_unknown        band_midpoint only: the strength an unknown band holds (1–5)
+//   band_tiers          band_midpoint only: ascending positive value-tier edges
 
 import { KINDS, LENSES } from "../config.js";
 
@@ -33,12 +39,17 @@ export const DOCUMENT_EXTENSIONS = Object.freeze({
 
 const DESCRIPTOR_FIELDS = Object.freeze([
   "id", "lens", "provenance_floor", "lag_kind", "eligibility_rule",
-  "reliability_discount", "expected_move", "cadence", "kinds"
+  "reliability_discount", "expected_move", "cadence", "kinds",
+  "strength_model", "half_life", "relationship_discount"
 ]);
+
+const STRENGTH_MODELS = Object.freeze(["value_role", "band_midpoint"]);
+const BAND_FIELDS = Object.freeze(["band_cap", "band_unknown", "band_tiers"]);
 
 const ID = /^[a-z][a-z0-9-]*$/;
 const RULE = /^[a-z][a-z0-9_]*$/;
 const ratio = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+const tier = (value) => Number.isInteger(value) && value >= 1 && value <= 5;
 
 const RULES = new Map();
 
@@ -87,6 +98,32 @@ export function validateDescriptor(descriptor) {
   if (typeof descriptor.expected_move !== "number" || !(descriptor.expected_move > 0)) {
     fail("expected_move", "must be a positive number");
   }
+  if (!STRENGTH_MODELS.includes(descriptor.strength_model)) {
+    fail("strength_model", `must be one of ${STRENGTH_MODELS.join(", ")}`);
+  }
+  if (typeof descriptor.half_life !== "number" || !(descriptor.half_life > 0)) {
+    fail("half_life", "must be a positive number of days");
+  }
+  if (!ratio(descriptor.relationship_discount)) {
+    fail("relationship_discount", "must be a number from 0 to 1");
+  }
+  if (descriptor.strength_model === "band_midpoint") {
+    for (const field of BAND_FIELDS) {
+      if (!(field in descriptor)) fail(field, "is required for the band strength model");
+    }
+    if (!tier(descriptor.band_cap)) fail("band_cap", "must be an integer from 1 to 5");
+    if (!tier(descriptor.band_unknown)) fail("band_unknown", "must be an integer from 1 to 5");
+    if (!Array.isArray(descriptor.band_tiers) || !descriptor.band_tiers.length) {
+      fail("band_tiers", "must be a non-empty array of positive edges");
+    }
+    let previous = 0;
+    for (const edge of descriptor.band_tiers) {
+      if (typeof edge !== "number" || !(edge > 0) || edge <= previous) {
+        fail("band_tiers", "must be positive numbers in ascending order");
+      }
+      previous = edge;
+    }
+  }
   if (!CADENCES.includes(descriptor.cadence)) fail("cadence", `must be one of ${CADENCES.join(", ")}`);
   if (!Array.isArray(descriptor.kinds) || !descriptor.kinds.length) fail("kinds", "must be a non-empty array");
   for (const kind of descriptor.kinds) {
@@ -97,7 +134,8 @@ export function validateDescriptor(descriptor) {
   }
   return Object.freeze({
     ...descriptor,
-    kinds: Object.freeze([...new Set(descriptor.kinds)])
+    kinds: Object.freeze([...new Set(descriptor.kinds)]),
+    band_tiers: Object.freeze([...(descriptor.band_tiers ?? [])])
   });
 }
 
@@ -152,6 +190,12 @@ export function sourceFields(descriptor) {
     reliability_discount: descriptor.reliability_discount,
     eligibility_rule: descriptor.eligibility_rule,
     expected_move: descriptor.expected_move,
-    lag_kind: descriptor.lag_kind
+    lag_kind: descriptor.lag_kind,
+    strength_model: descriptor.strength_model,
+    half_life_days: descriptor.half_life,
+    relationship_discount: descriptor.relationship_discount,
+    band_cap: descriptor.band_cap ?? null,
+    band_unknown: descriptor.band_unknown ?? null,
+    band_tiers: descriptor.band_tiers?.length ? JSON.stringify(descriptor.band_tiers) : null
   };
 }

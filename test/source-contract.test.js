@@ -19,6 +19,9 @@ const descriptor = (over = {}) => ({
   expected_move: 0.05,
   cadence: "manual",
   kinds: ["open_market_buy"],
+  strength_model: "value_role",
+  half_life: 21,
+  relationship_discount: 1,
   ...over
 });
 
@@ -42,7 +45,7 @@ test("a complete descriptor is accepted, deduped and frozen", () => {
 
 test("every missing or malformed descriptor field fails loudly and names itself", () => {
   assert.throws(() => validateDescriptor(null), /descriptor object/i);
-  for (const field of ["id", "lens", "provenance_floor", "lag_kind", "eligibility_rule", "reliability_discount", "expected_move", "cadence", "kinds"]) {
+  for (const field of ["id", "lens", "provenance_floor", "lag_kind", "eligibility_rule", "reliability_discount", "expected_move", "cadence", "kinds", "strength_model", "half_life", "relationship_discount"]) {
     const missing = { ...descriptor() };
     delete missing[field];
     assert.throws(() => validateDescriptor(missing), new RegExp(field), `${field} is required`);
@@ -58,6 +61,24 @@ test("every missing or malformed descriptor field fails loudly and names itself"
   assert.throws(() => validateDescriptor(descriptor({ kinds: [] })), /non-empty/);
   assert.throws(() => validateDescriptor(descriptor({ kinds: ["not_a_kind"] })), /unknown kind/);
   assert.throws(() => validateDescriptor(descriptor({ lens: "disclosures" })), /whose lens/);
+  assert.throws(() => validateDescriptor(descriptor({ strength_model: "vibes" })), /strength_model/);
+  assert.throws(() => validateDescriptor(descriptor({ half_life: -1 })), /half_life/);
+  assert.throws(() => validateDescriptor(descriptor({ relationship_discount: 2 })), /relationship_discount/);
+  // The band fields are required only for the band strength model, and validated strictly there.
+  for (const field of ["band_cap", "band_unknown", "band_tiers"]) {
+    assert.ok(!(field in descriptor()), `${field} is optional for the value model`);
+    const partial = { band_cap: 4, band_unknown: 3, band_tiers: [50_000] };
+    delete partial[field];
+    assert.throws(
+      () => validateDescriptor(descriptor({ strength_model: "band_midpoint", ...partial })),
+      new RegExp(field),
+      `${field} is required for the band model`
+    );
+  }
+  assert.throws(
+    () => validateDescriptor(descriptor({ strength_model: "band_midpoint", band_cap: 4, band_unknown: 3, band_tiers: [1, 1] })),
+    /band_tiers/
+  );
 });
 
 test("a source registered twice and an adapter missing a method both fail", () => {
