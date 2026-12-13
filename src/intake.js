@@ -4,6 +4,8 @@
 //
 // The seam is source-agnostic. The source declares its document kind (and therefore the raw
 // extension), fetches bytes from its own URLs, yields the parser, and stores the parsed document.
+// A store may return `alert_days` (ticker/ET-day pairs); the seam records the watched alerts after
+// the rows exist, so every source shares one alert path.
 // The intake seam assumes neither a CIK nor XML: the candidate carries a stable external id and
 // the source owns every location detail.
 //
@@ -26,6 +28,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { transaction } from "./db.js";
 import { RAW_DIR } from "./config.js";
+import { recordStoreAlerts } from "./alerts.js";
 import { recordDeletedFiling } from "./filings.js";
 import { inboxState } from "./repo.js";
 import { getSource } from "./sources/index.js";
@@ -131,20 +134,33 @@ export async function intakeCandidate(context, candidate) {
   }
 
   try {
-    const stored = transaction(db, () => source.store(db, {
-      candidate,
-      parsed,
-      bytes,
-      fetchedAt: at,
-      rawPath,
-      rawSha256,
-      sourceUrl,
-      rawDocumentName: document?.name ?? null,
-      ingestRunId: runId,
-      calibration: calibration ? 1 : 0,
-      calibrationRun,
-      source: fields
-    }));
+    const stored = transaction(db, () => {
+      const result = source.store(db, {
+        candidate,
+        parsed,
+        bytes,
+        fetchedAt: at,
+        rawPath,
+        rawSha256,
+        sourceUrl,
+        rawDocumentName: document?.name ?? null,
+        ingestRunId: runId,
+        calibration: calibration ? 1 : 0,
+        calibrationRun,
+        source: fields
+      });
+      // Alerts are counted from stored rows after supersession has landed, so an amendment replaces
+      // its original rather than adding to it. The source reports which ticker/day pairs it touched.
+      if (result.state === "parsed") {
+        recordStoreAlerts(db, {
+          alertDays: result.alert_days ?? [],
+          at,
+          runId,
+          amends: result.amendment_of ?? null
+        });
+      }
+      return result;
+    });
     const outcome = stored.state === "needs_ocr"
       ? "needs_ocr"
       : stored.state === "rejected" ? "rejected" : "parsed";

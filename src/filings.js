@@ -10,7 +10,7 @@ import {
   recentSameDirectionSignals, restoreAccession, setInboxSupersededBy, setInboxTicker,
   supersedeAccession, updateSignalDerived, upsertActor, upsertActorRole, upsertInboxRow, upsertIssuerStub
 } from "./repo.js";
-import { recordWatchedAlert, refreshWatchedAlert } from "./alerts.js";
+import { refreshWatchedAlert } from "./alerts.js";
 import { transaction } from "./db.js";
 import { AIX2, ALERT_MIN_STRENGTH, LIVE_METHODOLOGY_VERSION } from "./config.js";
 import { etDate } from "./market-calendar.js";
@@ -195,7 +195,7 @@ function clusterTitle(title, kind) {
  * @param {object} [options] `parsed` lets the source dispatch its own parser once; `source` copies
  *        the declaring descriptor's trust properties onto the inbox and every signal.
  * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
- *           amendment_of:string|null}}
+ *           amendment_of:string|null, alert_days:{ticker:string, day:string}[]}}
  */
 export function storeFiling(db, filing, { parsed: supplied = null, source = null, actorKey = ownerActorId } = {}) {
   return transaction(db, () => {
@@ -295,23 +295,17 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
     const refreshedPeers = applyClusterAndCrowding(db, document.ticker, signals, leadRole);
     for (const signal of signals) ingestSignal(db, signal);
 
-    // Alert after supersession and after the rows exist: the count reads the stored index, so an
-    // amendment replaces its original instead of adding to it, and a rerun updates one row.
-    const amends = supersession?.original ?? null;
-    for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
-      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends, runId: filing.ingestRunId ?? null });
-    }
-    // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
-    for (const peer of refreshedPeers) {
-      if (peer.observed_at) {
-        recordWatchedAlert(db, {
-          ticker: document.ticker,
-          day: etDate(new Date(peer.observed_at)),
-          at: filing.fetchedAt,
-          runId: filing.ingestRunId ?? null
-        });
-      }
-    }
+    // The source reports the days its rows touched; the intake seam records the alerts after this
+    // transaction commits, so both sources share one alert path. Cluster rewriting raised an earlier
+    // filing's day, so that day is reported too.
+    const alertDays = new Map();
+    const noteDay = (row) => {
+      if (!row.observed_at) return;
+      const day = etDate(new Date(row.observed_at));
+      alertDays.set(`${document.ticker}|${day}`, { ticker: document.ticker, day });
+    };
+    for (const signal of signals) noteDay(signal);
+    for (const peer of refreshedPeers) noteDay(peer);
 
     setInboxTicker(db, accession, document.ticker, source?.id ?? null);
     return {
@@ -319,7 +313,8 @@ export function storeFiling(db, filing, { parsed: supplied = null, source = null
       rejection: null,
       warnings: parsed.warnings,
       row_keys: signals.map((s) => s.row_key),
-      amendment_of: supersession?.original ?? null
+      amendment_of: supersession?.original ?? null,
+      alert_days: [...alertDays.values()]
     };
   });
 }

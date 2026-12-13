@@ -6,8 +6,8 @@
 
 **Status:** ready-for-agent
 
-- [ ] A watched, fitting strength-4 trade alerts once per issuer per day.
-- [ ] A non-fit or unresolved trade does not alert.
-- [ ] A priced, fit signal opens 5- and 20-day cohorts.
-- [ ] Book eligibility requires fit, price and the AIX floor.
-- [ ] A rerun does not duplicate an alert or cohort.
+- [x] A watched, fitting strength-4 trade alerts once per issuer per day.
+- [x] A non-fit or unresolved trade does not alert.
+- [x] A priced, fit signal opens 5- and 20-day cohorts.
+- [x] Book eligibility requires fit, price and the AIX floor.
+- [x] A rerun does not duplicate an alert or cohort.

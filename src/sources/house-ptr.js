@@ -17,7 +17,7 @@ import { ensureFilerActor, matchMember } from "../identity.js";
 import { AIX2, HOUSE_BAND_TIERS } from "../config.js";
 import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
-  houseAmendmentCandidates, ingestSignal, restoreAccession, setInboxTicker,
+  houseAmendmentCandidates, ingestSignal, rawClose, restoreAccession, setInboxTicker,
   supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
@@ -314,6 +314,7 @@ export function store(db, record) {
     db.prepare("SELECT sector FROM issuers WHERE ticker = ?").get(ticker)?.sector ?? null;
 
   const rowKeys = [];
+  const alertDays = new Map();
   for (const row of rows) {
     const company = companyOf(row.asset) || row.ticker;
     const phrase = `${relationshipOf.get(row.relationship) ?? ""}${kindOf.get(row.direction) ?? "transaction"}`;
@@ -326,6 +327,9 @@ export function store(db, record) {
       notification_date: row.notification_date,
       observed_at: observedAt
     });
+    // The trade-date close is the honest entry; without one the row stays unpriced on purpose.
+    const close = rawClose(db, row.ticker, row.trade_date);
+    const entryClose = close != null && close > 0 ? close : null;
     const signal = {
       external_id: row.external_id,
       row_key: row.external_id,
@@ -358,7 +362,9 @@ export function store(db, record) {
       excerpt: row.raw_text.slice(0, 400),
       provenance_quality: provenance_floor,
       crowding: AIX2.crowdingBase,
-      price_at_disclosure: 0,
+      price_at_disclosure: entryClose ?? 0,
+      price_usd: entryClose,
+      price_fallback: entryClose == null ? 0 : 1,
       superseded_by: superseder,
       withdrawn_at: null,
       accession: String(item.external_id),
@@ -397,10 +403,18 @@ export function store(db, record) {
       });
       rowKeys.push(lateId);
     }
+    const day = etDate(new Date(observedAt));
+    alertDays.set(`${row.ticker}|${day}`, { ticker: row.ticker, day });
   }
 
   setInboxTicker(db, String(item.external_id), rows[0]?.ticker ?? null, id);
-  return { state: inboxState, rejection: null, row_keys: rowKeys, amendment_of: sup?.original ?? null };
+  return {
+    state: inboxState,
+    rejection: null,
+    row_keys: rowKeys,
+    amendment_of: sup?.original ?? null,
+    alert_days: [...alertDays.values()]
+  };
 }
 
 export function documentUrl(item) {
