@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { runDaily } from "../src/run-daily.js";
+import { form4Source } from "../src/sources/form4.js";
 
 const OPEN = new Date("2026-12-10T22:00:00Z"); // Thursday, 17:00 in New York
 const CVCO = "0000278166";
@@ -68,7 +69,7 @@ function liveDb({ universe = [[CVCO, "CVCO"]] } = {}) {
   return db;
 }
 
-const options = (transport, over = {}) => ({ transport, now: OPEN, rawDir: null, ...over });
+const options = (transport, over = {}) => ({ transport, sources: [form4Source], now: OPEN, rawDir: null, ...over });
 
 test("a submissions miss is recovered from the company index after submissions", async () => {
   const db = liveDb();
@@ -79,7 +80,7 @@ test("a submissions miss is recovered from the company index after submissions",
   });
   try {
     const report = await runDaily(db, options(transport));
-    assert.equal(report.status, "ok");
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
     assert.equal(report.signals_stored, 1);
     assert.equal(db.prepare("SELECT state FROM filings_inbox").get().state, "parsed");
     assert.deepEqual(transport.calls.map((call) => call.kind), ["submissions", "companyIndex", "accession"]);
@@ -102,7 +103,7 @@ test("the index is filtered to the universe and accessions already offered are n
   });
   try {
     const report = await runDaily(db, options(transport));
-    assert.equal(report.status, "ok");
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
     const fetched = transport.calls.filter((call) => call.kind === "accession").map((call) => call.accession);
     assert.deepEqual(fetched.sort(), [seen, indexed, other].sort(), "the submissions copy is not fetched twice and outside CIKs are skipped");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 3);
@@ -121,7 +122,7 @@ test("the JSON index is the fallback when the text index is absent", async () =>
   });
   try {
     const report = await runDaily(db, options(transport));
-    assert.equal(report.status, "ok");
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
     assert.equal(report.signals_stored, 1);
     assert.ok(transport.calls.some((call) => call.kind === "dailyIndexJson"));
   } finally {
@@ -142,3 +143,4 @@ test("a dry run lists an index candidate without writing", async () => {
     db.close();
   }
 });
+

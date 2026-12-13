@@ -1,4 +1,5 @@
-// Calibration backfill command. Twelve months of Form 4 history, live desk only, manual.
+// Calibration backfill command. Twelve months of Form 4 and House PTR history, live desk only,
+// manual.
 //
 //   pnpm backfill            walk the universe history and store calibration signals
 //   pnpm backfill:dry        walk the pages and print the count; store nothing
@@ -12,6 +13,7 @@ import { BACKFILL_MONTHS, DB_PATH, MODE, RAW_DIR } from "../src/config.js";
 import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
 import { calibrationReport } from "../src/calibration.js";
+import { createHouseTransport } from "../src/house.js";
 import { createYahooTransport } from "../src/prices.js";
 import { runBackfill } from "../src/run-backfill.js";
 import { createSecTransport } from "../src/sec.js";
@@ -23,12 +25,12 @@ const positive = (raw) => {
 
 function usage() {
   console.log("Usage: pnpm backfill [--dry-run] [--restart] [--report] [--months N] [--limit N]");
-  console.log("Twelve months of Form 4 history for calibration; writes no ledger pick or cohort.");
+  console.log("Twelve months of Form 4 and House PTR history for calibration; writes no ledger pick or cohort.");
   console.log("  --dry-run   count the filings inside the window and store nothing");
-  console.log("  --restart   clear per-issuer progress and walk completed names again");
+  console.log("  --restart   clear progress and walk completed names and pages again");
   console.log("  --report    print role-prior evidence from stored calibration rows, no network");
   console.log("  --months N  window width in months (default 12)");
-  console.log("  --limit N   only the first N universe names");
+  console.log("  --limit N   only the first N universe names or House subjects");
 }
 
 function printReport(report) {
@@ -100,7 +102,7 @@ try {
       process.exit(2);
     }
     const report = await runBackfill(db, {
-      transport: { ...createSecTransport(), ...createYahooTransport() },
+      transport: { ...createSecTransport(), ...createYahooTransport(), ...createHouseTransport() },
       dryRun: options["dry-run"],
       restart: options.restart,
       months,

@@ -327,6 +327,39 @@ export async function priceLedgerDay(db, { transport, day, now = new Date(), for
   return report;
 }
 
+/**
+ * Fill a live row's entry price from a cached trade-date close. The store may run before the price
+ * stage has fetched the history; this pass runs after it, never invents a close and leaves a row
+ * without a bar unpriced. Calibration rows are excluded: the backfill owns their historical bars,
+ * and a later nightly must not quietly re-price evidence the calibration run called unpriced.
+ * Returns the rows it priced so their alert days can be replayed.
+ */
+export function priceSignalsFromCache(db, { ticker = null } = {}) {
+  const where = ticker ? "AND s.ticker = ?" : "";
+  const rows = db.prepare(`
+    SELECT s.id, s.ticker, s.observed_at, COALESCE(s.informed_at, substr(s.observed_at, 1, 10)) AS price_day
+    FROM signals s
+    WHERE s.source = 'live' AND s.price_usd IS NULL AND COALESCE(s.calibration, 0) = 0 ${where}`)
+    .all(...(ticker ? [String(ticker).toUpperCase()] : []));
+  const priced = [];
+  for (const row of rows) {
+    const close = rawClose(db, row.ticker, String(row.price_day ?? "").slice(0, 10));
+    if (close == null || !(close > 0)) continue;
+    db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
+      WHERE id = ? AND price_usd IS NULL`).run(close, close, row.id);
+    // The expectation is keyed ticker/day and can be shared: a calibration row already unpriced on
+    // that day keeps it visible even after this forward row is filled.
+    const day = String(row.price_day ?? "").slice(0, 10);
+    const stillUnpriced = db.prepare(`
+      SELECT COUNT(*) AS n FROM signals
+      WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
+        AND (price_usd IS NULL OR price_usd <= 0)`).get(String(row.ticker).toUpperCase(), day).n;
+    if (!stillUnpriced) clearUnpricedDay(db, row.ticker, day);
+    priced.push(row);
+  }
+  return priced;
+}
+
 /* --------------------------------------------------- ledger values and returns */
 /** Share count on `to`, adjusted for splits strictly after `from`. */
 export function splitAdjustedShares(db, { ticker, shares, from, to }) {

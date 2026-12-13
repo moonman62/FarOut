@@ -1,4 +1,4 @@
-import { actorsWithEvidence, dataMeta, issuerSignalGroups, isWatched, topSignalTitle } from "../repo.js";
+import { allActorsWithEvidence, dataMeta, issuerSignalGroups, isWatched, topSignalTitle } from "../repo.js";
 import { rankIssuers } from "../scoring.js";
 import { sendJson, intParam, parseQuery } from "../http.js";
 
@@ -6,8 +6,8 @@ export function register(router) {
   router.get("/api/v1/opportunities", ({ db, res, url }) => {
     const data = dataMeta(db);
     const q = parseQuery(url);
-    const actors = actorsWithEvidence(db, { limit: 100 });
-    // One version per response: rows from a live database score under aix-2, demo rows under aix-1,
+    const actors = allActorsWithEvidence(db);
+    // One version per response: rows from a live database score under aix-3, demo rows under aix-1,
     // and the two are never compared in one ranking.
     const now = new Date();
     let ranked = rankIssuers(issuerSignalGroups(db, { today: now.toISOString().slice(0, 10) }), actors, now, { version: data.methodology_version });

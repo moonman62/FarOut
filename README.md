@@ -1,14 +1,15 @@
-﻿# FarOut
+# FarOut
 
-**The asymmetry desk.** A local information platform that ranks US equities by *who knew what before the market did* â€” not by chart patterns.
+**The asymmetry desk.** A local information platform that ranks US equities by *who knew what before the market did* — not by chart patterns.
 
 Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
 
-> v0.2 live mode: a nightly, polite EDGAR Form 4 ingest on a committed ~500-name universe, scored by AIX-2 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
+> v0.2 live mode: a nightly, polite EDGAR Form 4 and House Clerk PTR ingest on a committed ~500-name universe, scored by AIX-3 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
 
 ## Quick start
 
-Requires Node â‰¥ 22.5 (built-in `node:sqlite`), no install step and no cloud account.
+Requires Node â‰¥ 22.5 (built-in `node:sqlite`) and `pnpm install` for the one pinned dependency
+(`pdfjs-dist`, isolated behind `src/document-text.js`). No cloud account.
 
 ```bash
 pnpm start          # live desk (data/live.db), http://127.0.0.1:8787
@@ -47,16 +48,20 @@ Then run the nightly pass by hand, or dry-run it first:
 
 ```bash
 pnpm ingest:dry     # list what would be fetched; writes nothing (no prices, no ledger)
-pnpm ingest         # fetch, parse and store new Form 4s for the active universe + watchlist
+pnpm ingest         # fetch, parse and store new Form 4s and House PTRs for the active universe + watchlist
 ```
+
+The House source is the first non-EDGAR adapter: the source contract and its access policy are in
+`docs/SOURCES.md`. House discovery is one index request per run, PDFs are paced at 1 req/s and
+encrypted/scanned reports fail typed in the inbox rather than silently.
 
 Before go-live, calibrate role priors and half-lives against twelve months of history. The backfill
 is calibration only: it creates no ledger pick or cohort.
 
 ```bash
-pnpm backfill:dry     # count the history pages it would walk; stores nothing
+pnpm backfill:dry     # count the history years/pages it would walk; stores nothing
 pnpm backfill         # store calibration rows, resumable at the unfinished page
-pnpm backfill:report  # read role evidence and the survivorship/amendment biases, no network
+pnpm backfill:report  # read role evidence and every recorded bias, no network
 ```
 
 See `docs/live/backfill.md` for the procedure and the biases, and `GET /api/v1/calibration` for the
@@ -83,14 +88,14 @@ Live desk after the first full 515-name ingest (2026-12-10):
 
 ## What is here
 
-- **Opportunities** â€” AIX-ranked issuers, filtered by lens, tier and direction.
-- **Issuer dossier** â€” document layout, score components, evidence with margin sources, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
-- **Signals** â€” the raw sourced feed.
-- **Actors** â€” insider/fund/politician reliability leaderboard.
-- **Watchlist and alerts** â€” local tracking; new high-strength signals raise alerts.
-- **Methodology** â€” the entire formula, half-lives and known limits.
-- **Agent API** â€” same contract as the UI, OpenAPI schema, `llms.txt`, per-issuer briefs.
-- **Day and night** â€” day by default, a persisted toggle, no flash of wrong theme.
+- **Opportunities** — AIX-ranked issuers, filtered by lens, tier and direction.
+- **Issuer dossier** — document layout, score components, evidence with margin sources, counter-signals, price drift, desk notes, and a copyable agent brief with explicit unknowns.
+- **Signals** — the raw sourced feed.
+- **Actors** — insider/fund/politician reliability leaderboard.
+- **Watchlist and alerts** — local tracking; new high-strength signals raise alerts.
+- **Methodology** — the entire formula, half-lives and known limits.
+- **Agent API** — same contract as the UI, OpenAPI schema, `llms.txt`, per-issuer briefs.
+- **Day and night** — day by default, a persisted toggle, no flash of wrong theme.
 
 ## Why asymmetry
 
@@ -106,7 +111,7 @@ Read `docs/VISION.md` for the argument and `docs/SCORING.md` for the model.
 
 ## The score
 
-AIX (0â€“100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-2` on the live desk (strength and crowding derived from the filing), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
+AIX (0–100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-3` on the live desk (strength and crowding derived from the filing, and congressional strength from the reported amount band plus committee fit), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
 
 ## API in one screen
 
@@ -132,14 +137,16 @@ scripts/universe.js committed universe -> CIK refresh, dry-run capable
 scripts/backfill.js twelve-month calibration backfill, dry-run and report capable
 scripts/smoke.js end-to-end check
 test/           node:test suites
-docs/           vision, glossary, scoring, data contract, ADRs
+docs/           vision, glossary, scoring, data contract, source contract, ADRs
 ```
 
-No runtime dependencies. See `docs/ARCHITECTURE.md` and the ADRs.
+One pinned runtime dependency: `pdfjs-dist`, imported only by `src/document-text.js` so it can be
+swapped for Poppler later. Everything else is Node built-ins. See `docs/ARCHITECTURE.md`,
+`docs/SOURCES.md` and the ADRs (ADR-0009 supersedes ADR-0001's zero-dependency clause).
 
 ## Limits
 
-No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/DATA.md`.
+No execution, no intraday ticks, no learned ranker. v0.2 is live mode on a bounded ~500-name universe fed by EDGAR Form 4 and House Clerk PTRs; the demo desk is a synthetic 26-issuer fixture set kept for reference. Scores compare only within a universe, and crowding is authored only on the demo desk. Adapter contract and honesty rules are in `docs/SOURCES.md` and `docs/DATA.md`.
 
 ## License
 

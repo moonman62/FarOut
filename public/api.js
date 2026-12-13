@@ -52,6 +52,15 @@ export const api = {
   addNote: (payload) => request("/api/v1/notes", { method: "POST", body: payload }),
   deleteNote: (id) => request(`/api/v1/notes/${id}`, { method: "DELETE" }),
   filings: (q = {}) => request(`/api/v1/filings?${new URLSearchParams(clean(q))}`),
+  filingsQueue: (q = {}) => request(`/api/v1/filings/queue?${new URLSearchParams(clean(q))}`),
+  resolveQueueRow: (id, bioguideId) => request(`/api/v1/filings/queue/${id}/resolve`, {
+    method: "POST", body: { bioguide_id: bioguideId }
+  }),
+  resolveActor: (id, bioguideId) => request(`/api/v1/actors/${encodeURIComponent(id)}/resolve`, {
+    method: "POST", body: { bioguide_id: bioguideId }
+  }),
+  members: (q = {}) => request(`/api/v1/members?${new URLSearchParams(clean(q))}`),
+  refreshMembers: () => request("/api/v1/members/refresh", { method: "POST" }),
   ledger: () => request("/api/v1/ledger"),
   ledgerBooks: (q = {}) => request(`/api/v1/ledger/books?${new URLSearchParams(clean(q))}`),
   ledgerCohorts: (q = {}) => request(`/api/v1/ledger/cohorts?${new URLSearchParams(clean(q))}`),

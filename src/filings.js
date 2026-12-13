@@ -1,7 +1,7 @@
 // Filing inbox and store. Every fetched accession is recorded exactly once with its parse state;
 // a parse failure is a typed rejection, never a crash. Signals are written through repo.ingestSignal
-// so a rerun is idempotent. Ticket 04 calls storeFiling from discovery; ticket 05 extends it with
-// amendment supersession and 403/404 deletion tolerance.
+// so a rerun is idempotent. The intake seam calls storeFiling with the raw path and content hash;
+// a 403/404 on re-fetch is recorded through recordDeletedFiling.
 
 import { ownerActorId, parseForm4 } from "./form4.js";
 import {
@@ -10,10 +10,11 @@ import {
   recentSameDirectionSignals, restoreAccession, setInboxSupersededBy, setInboxTicker,
   supersedeAccession, updateSignalDerived, upsertActor, upsertActorRole, upsertInboxRow, upsertIssuerStub
 } from "./repo.js";
-import { recordWatchedAlert, refreshWatchedAlert } from "./alerts.js";
+import { refreshWatchedAlert } from "./alerts.js";
 import { transaction } from "./db.js";
 import { AIX2, ALERT_MIN_STRENGTH, LIVE_METHODOLOGY_VERSION } from "./config.js";
 import { etDate } from "./market-calendar.js";
+import { sourceFields } from "./sources/contract.js";
 import { deriveStrength, directionSign, entryPrice, inferCrowding, isPriced, kindParams } from "./scoring.js";
 
 const padCik = (cik) => String(cik ?? "").replace(/\D/g, "").padStart(10, "0").slice(-10);
@@ -30,8 +31,8 @@ function ensureIssuer(db, issuer) {
 }
 
 /** One actor per reporting-owner CIK; role and issuer stay on the signal and the role table. */
-function ensureActor(db, owner, issuerCik, issuerName, at) {
-  const id = ownerActorId(owner);
+function ensureActor(db, owner, issuerCik, issuerName, at, actorKey = ownerActorId) {
+  const id = actorKey(owner);
   upsertActor(db, { id, name: owner.name, role: owner.role, org: issuerName });
   if (owner.cik) {
     upsertActorRole(db, { actorCik: owner.cik, issuerCik: padCik(issuerCik), role: owner.role, at });
@@ -40,16 +41,17 @@ function ensureActor(db, owner, issuerCik, issuerName, at) {
 }
 
 /** Every owner is retained; the parser links only the first (lead) owner to its signal. */
-function ensureActors(db, owners, issuerCik, issuerName, at) {
-  for (const owner of owners) ensureActor(db, owner, issuerCik, issuerName, at);
+function ensureActors(db, owners, issuerCik, issuerName, at, actorKey = ownerActorId) {
+  for (const owner of owners) ensureActor(db, owner, issuerCik, issuerName, at, actorKey);
 }
 
 function upsertInbox(db, filing, state, extra = {}) {
   upsertInboxRow(db, {
     ...filing,
     accession: filing.accession.trim(),
-    cik: padCik(filing.cik),
-    sourceUrl: extra.sourceUrl ?? filing.sourceUrl ?? directoryUrl(filing.cik, filing.accession)
+    cik: filing.cik ? padCik(filing.cik) : null,
+    subject: filing.subject ?? filing.cik ?? null,
+    sourceUrl: extra.sourceUrl ?? filing.sourceUrl ?? (filing.cik ? directoryUrl(filing.cik, filing.accession) : null)
   }, state, extra);
 }
 
@@ -65,7 +67,7 @@ const rowSignature = (row) => `${row.table}|${row.kind}|${row.informed_at}|${row
  *
  * @returns {{original:string|null, restated:number, withdrawn:number, superseder:string|null}|null}
  */
-function applyAmendment(db, { accession, document, signals, filedAt, at }) {
+function applyAmendment(db, { accession, document, signals, filedAt, at, sourceId = null }) {
   const owners = new Set(document.owners.map((owner) => owner.cik).filter(Boolean));
   const candidates = amendmentCandidates(db, {
     cik: padCik(document.issuerCik),
@@ -99,14 +101,15 @@ function applyAmendment(db, { accession, document, signals, filedAt, at }) {
     withdrawn += candidateRows.length - matched;
     original ??= candidate.accession;
     if (candidate.accession === winner.accession) {
-      restoreAccession(db, candidate.accession);
+      restoreAccession(db, candidate.accession, sourceId);
       continue;
     }
     supersedeAccession(db, {
       accession: candidate.accession,
       supersededBy: winner.accession,
       note: `Superseded by ${winner.accession}: ${matched} row(s) restated, ${candidateRows.length - matched} withdrawn.`,
-      at
+      at,
+      sourceId
     });
   }
 
@@ -188,18 +191,20 @@ function clusterTitle(title, kind) {
  *
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {{accession:string, cik:string, ticker?:string, formType?:string, filedAt?:string,
- *          fetchedAt:string, rawXml:string|null, rawPath?:string, sourceUrl?:string,
+ *          fetchedAt:string, rawXml:string|null, rawPath?:string, rawSha256?:string, sourceUrl?:string,
  *          rawDocumentName?:string, ingestRunId?:number|null}} filing
+ * @param {object} [options] `parsed` lets the source dispatch its own parser once; `source` copies
+ *        the declaring descriptor's trust properties onto the inbox and every signal.
  * @returns {{state:string, rejection:object|null, warnings:object[], row_keys:string[],
- *           amendment_of:string|null}}
+ *           amendment_of:string|null, alert_days:{ticker:string, day:string}[]}}
  */
-export function storeFiling(db, filing) {
+export function storeFiling(db, filing, { parsed: supplied = null, source = null, actorKey = ownerActorId } = {}) {
   return transaction(db, () => {
     const accession = String(filing.accession ?? "").trim();
     if (!accession) throw new Error("storeFiling needs an accession.");
     if (!filing.fetchedAt) throw new Error("storeFiling needs a fetchedAt timestamp.");
 
-    const parsed = parseForm4(filing.rawXml, {
+    const parsed = supplied ?? parseForm4(filing.rawXml, {
       accession,
       acceptanceAt: filing.filedAt,
       issuerCik: filing.cik,
@@ -209,12 +214,18 @@ export function storeFiling(db, filing) {
       rawDocumentName: filing.rawDocumentName
     });
 
-    const base = { ...filing, accession };
+    const base = {
+      ...filing,
+      accession,
+      sourceId: source?.id ?? null,
+      provenanceFloor: source?.provenance_floor ?? null
+    };
     const existing = inboxRow(db, accession);
     // A 4/A replaces the rows it restates; the original and any earlier amendment stay as history.
     const supersession = parsed.ok && parsed.filing.documentType === "4/A"
       ? applyAmendment(db, {
-        accession, document: parsed.filing, signals: parsed.signals, filedAt: filing.filedAt, at: filing.fetchedAt
+        accession, document: parsed.filing, signals: parsed.signals, filedAt: filing.filedAt,
+        at: filing.fetchedAt, sourceId: source?.id ?? null
       })
       : null;
     const superseder = supersession?.superseder ?? existing?.superseded_by ?? null;
@@ -233,7 +244,7 @@ export function storeFiling(db, filing) {
       periodOfReport: parsed.ok ? parsed.filing.periodOfReport : null,
       originalSubmissionDate: parsed.ok ? parsed.filing.dateOfOriginalSubmission : null
     });
-    if (parsed.ok && superseder) setInboxSupersededBy(db, accession, superseder);
+    if (parsed.ok && superseder) setInboxSupersededBy(db, accession, superseder, source?.id ?? null);
 
     if (!parsed.ok) {
       return { state: "rejected", rejection: parsed.rejection, warnings: [], row_keys: [], amendment_of: null };
@@ -246,17 +257,24 @@ export function storeFiling(db, filing) {
       signal.ingest_run_id = filing.ingestRunId ?? null;
       signal.calibration = filing.calibration ? 1 : 0;
       signal.calibration_run = filing.calibrationRun ?? null;
+      // The source's declared contract, never a source-id branch downstream. `sourceFields` is the
+      // one copy list, so a new descriptor field cannot be dropped by a store's hand-written shape.
+      if (source) {
+        Object.assign(signal, sourceFields(source));
+        signal.lens = source.lens;
+        signal.provenance_quality = Math.max(Number(signal.provenance_quality) || 0, source.provenance_floor);
+      }
       // The lead owner's role at filing time, so calibration keeps the role the filing carried
       // even after the actor is seen later in another role.
       signal.actor_role = document.owners[0].role;
     }
     ensureIssuer(db, { ticker: document.ticker, name: document.issuerName, cik: document.issuerCik });
-    ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt);
+    ensureActors(db, document.owners, document.issuerCik, document.issuerName, filing.fetchedAt, actorKey);
 
     const leadRole = document.owners[0].role;
     for (const signal of signals) {
       // parseForm4's serialized owner ids match ensureActor's ids; only the lead is linked.
-      signal.actor_id = ownerActorId(document.owners[0]);
+      signal.actor_id = actorKey(document.owners[0]);
       // A P/S row may omit its reported price. Use the transaction day's cached raw close and
       // leave the fallback flag set rather than inventing a value when the bar is absent.
       if (signal.price_usd == null && signal.shares != null) {
@@ -274,31 +292,26 @@ export function storeFiling(db, filing) {
     const refreshedPeers = applyClusterAndCrowding(db, document.ticker, signals, leadRole);
     for (const signal of signals) ingestSignal(db, signal);
 
-    // Alert after supersession and after the rows exist: the count reads the stored index, so an
-    // amendment replaces its original instead of adding to it, and a rerun updates one row.
-    const amends = supersession?.original ?? null;
-    for (const day of new Set(signals.map((signal) => signal.observed_at && etDate(new Date(signal.observed_at))).filter(Boolean))) {
-      recordWatchedAlert(db, { ticker: document.ticker, day, at: filing.fetchedAt, amends, runId: filing.ingestRunId ?? null });
-    }
-    // Cluster rewriting raised an earlier filing's day; that day is newly high-strength too.
-    for (const peer of refreshedPeers) {
-      if (peer.observed_at) {
-        recordWatchedAlert(db, {
-          ticker: document.ticker,
-          day: etDate(new Date(peer.observed_at)),
-          at: filing.fetchedAt,
-          runId: filing.ingestRunId ?? null
-        });
-      }
-    }
+    // The source reports the days its rows touched; the intake seam records the alerts after this
+    // transaction commits, so both sources share one alert path. Cluster rewriting raised an earlier
+    // filing's day, so that day is reported too.
+    const alertDays = new Map();
+    const noteDay = (row) => {
+      if (!row.observed_at) return;
+      const day = etDate(new Date(row.observed_at));
+      alertDays.set(`${document.ticker}|${day}`, { ticker: document.ticker, day });
+    };
+    for (const signal of signals) noteDay(signal);
+    for (const peer of refreshedPeers) noteDay(peer);
 
-    setInboxTicker(db, accession, document.ticker);
+    setInboxTicker(db, accession, document.ticker, source?.id ?? null);
     return {
       state: "parsed",
       rejection: null,
       warnings: parsed.warnings,
       row_keys: signals.map((s) => s.row_key),
-      amendment_of: supersession?.original ?? null
+      amendment_of: supersession?.original ?? null,
+      alert_days: [...alertDays.values()]
     };
   });
 }
@@ -307,17 +320,22 @@ export function storeFiling(db, filing) {
  * A previously accepted accession now answers 403/404. Keep the inbox evidence, date the deletion
  * and withdraw the accession's rows from the index; a run never fails on this.
  */
-export function recordDeletedFiling(db, { accession, cik, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null }) {
+export function recordDeletedFiling(db, {
+  accession, cik = null, subject = null, ticker, formType, filedAt, fetchedAt, status, ingestRunId = null,
+  sourceId = "sec-form4", provenanceFloor = null
+}) {
   return transaction(db, () => {
     const trimmed = String(accession ?? "").trim();
     if (!trimmed) throw new Error("recordDeletedFiling needs an accession.");
     if (!fetchedAt) throw new Error("recordDeletedFiling needs a fetchedAt timestamp.");
     const note = `HTTP ${status} on re-fetch (tolerated post-acceptance deletion).`;
-    upsertInbox(db, { accession: trimmed, cik, ticker, formType, filedAt, fetchedAt }, "deleted", {
+    upsertInbox(db, {
+      accession: trimmed, cik, subject, ticker, formType, filedAt, fetchedAt, sourceId, provenanceFloor
+    }, "deleted", {
       note,
       deletedAt: fetchedAt
     });
-    const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt });
+    const withdrawn = markAccessionDeleted(db, { accession: trimmed, note, at: fetchedAt, sourceId });
     // No new alert for a deletion; an alert already standing for that day is recounted so the
     // withdrawn rows leave its body too.
     for (const pair of accessionAlertDays(db, trimmed)) {
@@ -345,7 +363,7 @@ function mapInbox(row) {
     original_submission_date: row.original_submission_date ?? null,
     superseded_by: row.superseded_by,
     deleted_at: row.deleted_at ?? null,
-    provenance_url: row.document_url ?? directoryUrl(row.cik, row.accession)
+    provenance_url: row.document_url ?? (row.cik ? directoryUrl(row.cik, row.accession) : null)
   };
 }
 

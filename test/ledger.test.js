@@ -9,6 +9,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { runDaily } from "../src/run-daily.js";
 import { runLedgerDay, ledgerMetrics } from "../src/ledger-run.js";
+import { form4Source } from "../src/sources/form4.js";
 import { createApp } from "../src/server.js";
 import { currentKey, loadOrCreateKey } from "../src/auth.js";
 import { addTradingDays, nextTradingDay } from "../src/market-calendar.js";
@@ -92,7 +93,7 @@ function fakeSec() {
   };
 }
 
-const base = (prices, now) => ({ transport: fakeSec(), prices, now, rawDir: null });
+const base = (prices, now) => ({ transport: fakeSec(), sources: [form4Source], prices, now, rawDir: null });
 
 async function serve(db) {
   const server = createApp({ db });
@@ -215,8 +216,8 @@ test("books take the top ten at the floor, equal weight, without compounding", a
     for (let i = 0; i < 11; i++) {
       const ticker = `T${String(i).padStart(2, "0")}`;
       db.prepare(`INSERT INTO daily_ranks(d, ticker, aix, tier, direction, components_json, rank,
-        methodology_version, created_at) VALUES(?,?,?,?,?,?,?,'aix-2',?)`)
-        .run(DAY, ticker, 90 - i, "critical", "bullish", JSON.stringify({ priced: true }), i + 1, NOW.toISOString());
+        methodology_version, created_at) VALUES(?,?,?,?,?,?,?,'aix-3',?)`)
+        .run(DAY, ticker, 90 - i, "critical", "bullish", JSON.stringify({ priced: true, book_eligible: true }), i + 1, NOW.toISOString());
     }
     db.prepare(`UPDATE daily_ranks SET aix = 57 WHERE ticker = 'T10'`).run();
 
@@ -236,10 +237,10 @@ test("a name whose components are unpriced never enters a book", async () => {
   const db = liveDb();
   try {
     db.prepare("INSERT INTO ledger_days(d, created_at, rules_version) VALUES(?,?,'ledger-1')").run(DAY, NOW.toISOString());
-    for (const [ticker, priced] of [["AAA", true], ["BBB", false]]) {
+    for (const [ticker, bookEligible] of [["AAA", true], ["BBB", false]]) {
       db.prepare(`INSERT INTO daily_ranks(d, ticker, aix, tier, direction, components_json, rank,
-        methodology_version, created_at) VALUES(?,?,95,'critical','bullish',?,1,'aix-2',?)`)
-        .run(DAY, ticker, JSON.stringify({ priced }), NOW.toISOString());
+        methodology_version, created_at) VALUES(?,?,95,'critical','bullish',?,1,'aix-3',?)`)
+        .run(DAY, ticker, JSON.stringify({ priced: bookEligible, book_eligible: bookEligible }), NOW.toISOString());
     }
     await runLedgerDay(db, { day: DAY, now: NOW });
     assert.deepEqual(db.prepare("SELECT DISTINCT ticker FROM paper_positions").all().map((row) => row.ticker), ["AAA"]);

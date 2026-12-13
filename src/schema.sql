@@ -40,12 +40,21 @@ CREATE TABLE IF NOT EXISTS actors (
   alpha REAL NOT NULL CHECK (alpha BETWEEN 0 AND 1),
   hit_rate REAL NOT NULL CHECK (hit_rate BETWEEN 0 AND 1),
   sample_size INTEGER NOT NULL,
-  bio TEXT NOT NULL
+  bio TEXT NOT NULL,
+  -- Ticket 05 identity: a filer that did not resolve exactly stays `unresolved` in the queue and
+  -- out of AIX. The member fields are the official-list answer once a human promotes the actor.
+  status TEXT NOT NULL DEFAULT 'resolved' CHECK (status IN ('resolved','unresolved')),
+  chamber TEXT,
+  state TEXT,
+  district TEXT,
+  bioguide_id TEXT,
+  queue_reason TEXT,
+  resolved_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS signals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  external_id TEXT NOT NULL UNIQUE,
+  external_id TEXT NOT NULL,
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
   actor_id TEXT REFERENCES actors(id),
   lens TEXT NOT NULL CHECK (lens IN ('insiders','disclosures','positioning')),
@@ -59,6 +68,13 @@ CREATE TABLE IF NOT EXISTS signals (
   source_kind TEXT NOT NULL,
   source_ref TEXT NOT NULL,
   source_url TEXT NOT NULL,
+  -- The declaring source and its trust contract, copied onto every row so scoring reads the row.
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  provenance_floor REAL,
+  reliability_discount REAL,
+  eligibility_rule TEXT,
+  expected_move REAL,
+  lag_kind TEXT,
   excerpt TEXT NOT NULL,
   provenance_quality REAL NOT NULL CHECK (provenance_quality BETWEEN 0 AND 1),
   crowding REAL NOT NULL CHECK (crowding BETWEEN 0 AND 1),
@@ -74,6 +90,22 @@ CREATE TABLE IF NOT EXISTS signals (
   accession TEXT,
   "table" TEXT,
   row_index INTEGER,
+  -- House PTR row evidence: the printed asset, owner relationship, reported band and the committee
+  -- placeholder until the congressional scorer lands.
+  asset TEXT,
+  relationship TEXT,
+  committee_fit INTEGER NOT NULL DEFAULT 0 CHECK (committee_fit IN (0,1)),
+  amount_low REAL,
+  amount_high REAL,
+  -- The source descriptor's scoring shape, copied on so scoring reads the row and never a source
+  -- id: the strength model, its band ceiling/base/edges and the owner-relationship discount.
+  strength_model TEXT,
+  band_cap INTEGER,
+  band_unknown INTEGER,
+  band_tiers_json TEXT,
+  relationship_discount REAL,
+  half_life_days REAL,
+  notification_date TEXT,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,
   timeliness TEXT,
@@ -149,35 +181,114 @@ CREATE TABLE IF NOT EXISTS ingest_runs (
 );
 CREATE INDEX IF NOT EXISTS idx_ingest_runs_started ON ingest_runs(started_at DESC);
 
+-- One cursor per source and subject. `subject` is stored in `cik`: a reporting CIK for EDGAR, and
+-- any stable source key elsewhere, so a source without a CIK still has a cursor of its own.
 CREATE TABLE IF NOT EXISTS ingest_cursors (
-  cik TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  cik TEXT NOT NULL,
   last_accession TEXT,
   last_acceptance_at TEXT,
   updated_at TEXT NOT NULL,
-  tolerated_deletion_at TEXT
+  tolerated_deletion_at TEXT,
+  PRIMARY KEY (source_id, cik)
 );
 
+-- One stored document per source and accession. `cik` is nullable because a source need not have
+-- one; the source's own cursor `subject` (a CIK, a year, a ticker) is stored instead so retry and
+-- deletion stay source-agnostic.
 CREATE TABLE IF NOT EXISTS filings_inbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  accession TEXT NOT NULL UNIQUE,
-  cik TEXT NOT NULL,
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  accession TEXT NOT NULL,
+  cik TEXT,
+  subject TEXT,
   ticker TEXT,
   form_type TEXT NOT NULL,
   filed_at TEXT,
   fetched_at TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','rejected','superseded','deleted')),
+  state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','needs_ocr','rejected','superseded','deleted')),
+  provenance_floor REAL,
   reject_reason TEXT,
   note TEXT,
   raw_path TEXT,
+  raw_sha256 TEXT,
   document_url TEXT,
   period_of_report TEXT,
   original_submission_date TEXT,
   superseded_by TEXT,
   amendment_of TEXT,
   deleted_at TEXT,
-  raw_pruned_at TEXT
+  raw_pruned_at TEXT,
+  UNIQUE (source_id, accession)
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_state ON filings_inbox(state, fetched_at DESC);
+
+-- The current House membership universe, from the official MemberData.xml. Discovery needs it to
+-- keep an index row only for someone who is actually a member; identity resolution and committees
+-- are later tickets. `state_district` is the Clerk's `CA11` form, `00` at large.
+CREATE TABLE IF NOT EXISTS members (
+  bioguide_id TEXT PRIMARY KEY,
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  suffix TEXT,
+  state TEXT NOT NULL,
+  district TEXT NOT NULL,
+  state_district TEXT NOT NULL,
+  chamber TEXT NOT NULL DEFAULT 'House',
+  party TEXT,
+  -- The official committee assignments as parsed JSON, kept beside the normalized table below.
+  committees TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_members_state_district ON members(last_name, state_district);
+
+-- Official committee names, from the list's parallel `<committees>` block.
+CREATE TABLE IF NOT EXISTS committees (
+  comcode TEXT PRIMARY KEY,
+  name TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- One official assignment per member and committee. A refresh replaces both tables together.
+CREATE TABLE IF NOT EXISTS member_committees (
+  bioguide_id TEXT NOT NULL REFERENCES members(bioguide_id) ON DELETE CASCADE,
+  comcode TEXT NOT NULL,
+  rank INTEGER,
+  subcommittee_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (bioguide_id, comcode)
+);
+CREATE INDEX IF NOT EXISTS idx_member_committees_comcode ON member_committees(comcode);
+
+-- A filer the official list could not resolve exactly. The row is the inbox's review queue: it
+-- names the source document, the printed filer and, for an ambiguity, every official candidate.
+CREATE TABLE IF NOT EXISTS identity_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  accession TEXT NOT NULL,
+  actor_id TEXT NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL CHECK (reason IN ('unmatched','ambiguous','missing_filer')),
+  identity_key TEXT,
+  filer_json TEXT NOT NULL DEFAULT '{}',
+  candidates_json TEXT NOT NULL DEFAULT '[]',
+  note TEXT,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','resolved')),
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolved_bioguide_id TEXT,
+  UNIQUE (source_id, accession)
+);
+CREATE INDEX IF NOT EXISTS idx_identity_queue_state ON identity_queue(state, created_at DESC);
+
+-- A manual resolution survives later evidence: the filer's stable key now maps to the member actor,
+-- so a rerun of a still-unmatched index row resolves instead of opening a fresh placeholder.
+CREATE TABLE IF NOT EXISTS identity_aliases (
+  identity_key TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+  bioguide_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS price_bars (
   ticker TEXT NOT NULL,
@@ -407,7 +518,8 @@ CREATE TABLE IF NOT EXISTS backfill_runs (
 CREATE INDEX IF NOT EXISTS idx_backfill_runs_started ON backfill_runs(started_at DESC);
 
 CREATE TABLE IF NOT EXISTS backfill_progress (
-  cik TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL DEFAULT 'sec-form4',
+  cik TEXT NOT NULL,
   pages_done INTEGER NOT NULL DEFAULT 0,
   filings_seen INTEGER NOT NULL DEFAULT 0,
   filings_fetched INTEGER NOT NULL DEFAULT 0,
@@ -416,7 +528,8 @@ CREATE TABLE IF NOT EXISTS backfill_progress (
   deletions INTEGER NOT NULL DEFAULT 0,
   started_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  finished_at TEXT
+  finished_at TEXT,
+  PRIMARY KEY (source_id, cik)
 );
 
 -- Per-role empirical evidence from backfilled signals, inspectable before go-live. This is not a

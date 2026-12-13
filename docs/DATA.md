@@ -47,6 +47,8 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 
 ## Adapter interface
 
+The normative source contract is `docs/SOURCES.md`: descriptor fields, `discover`/`fetch`/`parse`/`store`, typed rejections, the store's `alert_days` result and the House access policy. The older one-line adapter shape below still describes the signal fields a parser must produce.
+
 ```js
 export const id = "sec-form4";
 export const lens = "insiders";
@@ -100,39 +102,59 @@ The transport is `src/sec.js`. It declares `User-Agent: FarOut/0.2 (personal des
 
 A persistent 403/429 ends the discovery pass as a `failed`, `throttled` run and arms a 15-minute cooldown that later scheduled runs obey without a network call. `pnpm ingest:resume` clears the cooldown and resumes from the cursors; `GET /api/v1/ingest/status` reports `throttled`, `throttle_until` and `resume_command`. A throttle never runs the price or ledger stages early, but those stages still complete for the night so a throttle cannot cost the day's snapshot.
 
-Every fetched accession is stored in `filings_inbox` exactly once and its signal rows are keyed by `(accession, table, row_index)`, so a rerun never duplicates. The cursor advances only after the filing is stored or rejected. A transport failure stops that issuer and leaves its cursor alone. Raw XML is written under `data/raw/<accession>.xml` (retained 90 days per ADR-0005) and its path is recorded on the signal and inbox row. A document still cited by an open pick or cohort is never pruned; a pruned row keeps `raw_path`, gains `raw_pruned_at`, and its SEC `source_url` still resolves. A rejected row is retried with `pnpm filings:retry <accession>`, which re-opens it and rewinds the issuer cursor inside the seven-day window.
+Every fetched document is stored in `filings_inbox` exactly once per **source and accession** (a source without a CIK keeps a null `cik` and its own cursor `subject`) and its signal rows are keyed by `(accession, table, row_index)`, so a rerun never duplicates. The cursor advances only after the filing is stored or rejected. A transport failure stops that issuer and leaves its cursor alone. Raw documents are written under `data/raw/<source>-<accession>.<ext>` (retained 90 days per ADR-0005) and its path is recorded on the signal and inbox row. A document still cited by an open pick or cohort is never pruned; a pruned row keeps `raw_path`, gains `raw_pruned_at`, and its SEC `source_url` still resolves. A rejected row is retried with `pnpm filings:retry <accession>`, which re-opens it and rewinds the cursor named by its own row, inside the seven-day window.
+
+House PTR discovery is one GET of the current year's `financial-pdfs/{YYYY}FD.zip` index per run (the XML entry inside it), filtered to `P` originals whose DocID is past the source cursor. A row whose filer does not match the official member list exactly is kept as a candidate and queued, never dropped. The cursor is per filing year and DocID class (`house-ptr`, subject `2026-2`): DocIDs are monotonic only within a class, so a scan class can never hide an electronic filing. An empty, truncated or malformed index, a missing XML entry or a bad archive fails the discovery stage and advances no cursor; only the index request is made on a dry run, which lists candidates and fetches no PDF. The member list and its committee assignments live in `members`, `committees` and `member_committees`, and are refreshed at most once a day or on demand with `pnpm members:refresh`.
+
+## House member identity
+
+`src/identity.js` resolves a printed PTR filer only on an exact official match: normalized last name, first name token, and the `state_district` key (a Senate row would match state and chamber). There is no fuzzy fallback. A clean match updates the member actor as `bioguide:<id>` with role `Representative` or `Senator`, the chamber, state, district and committee codes.
+
+An unmatched, ambiguous or filer-less report gets one stable `unresolved:` actor and one `identity_queue` row per source document, with the reason (`unmatched`, `ambiguous`, `missing_filer`), the printed filer fields and — for an ambiguity — every official candidate. Its rows are stored and visible but an unresolved actor is held out of AIX. `pnpm resolve --actor=<id> --bioguide=<id>` (or the inbox queue surface, `POST /api/v1/actors/:id/resolve`) promotes the actor, moves every stored signal onto `bioguide:<id>`, closes the queue rows and deletes the placeholder. Discovery strings are only evidence: the store re-resolves the PDF's printed filer against the stored list on every write and retry.
 
 A post-acceptance deletion (a 403/404 on an accession discovery offered again, for example after a backfill or a rewound cursor) is tolerated: the inbox row becomes `deleted` with a `deleted_at`, the accession's rows leave the index but stay in history, and the run still finishes `ok`. A first fetch that 403/404s is recorded the same way instead of as a rejection.
 
 A `4/A` supersedes the filing it restates. Candidates must agree on issuer, period, owner CIK set and `dateOfOriginalSubmission` and share at least one row; every candidate in the chain is retained, marked `superseded` with a `superseded_by` accession, and the amendment points back through `amendment_of`. Rows the amendment does not repeat are withdrawn. Scoring and ledger builds read only rows with `superseded_by` and `withdrawn_at` both null, so an original plus its amendment never sum into extra conviction. A same-owner, same-period `4/A` without a matching row does not supersede, and a brief states how many amended or withdrawn rows are excluded from the index.
 
-`GET /api/v1/ingest/status` exposes the last run, the last success, per-state filing counts, live signal count, run counts, the current errors and the throttle cooldown with its `resume_command`. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only. The desk rail shows the same last-run health with a link to the inbox.
+House access is personal, non-commercial under 5 U.S.C. app. § 105(c), with the declared contact User-Agent and one index request per run; the boundary and the pacing rule are recorded in `docs/SOURCES.md`.
+
+`GET /api/v1/ingest/status` exposes the last run, the last success, per-source health (`sources[]`), live signal count, run counts, the current errors and the throttle cooldown with its `resume_command`. A source is its own health line, so a House failure is distinguishable from an EDGAR one and a House outage degrades only the House stage. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only. The desk rail shows the same last-run health with a link to the inbox.
 
 ## Watchlist alerts
 
 Alerts are generated by ingest, never by a page view. `src/alerts.js` is called inside the filing's store transaction, after supersession and derived strength have landed, and counts only stored current rows: `source = 'live'`, the ticker is on the watchlist, `strength >= ALERT_MIN_STRENGTH` (4, derived, so clusters and unpriced high-strength rows qualify), and `superseded_by`/`withdrawn_at` are null.
 
 The alert is append-only with a partial unique index on `(ticker, day)`, where `day` is the **New York** day the run belongs to (an acceptance crossing midnight keeps the prior ET day, not its UTC date). A rerun therefore updates the one row; a later qualifying signal the same day updates its `count` and body from the stored rows and reopens it only when it adds a new signal. A `4/A` sets `amends_accession` and the superseded original never counts beside it. A tolerated deletion adds no alert but recounts the standing day down to zero. Each alert carries a primary-filing `source_url` and the `#/issuer/<ticker>` dossier link, and `read_at` powers the unread bell count.
+
 ## Calibration backfill
 
-`pnpm backfill` is a manual, live-only job that walks twelve months of submissions history for the
-resolved universe and stores the parsed `P`/`S` rows with `calibration = 1`. It is evidence for
-priors and half-lives, not a ledger: no cohort or pick row is written. `pnpm backfill:dry` counts
-the filings it would fetch and stores nothing; `pnpm backfill:report` prints the role evidence
-without network. `--restart` clears progress, `--limit` and `--months` narrow the run.
+`pnpm backfill` is a manual, live-only job that walks twelve months of history for the resolved
+universe and stores the parsed rows with `calibration = 1`: EDGAR submissions for Form 4 and the
+annual House Clerk disclosure indexes for PTRs, through the same intake seam and optional `price`
+hook as the nightly. It is evidence for priors and half-lives, not a ledger: no cohort or pick row is
+written. `pnpm backfill:dry` counts the filings and pages it would fetch and stores nothing;
+`pnpm backfill:report` prints the role evidence without network. `--restart` clears progress,
+`--limit` and `--months` narrow the run.
 
-The job uses `filings.files[]` pages (`submissionsPage`), keeps per-issuer and per-page progress in
-`backfill_progress`, and leaves `ingest_cursors` alone so the nightly seven-day window does not
-grow. A completed issuer is skipped on a rerun. A 403/404 on a re-offered accession is the same
-tolerated deletion as the nightly path. `observed_at` is acceptance and `informed_at` the
-transaction date; a missing price falls back to the cached close and sets `price_fallback`.
+The job uses `filings.files[]` pages (`submissionsPage`) for EDGAR and `{year}-{class}` House pages,
+keeps per-issuer and per-page progress in `backfill_progress`, and leaves `ingest_cursors` alone so
+the nightly seven-day window does not grow. A completed issuer or page is skipped on a rerun. A
+403/404 on a re-offered accession is the same tolerated deletion as the nightly path. `observed_at` is
+the filing (or acceptance) timestamp and `informed_at` the transaction date; a missing historical bar
+is recorded in `price_unpriced_days` and reported as an explicit unpriced expectation instead of being
+filled from an older close. `priceSignalsFromCache` skips calibration rows, so the nightly pass never
+re-prices the completed evidence; only a later backfill retry does, and a shared ticker/day
+expectation clears only when no unpriced signal remains.
 
 Pre-2023 documents carry no `aff10b5One` and parse as purchases with `plan_flag = 0`. Delisted
 universe names are walked too, which reduces survivorship bias but not to zero: names that left
 before the universe was resolved cannot appear, and their price series stop. Amendments mean only
 the current document set is counted; corrections after the run are only seen if the accession is
-fetched again. Both biases, and the schema and provider limits, are written to
-`data/backfill/notes.md` per run and repeated in `GET /api/v1/calibration` `operator_notes`.
+fetched again. House PTRs carry no original Filing ID, so an amendment matches on filer, asset, trade
+date and direction and a wholly rewritten row can miss. A historical filer the official list cannot
+resolve stores on an unresolved actor and stays out of AIX; a scan is `needs_ocr` and contributes no
+rows. Every bias, including these House gaps, is written to `data/backfill/notes.md` per run and
+repeated in `GET /api/v1/calibration` `operator_notes`.
 
 ## Price bars and unpriced days
 
@@ -145,6 +167,12 @@ Yahoo cannot serve a chart `range` older than a year, so the backfill asks with 
 in `price_history_ranges` and reused; a failed chunk is not recorded and is retried.
 
 Signals carry `shares`, `price_usd`, `value_usd` and `price_fallback`. The fallback is set when the filing omits `transactionPricePerShare`; the store then uses that day's cached raw close if one exists, otherwise the value stays null for scoring to exclude.
+
+On a scored signal, `components.priced` is the price gate alone and `components.in_index` is every gate together. A priced non-fit congressional row is therefore not unpriced: it counts in the issuer's `non_fit_count`, while `unpriced_count` covers only rows with no usable price.
+
+## Congressional evidence
+
+House rows keep `relationship`, `amount_low`, `amount_high`, `committee_fit`, `notification_date` and the source descriptor's scoring fields. Fit is a snapshot when stored and a join when scored: surfaces read the score's `committee_fit`, never the stored column, so a committee change lands without a re-ingest. A trade and its beyond-45-day `late_disclosure` sibling share the `accession`; the late row is its own signal and the pair groups by that accession.
 
 ## Paper ledger
 

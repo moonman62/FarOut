@@ -4,10 +4,11 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Exact last/first/state/district matching resolves a member and stores the bioguide id.
-- [ ] Ambiguous and unmatched filers create an unresolved actor and an inbox queue row.
-- [ ] The official member list supplies committees and refreshes on demand.
-- [ ] Unresolved actors stay visible but out of AIX.
-- [ ] A manual resolution promotes the actor and re-evaluates the queued rows.
+- [x] Exact last/first/state/district matching resolves a member and stores the bioguide id.
+- [x] Ambiguous and unmatched filers create an unresolved actor and an inbox queue row.
+- [x] The official member list supplies committees and refreshes on demand.
+- [x] Unresolved actors stay visible but out of AIX.
+- [x] A manual resolution promotes the actor and re-evaluates the queued rows.
+

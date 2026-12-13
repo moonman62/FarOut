@@ -51,7 +51,16 @@ const timeFmt = new Intl.DateTimeFormat("en-GB", {
   timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false
 });
 const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
-const keyFmt = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+const etDayFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit"
+});
+
+/** The ISO day of an instant in New York, where a disclosure's acceptance day is judged. */
+function etDay(iso) {
+  const at = iso.length === 10 ? `${iso}T12:00:00Z` : iso;
+  const parts = Object.fromEntries(etDayFmt.formatToParts(new Date(at)).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
 
 export const fmt = {
   date: (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
@@ -59,14 +68,51 @@ export const fmt = {
   stamp: (iso) => stampFmt.format(new Date(iso)),
   time: (iso) => timeFmt.format(new Date(iso)),
   day: (iso) => dayFmt.format(new Date(iso)),
-  dayKey: (iso) => keyFmt.format(new Date(iso)),
   pct: (n, digits = 1) => `${n > 0 ? "+" : ""}${(n * 100).toFixed(digits)}%`,
   money: (n) => n >= 1e12 ? `$${(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(0)}M` : `$${n.toFixed(2)}`,
+  amountBand: (low, high) => {
+    const part = (n) => n >= 1e6 ? `$${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`;
+    if (low == null && high == null) return "amount not printed";
+    if (high == null) return `${part(low)}+`;
+    if (low == null) return `up to ${part(high)}`;
+    return `${part(low)}–${part(high)}`;
+  },
   price: (n) => `$${Number(n).toFixed(2)}`,
   ago: (days) => days === 0 ? "today" : days === 1 ? "1d ago" : `${days}d ago`
 };
 
-/* The latency axis: informed → accepted → now. The only signature. */
+/* The acceptance wire: one day, then one group per event. A congressional trade and its
+   late-disclosure sibling are the same accession, so they stay in one group with the trade first. */
+
+const LATE_KIND = "late_disclosure";
+
+export function acceptanceGroups(signals) {
+  const days = [];
+  for (const signal of signals) {
+    const day = etDay(signal.observed_at);
+    let bucket = days.at(-1);
+    if (!bucket || bucket.day !== day) {
+      bucket = { day, groups: [] };
+      days.push(bucket);
+    }
+    const congressional = signal.source_kind === "house_stock_act" && Boolean(signal.accession);
+    const key = congressional ? `acc:${signal.accession}` : `sig:${signal.id ?? signal.external_id}`;
+    let group = bucket.groups.find((candidate) => candidate.key === key);
+    if (!group) {
+      group = { key, accession: congressional ? signal.accession : null, signals: [] };
+      bucket.groups.push(group);
+    }
+    group.signals.push(signal);
+  }
+  for (const bucket of days) {
+    for (const group of bucket.groups) {
+      group.signals.sort((a, b) => Number(a.kind === LATE_KIND) - Number(b.kind === LATE_KIND));
+    }
+  }
+  return days;
+}
+
+/* The latency axis: informed â†’ accepted â†’ now. The only signature. */
 
 export function axis(lag, max = 14, labels = false) {
   const days = Number(lag || 0);
@@ -97,7 +143,7 @@ export function aix(value, tierId) {
     el("i", { class: "ai-bar", "aria-hidden": "true", style: { width: `${width}%` } }));
 }
 
-const ARROW = { bullish: "↑", bearish: "↓", neutral: "·" };
+const ARROW = { bullish: "â†‘", bearish: "â†“", neutral: "·" };
 const SIDE = { bullish: "up", bearish: "down", neutral: "" };
 
 export function arrow(direction) {
@@ -221,3 +267,5 @@ export function footer(meta = { demo: true }) {
       : el("span", {}, "Live EDGAR Form 4 filings. Verify the primary document."),
     el("a", { href: "#/methodology" }, "Methodology"));
 }
+
+

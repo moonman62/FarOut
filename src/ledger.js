@@ -17,12 +17,16 @@ export function sideFor(direction) {
   return null;
 }
 
-/** A rank row is book-eligible when it points the side's way, clears the floor and was priced. */
+/**
+ * A rank row is book-eligible when it points the side's way, clears the floor and the issuer had an
+ * explicit priced, identity-resolved, rule-eligible row. `components.priced` alone is the index
+ * count, not the book gate.
+ */
 export function isEligible(rank, side) {
   const wanted = side === "long" ? "bullish" : "bearish";
   return rank?.direction === wanted
     && Number(rank.aix) >= LEDGER.minAix
-    && Boolean(rank.components?.priced);
+    && rank.components?.book_eligible === true;
 }
 
 /**

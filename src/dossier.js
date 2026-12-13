@@ -2,7 +2,7 @@
 
 import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
-  actorsBelowCohortFloor, actorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
+  actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
@@ -11,9 +11,16 @@ const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
 function enrich(signal, actorById, issuer, now, { version, peers }) {
   const actor = signal.actor_id ? actorById.get(signal.actor_id) : null;
-  const scored = scoreSignal(signal, actor, now, issuer.price_now ?? issuer.price, { version, peers });
+  const scored = scoreSignal(
+    signal, actor, now, issuer.price_now ?? issuer.price,
+    { version, peers, sector: issuer.sector }
+  );
   return {
     ...signal,
+    // A dossier cites the fit derived from live assignments, never the store-time snapshot.
+    committee_fit: scored.components.committee_fit ?? signal.committee_fit,
+    in_index: scored.inIndex,
+    priced: scored.priced,
     components: scored.components,
     reasons: scored.reasons,
     methodology_version: version,
@@ -38,7 +45,7 @@ export function buildDossier(db, ticker, now = new Date()) {
   const meta = dataMeta(db);
   const version = meta.methodology_version;
 
-  const actors = actorsWithEvidence(db, { limit: 100 });
+  const actors = allActorsWithEvidence(db);
   const actorById = new Map(actors.map((a) => [a.id, a]));
   // A briefing cites the mode's own rows: a stray row from the other database mode never leaks
   // into a score, a fact or a provenance link.
@@ -96,7 +103,11 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
     const observed = s.observed_at;
-    return `${observed}: ${who} — ${s.title}. ${s.excerpt} (source: ${s.source_ref}, quality ${s.provenance_quality.toFixed(2)}, lag ${s.evidence.lag_days}d).`;
+    // The descriptor's band model, not a source id, says the evidence is congressional.
+    const congressional = s.strength_model === "band_midpoint"
+      ? ` ${bandText(s)}; ${s.relationship ?? "self"} owner; ${s.committee_fit ? "committee fit" : "non-fit"}.`
+      : "";
+    return `${observed}: ${who} — ${s.title}. ${s.excerpt} (source: ${s.source_ref}, quality ${s.provenance_quality.toFixed(2)}, lag ${s.evidence.lag_days}d).${congressional}`;
   });
 
   const unknowns = [];
@@ -107,6 +118,9 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   if (stale) unknowns.push(`${stale} older signal(s) sit beyond three half-lives and are excluded from the index.`);
   const unpriced = signals.filter((s) => s.components?.priced === false).length;
   if (unpriced) unknowns.push(`${unpriced} signal(s) have no usable entry price and stay out of AIX until priced.`);
+  // A priced non-fit row is not unpriced; it is held by the committee gate and named as such.
+  const nonFit = signals.filter((s) => s.components?.non_fit && s.components?.priced !== false).length;
+  if (nonFit) unknowns.push(`${nonFit} priced signal(s) have no committee fit and stay in history and out of AIX.`);
   const weak = signals.filter((s) => s.provenance_quality < 0.7).length;
   if (weak) unknowns.push(`${weak} signal(s) rely on below-filing-grade provenance.`);
   if ((score.components.crowding ?? 0) >= 0.55) unknowns.push(`Crowding is ${Math.round(score.components.crowding * 100)}%; consensus may already price part of this.`);
@@ -167,11 +181,16 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
     provenance: ranked.map((s) => ({
       signal_id: s.id,
       source_kind: s.source_kind,
+      source_id: s.source_id ?? null,
       source_ref: s.source_ref,
       source_url: s.source_url,
       observed_at: s.observed_at,
       informed_at: s.informed_at,
-      provenance_quality: s.provenance_quality
+      provenance_quality: s.provenance_quality,
+      relationship: s.relationship ?? null,
+      committee_fit: s.committee_fit ?? null,
+      amount_low: s.amount_low ?? null,
+      amount_high: s.amount_high ?? null
     })),
     reasons: score.reasons,
     methodology_version: meta.methodology_version,
@@ -197,6 +216,17 @@ function thesisFor(issuer, score) {
   const lead = score.reasons[0] ?? "thin evidence";
   const tone = score.direction === "bearish" ? "informed bearish" : score.direction === "bullish" ? "informed bullish" : "mixed";
   return `${issuer.name} (${issuer.ticker}) carries ${tone} asymmetry at AIX ${score.aix} (${score.tier}). ${lead}. Confidence ${score.confidence}; consensus gap ${score.consensus_gap}.`;
+}
+
+/** The printed assertion range, compact; an unknown band is stated rather than zeroed. */
+function bandText(signal) {
+  const low = signal.amount_low;
+  const high = signal.amount_high;
+  const part = (n) => n >= 1e6 ? `$${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`;
+  if (low == null && high == null) return "amount not printed";
+  if (high == null) return `amount ${part(low)}+`;
+  if (low == null) return `amount up to ${part(high)}`;
+  return `amount ${part(low)}–${part(high)}`;
 }
 
 export function median(values) {

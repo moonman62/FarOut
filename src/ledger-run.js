@@ -5,7 +5,9 @@
 // for the *next* close. Economic columns are written once; a later correction appends an event and
 // a marker, never a rewritten fill. Unpriced rows wait and are then marked, never guessed.
 
-import { BENCHMARK_SYMBOLS, LEDGER, LEDGER_RULES_VERSION, sectorEtfFor } from "./config.js";
+import {
+  BENCHMARK_SYMBOLS, LEDGER, LEDGER_RULES_VERSION, LIVE_METHODOLOGY_VERSION, sectorEtfFor
+} from "./config.js";
 import { getMetaValue } from "./repo.js";
 import {
   allActorsWithEvidence, appendLedgerEvent, bookHasPositions, books, closeCohort, closePosition,
@@ -19,7 +21,7 @@ import {
 } from "./repo.js";
 import { returnBetween } from "./prices.js";
 import { addTradingDays, nextTradingDay } from "./market-calendar.js";
-import { directionSign, rankIssuers, tierFor } from "./scoring.js";
+import { directionSign, ledgerEligible, rankIssuers, tierFor } from "./scoring.js";
 import {
   excessReturn, hit, informationCoefficient, maxDrawdown, mean, median, netReturn, pickBook
 } from "./ledger.js";
@@ -194,7 +196,7 @@ function storeSnapshot(db, { day, now, log }) {
     if (issuer) rows.push({ issuer, signals });
   }
 
-  const version = getMetaValue(db, "methodology_version") ?? "aix-2";
+  const version = getMetaValue(db, "methodology_version") ?? LIVE_METHODOLOGY_VERSION;
   const ranked = rankIssuers(rows, allActorsWithEvidence(db), now, { version });
   let priced = 0;
   let unpriced = 0;
@@ -294,6 +296,10 @@ function createBooks(db, { day, now }) {
 function openCohorts(db, { day, now }) {
   let opened = 0;
   for (const signal of signalsWithoutCohorts(db, { today: day })) {
+    // A cohort is calibration evidence, so it opens only on a current row that could be acted on:
+    // priced, identity resolved and eligible under the source's rule. Unresolved and non-fit rows
+    // stay in the snapshot and the feed, and open here once a later replay makes them eligible.
+    if (!ledgerEligible(signal)) continue;
     const observedDay = dayOf(signal.observed_at);
     const entryDate = nextTradingDay(observedDay);
     const issuer = getIssuer(db, signal.ticker);

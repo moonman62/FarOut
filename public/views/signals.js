@@ -1,6 +1,6 @@
 import { api } from "../api.js";
 import {
-  el, mount, fmt, axis, skeletonRows, empty, liveEmpty, detailBlock
+  el, mount, fmt, axis, skeletonRows, empty, liveEmpty, detailBlock, acceptanceGroups
 } from "../ui.js";
 
 let provSeq = 0;
@@ -54,17 +54,13 @@ export async function renderSignals(ctx) {
       return;
     }
 
-    const groups = new Map();
-    for (const signal of data.items) {
-      const day = fmt.dayKey(signal.observed_at);
-      if (!groups.has(day)) groups.set(day, []);
-      groups.get(day).push(signal);
-    }
-
-    mount(wire, el("div", { class: "wire" }, [...groups.entries()].map(([, signals]) =>
+    mount(wire, el("div", { class: "wire" }, acceptanceGroups(data.items).map((bucket) =>
       el("section", { class: "day" },
-        el("div", { class: "day-head" }, fmt.day(signals[0].observed_at)),
-        el("div", {}, signals.map((signal) => wireRow(signal)))))));
+        el("div", { class: "day-head" }, fmt.day(`${bucket.day}T12:00:00Z`)),
+        el("div", {}, bucket.groups.map((group) => group.signals.length > 1
+          ? el("div", { class: "wire-group" },
+              group.signals.map((signal) => wireRow(signal, { late: signal.kind === "late_disclosure" })))
+          : wireRow(group.signals[0])))))));
 
     mount(more, data.items.length === state.limit
       ? el("button", { class: "act", onclick: () => { state.limit += 30; load(); } }, "load more")
@@ -77,12 +73,12 @@ export async function renderSignals(ctx) {
     wire, more);
 }
 
-function wireRow(signal) {
+function wireRow(signal, { late = false } = {}) {
   const prov = el("div", { class: "prov", id: `prov-${++provSeq}`, hidden: true },
     detailBlock(
       el("div", {}, "source ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
-        signal.accession ?? signal.source_ref ?? signal.source_kind),
-        signal.accession ? ` · ${signal.source_ref}` : ""),
+        signal.source_ref ?? signal.accession ?? signal.source_kind),
+        signal.source_id ? ` · ${signal.source_id}` : ""),
       el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)} · provenance ${Number(signal.provenance_quality).toFixed(2)}`),
       el("div", {}, "ticker ", el("a", { href: `#/issuer/${encodeURIComponent(signal.ticker)}` }, signal.ticker),
         signal.actor ? el("span", {}, " · actor ", el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null),
@@ -98,15 +94,25 @@ function wireRow(signal) {
     prov.hidden = !open;
   });
 
-  return el("div", { class: "wire-row" },
+  const fit = signal.components?.committee_fit;
+  const congressional = signal.components?.strength_model === "band_midpoint";
+  return el("div", { class: `wire-row${late ? " late-sibling" : ""}` },
     el("time", { datetime: signal.observed_at }, fmt.time(signal.observed_at)),
     el("div", {},
       el("div", { class: "name" },
         signal.actor ? el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name) : "market"),
       el("div", { class: "role" }, signal.actor?.role ?? "structural"),
       el("div", { class: "title" }, signal.title),
+      el("div", { class: "wire-meta" },
+        signal.relationship ? `${signal.relationship} owner` : null,
+        congressional && fit === true ? el("span", { class: "fit" }, "committee fit") : null,
+        congressional && fit === false ? el("span", { class: "nonfit" }, "non-fit") : null,
+        signal.amount_low != null || signal.amount_high != null
+          ? el("span", { class: "amount" }, fmt.amountBand(signal.amount_low, signal.amount_high))
+          : null,
+        late ? el("span", { class: "late" }, "late disclosure") : null),
       toggle),
     axis(signal.lag_days),
-    el("div", { class: "ai" }, String(signal.strength), el("small", {}, "strength")),
+    el("div", { class: "ai" }, String(signal.components?.strength ?? signal.strength), el("small", {}, "strength")),
     prov);
 }

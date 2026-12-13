@@ -178,6 +178,11 @@ async function refreshIngestHealth() {
     if (last && last.status !== "ok" && data.last_success) {
       text += `; last ok ${fmt.stamp(data.last_success.started_at)}`;
     }
+    // Each source is its own health line: a House outage must not read as an EDGAR one.
+    const notable = (data.sources ?? []).filter((source) => !["ok", "never"].includes(source.health));
+    if (notable.length) {
+      text += ` · ${notable.map((source) => `${source.label ?? source.source_id} ${source.health}`).join(", ")}`;
+    }
     if (data.running) {
       health = "running";
       text = "ingest running";

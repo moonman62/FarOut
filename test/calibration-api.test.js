@@ -34,7 +34,7 @@ test("the calibration read exposes live role evidence, the run and the biases", 
     assert.equal(json.demo, false);
     assert.equal(json.source, "live");
     assert.equal(json.as_of, null);
-    assert.equal(json.methodology_version, "aix-2");
+    assert.equal(json.methodology_version, "aix-3");
     assert.equal(json.backfill.run_id, 1);
     const ceo = json.items.find((item) => item.role === "ceo");
     assert.equal(ceo.n, 10);

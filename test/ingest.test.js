@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openDb } from "../src/db.js";
 import { runDaily } from "../src/run-daily.js";
+import { form4Source } from "../src/sources/form4.js";
 import { startIngestRun } from "../src/repo.js";
 import { createApp } from "../src/server.js";
 import { loadOrCreateKey, currentKey } from "../src/auth.js";
@@ -80,7 +81,8 @@ const addUniverse = (db, cik, ticker, options = {}) => {
 
 const watch = (db, ticker) => db.prepare("INSERT INTO watchlist(ticker, note, created_at) VALUES(?,?,?)").run(ticker, null, OPEN.toISOString());
 
-const baseOptions = (transport, over = {}) => ({ transport, now: OPEN, rawDir: null, trigger: "manual", ...over });
+// This suite drives the Form 4 seam only; the House source has its own suite.
+const baseOptions = (transport, over = {}) => ({ transport, sources: [form4Source], now: OPEN, rawDir: null, trigger: "manual", ...over });
 
 test("one ingest run stores a fetched filing as a live signal and advances the cursor", async () => {
   const db = liveDb();

@@ -22,12 +22,14 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/issuers/:ticker` | full dossier incl. components, signals, counters, notes |
 | GET | `/api/v1/issuers/:ticker/brief` | agent brief |
 | GET | `/api/v1/signals` | `lens`, `kind`, `direction`, `ticker`, `since`, `min_strength`, `limit`, `offset` |
-| GET | `/api/v1/filings` | `state=fetched\|parsed\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset` |
-| GET | `/api/v1/actors` | `kind`, `sort=alpha\|signals`, `limit`, `offset` |
-| GET | `/api/v1/actors/:id` | profile + recent signals |
+| GET | `/api/v1/filings` | `state=fetched\|parsed\|needs_ocr\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset`; response carries `queue_count` |
+| GET | `/api/v1/filings/queue` | `state=open\|resolved`, `limit`, `offset`; unresolved filers with reason, printed filer and official candidates |
+| GET | `/api/v1/actors` | `kind`, `status=resolved\|unresolved`, `sort=alpha\|signals`, `limit`, `offset` |
+| GET | `/api/v1/actors/:id` | profile + committees + recent signals |
+| GET | `/api/v1/members` | `q` name search, `limit`; the identity picker |
 | GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `run_id`, `source_url`, `dossier_url` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
-| GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, filing/signal/run counts, current errors, throttle cooldown and its `resume_command` |
+| GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, per-source health, filing/signal/run counts, current errors, throttle cooldown and its `resume_command` |
 | GET | `/api/v1/ledger` | rules version, counts, metrics, five 60-day thresholds, kill clock, corrections |
 | GET | `/api/v1/ledger/books` | `side=long\|short`, `state=all\|open\|closed\|unpriced\|superseded`, `limit` |
 | GET | `/api/v1/ledger/cohorts` | `horizon=5\|20`, `state`, `limit` |
@@ -42,6 +44,9 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | POST | `/api/v1/notes` | `{ "ticker": "NVDA", "body": "...", "source_url": "https://…", "confidence": 0.7 }` |
 | DELETE | `/api/v1/notes/:id` | — |
 | POST | `/api/v1/alerts/read` | `{ "ids": [1,2] }` or `{ "all": true }` |
+| POST | `/api/v1/actors/:id/resolve` | `{ "bioguide_id": "H001072" }` |
+| POST | `/api/v1/filings/queue/:id/resolve` | `{ "bioguide_id": "H001072" }` |
+| POST | `/api/v1/members/refresh` | — |
 
 `GET /api/v1/alerts` returns `unread` as the total unread backlog, independent of `limit`, so the bell dot is not page-size dependent. An alert is one per watched issuer per observed day (`day`), a `count` of qualifying live signals, the ingest `run_id` that produced it, a primary-filing `source_url` and a `dossier_url`; `read_at` is null until marked. Live alerts come only from ingest, and calibration backfill rows mint none.
 
@@ -57,7 +62,15 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 }
 ```
 
-`methodology_version` follows the database: `aix-2` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count` and `unpriced_count`.
+`methodology_version` follows the database: `aix-3` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count` and `non_fit_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count`, `unpriced_count`, `non_fit_count` and `unresolved_count`. A congressional signal additionally reports `source_id`, `committee_fit` (derived from the actor's live assignments, never the stored snapshot), `fit_bonus`, `band_midpoint`, `band_low`, `band_high`, `band_cap`, `relationship`, `relationship_discount`, `late`, `late_disclosure`, `due_date` and `timeliness`; `in_index` is false for a non-fit, unresolved or unpriced row, and `components.priced` stays true for a priced non-fit row. The reasons name the gate that held it; only a missing price is called unpriced.
+
+## Signal object
+
+`{ id, external_id, ticker, actor, lens, kind, direction, title, detail, strength, observed_at, informed_at, lag_days, source_kind, source_id, source_ref, source_url, excerpt, provenance_quality, provenance_floor, reliability_discount, eligibility_rule, relationship, committee_fit, amount_low, amount_high, components, reasons, evidence, methodology_version }`. `source_id` and the provenance floor carry the source's trust contract; a House row's `source_url` is the Clerk PDF and its `accession` is the DocID. A trade and its `late_disclosure` sibling share the accession, so a client can group them as one accepted event.
+
+## Actor object
+
+`GET /api/v1/actors/:id` returns the profile plus `chamber`, `state`, `district`, `committees[]` (`{ comcode, rank, name }`), `relationship_mix` (`{ self, spouse, dependent, joint, total }`), recent `signals[]` (scored as on the wire) and `queue_url`. An unresolved filer carries `status: "unresolved"`, its `queue_reason` and `queue_url: "#/filings"`; its rows stay out of AIX.
 
 ## Brief object
 
@@ -71,13 +84,15 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 ## Filings inbox object
 
-`GET /api/v1/filings` returns `{ items[], counts, limit, offset, count, source, as_of, demo }`. An item is `{ accession, cik, ticker, form_type, filed_at, fetched_at, state, reject_reason, note, amendment_of, original_submission_date, superseded_by, deleted_at, provenance_url }`.
+`GET /api/v1/filings` returns `{ items[], counts, queue_count, limit, offset, count, source, as_of, demo }`. An item is `{ accession, cik, ticker, form_type, filed_at, fetched_at, state, reject_reason, note, amendment_of, original_submission_date, superseded_by, deleted_at, provenance_url }`.
 
-`superseded` and `deleted` are retained evidence, not rejections. `superseded_by` names the amendment that replaced the filing, `amendment_of` names the restated original with `original_submission_date`, and `deleted_at` dates a tolerated post-acceptance deletion. Signals from `superseded` or `deleted` accessions stay in history but are excluded from the index that `/api/v1/signals`, dossiers and scoring read.
+`GET /api/v1/filings/queue` returns `{ items[], count, open, source, as_of, demo }`. An item is `{ id, source_id, accession, actor_id, reason, filer, candidates, note, state, created_at, resolved_at, resolved_bioguide_id }`; `reason` is `unmatched`, `ambiguous` or `missing_filer` and `candidates` carries `{ bioguide_id, name, state, district, chamber }`. An unresolved actor is visible on its rows but scoring holds it out of AIX until a resolve call moves the rows to `bioguide:<id>` and closes every open queue row for that actor.
+
+`needs_ocr` is retained evidence, not a rejection: the PDF had no text layer, so it is visible and filterable until an OCR pass exists. `superseded` and `deleted` are retained evidence too. `superseded_by` names the amendment that replaced the filing, `amendment_of` names the restated original with `original_submission_date`, and `deleted_at` dates a tolerated post-acceptance deletion. Signals from `superseded` or `deleted` accessions stay in history but are excluded from the index that `/api/v1/signals`, dossiers and scoring read.
 
 ## Ingest status object
 
-`{ health, last_run, last_success, last_bad_night, running, stale_running, counts, errors[], source, as_of, demo }`. `health` is `never|running|stale|ok|partial|failed|skipped|throttled`. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error, stages }` and `status` is `running|ok|partial|failed|skipped`; `stages` is the run's per-stage `{ stage, status, elapsed_ms }` record, so a slow or failed stage is visible after the fact. A `partial` run means a stage after discovery failed (the ledger stage is the usual one), so it sets `health: partial`, is the `last_bad_night` and is never the `last_success`; `last_bad_night` persists after a later ok run so a bad night stays visible. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true, `health: stale`). While a throttle cooldown is armed, `health` is `throttled` and `resume_command` names the way out. A dry run is recorded with `dry_run: true` and zero fetch/store counts.
+`{ health, sources[], last_run, last_success, last_bad_night, running, stale_running, counts, errors[], source, as_of, demo }`. `health` is `never|running|stale|ok|partial|failed|skipped|throttled`. `sources` is one entry per registered source: `{ source_id, label, health, last_run, last_success, last_bad_night, polled, fetched, stored, rejects, needs_ocr, error }`, where `health` is `never|ok|failed|skipped`. A House outage is `house-ptr.health: "failed"` while `sec-form4.health` stays `ok`; the overall run is `partial`, not `failed`, whenever another source still discovered. A run is `{ id, started_at, finished_at, status, trigger, dry_run, issuers_polled, filings_fetched, signals_stored, rejects, error, stages }` and `status` is `running|ok|partial|failed|skipped`; `stages` is the run's per-stage `{ stage, status, elapsed_ms, polled, fetched, stored, rejects, needs_ocr, error }` record, including one `source:<id>` stage per source, so a slow or failed source is visible after the fact. A `partial` run means a stage after discovery failed or a source was out while another stayed healthy, so it sets `health: partial`, is the `last_bad_night` and is never the `last_success`; `last_bad_night` persists after a later ok run so a bad night stays visible. `counts` holds `filings` by inbox state, `live_signals` and `runs` by status. `errors[]` carries recent `partial`/`failed` run messages. A tolerated 403/404 is a `deleted` filing, not a run error. `running` is false once a run has been `running` longer than an hour (`stale_running` true, `health: stale`). While a throttle cooldown is armed, `health` is `throttled` and `resume_command` names the way out. A dry run is recorded with `dry_run: true` and zero fetch/store counts because it yields before any store. The contract behind the `source:<id>` stage is in `docs/SOURCES.md`.
 
 ## Paper ledger object
 
@@ -94,7 +109,7 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 ## Calibration object
 
-`GET /api/v1/calibration` returns `{ generated_at, horizon_days, usable_from, backfill, coverage, items[], operator_notes[], source, as_of, demo, methodology_version }`. `items` holds one row per role (`ceo`, `cfo`, `director`, `ten_percent_owner`, `other`) with `prior`, `n`, `hits`, `empirical`, `posterior` and `usable`; `usable` is false below five rows. `backfill` is the last non-dry backfill or `null`, and `coverage` repeats its issuer and signal counts. `operator_notes` records the survivorship, amendment, schema and provider biases. Calibration rows are marked `calibration: true` on signals and create no cohort or pick.
+`GET /api/v1/calibration` returns `{ generated_at, horizon_days, usable_from, backfill, coverage, items[], operator_notes[], source, as_of, demo, methodology_version }`. `items` holds one row per role (`ceo`, `cfo`, `director`, `ten_percent_owner`, `other`) with `prior`, `n`, `hits`, `empirical`, `posterior` and `usable`; `usable` is false below five rows. `backfill` is the last non-dry backfill or `null`, and `coverage` repeats its issuer and signal counts. `operator_notes` records the survivorship, amendment, schema, House identity/scan and provider biases. Calibration rows are marked `calibration: true` on signals and create no cohort or pick; the nightly price pass does not re-price them.
 
 ## Agent guidance
 

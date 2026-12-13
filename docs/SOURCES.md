@@ -1,0 +1,184 @@
+# Source contract
+
+A source is a module behind `src/sources/contract.js`. The job, the intake seam and scoring know the
+contract, never a source id. Adding a source is a descriptor, a discovery function, a parser, a store
+and one `registerSource` call in `src/sources/index.js` — no job edit and no scorer branch.
+
+The two shipped sources are `sec-form4` (EDGAR Form 4/4-A XML) and `house-ptr` (House Clerk periodic
+transaction reports, PDF). `sec-form4` is the reference adapter; the House source is the proof that a
+different format, identity model and cadence need no job change.
+
+## Module shape
+
+```js
+export const descriptor = { /* fields below */ };
+export const document = { kind: "pdf" };   // xml | pdf | text | html | json | binary
+
+export async function discover({ db, transport, members, cursorFor, now, mode }) {
+  // → { polled, throttled, subjects: [{ subject, issuer?, groups: [{ candidates }], error? }], extra }
+}
+export async function fetch(transport, candidate) { /* → { bytes, name?, url? } */ }
+export async function parse(bytes, candidate, context) { /* → parsed | typed rejection */ }
+export async function price(db, context) { /* optional: prepare trade-date history → { errors, unpriced } */ }
+export function store(db, record) { /* → store result */ }
+export function documentUrl(candidate) { /* → primary-source URL */ }
+export function actorKey(actor) { /* → stable canonical actor key */ }
+```
+
+`candidateKey` and `candidateFrom` are optional compatibility helpers.
+
+### discover
+
+One bounded pass, returning a plan:
+
+- `polled` — subjects actually polled this run, for the run counters.
+- `throttled` — a source-wide throttle; the caller stops discovery and arms its cooldown.
+- `subjects[]` — one cursor subject each: `{ subject, issuer?, groups[], error? }`. `subject` is the
+  cursor key, not necessarily a CIK (EDGAR uses the CIK; the House source uses `year-DocID class`).
+  `error` records a subject failure without aborting the source unless it is terminal.
+- `groups[]` — pages of candidates, `{ pageIndex?, pagesTotal?, candidates[] }`, in the order intake
+  should process them.
+- `extra[]` — day-level safety nets, `{ stage, candidates[], error? }`.
+
+A discovery failure throws before any cursor moves. Empty, truncated or malformed source metadata is a
+throw, never an empty plan. A dry run gets `mode: "nightly"` and the caller fetches no document.
+
+### fetch
+
+Returns the raw bytes plus an optional document name and canonical URL. When the URL is omitted the
+intake seam falls back to `documentUrl(candidate)`, which is why that method is required. A `403`/`404`
+error with a numeric `status` is a tolerated post-acceptance deletion. Any other throw is that document's error;
+the caller keeps its cursor and continues or stops per the typed intake outcome.
+
+### parse
+
+Pure over bytes plus the document-text seam. Returns `{ ok: true, document }` or
+`{ ok: false, rejection: { code, message }, needsOcr?: true }`. A missing text layer is
+`needs_ocr`; a password-protected or broken PDF is a typed rejection. Rejections are stored on the
+inbox with their stable code and never invent rows.
+
+### price (optional)
+
+Only a source whose document names its own tickers and dates but carries no price needs this hook. It
+runs after `parse` and before the store transaction with the signature `price(db, context)`, where
+`context` is `{ candidate, parsed, at, prices, rawPath, sourceUrl }`; it prepares the raw bars the store will
+read. `house-ptr` requests explicit chart chunks around each printed trade date (ten days before,
+forty after, capped at the run instant) and returns `{ errors[], unpriced[] }`. A missing historical
+bar stays missing: it is recorded in `price_unpriced_days` and returned as an explicit unpriced
+expectation, never filled from an older close. A hook error is a price error, not a lost document. The
+hook is optional and validated at registration; a source without one stores normally.
+
+### store
+
+Writes one inbox row and its signal rows inside the intake transaction, then returns:
+
+| Field | Meaning |
+|---|---|
+| `state` | `parsed`, `needs_ocr`, `rejected` or `superseded` |
+| `rejection` | `{ code, message }` for a stored rejection, else `null` |
+| `row_keys` | stable per-row ids that were stored |
+| `amendment_of` | the accession this document restates, if any |
+| `alert_days` | `[{ ticker, day }]` touched by the store, one per ticker and New York day |
+
+`alert_days` is optional and only read for a `parsed` store. The intake seam recounts watchlist alerts
+from the stored rows after supersession has landed, so a source only names the ticker/day pairs it
+touched and never decides alert eligibility itself. A source that returns none still stores normally;
+it simply raises no alert. A late sibling and its ordinary trade share one ticker/day pair and
+therefore one alert.
+
+## Descriptor
+
+Every field below is validated at registration. A missing or malformed field throws loudly.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | kebab-case string | stable, unique source id |
+| `label` | optional string | short human label for status and the desk; defaults to `id` |
+| `lens` | `insiders` \| `disclosures` \| `positioning` | every allowed kind must share it |
+| `provenance_floor` | 0–1 | minimum provenance of the artifact class |
+| `lag_kind` | `filing` \| `disclosure` \| `periodic` \| `snapshot` | how lag is produced |
+| `eligibility_rule` | registered rule name | scoring asks the rule, never the source id |
+| `reliability_discount` | 0–1 | removed from actor reliability |
+| `expected_move` | positive number | default when the kind table has no entry |
+| `cadence` | `daily` \| `weekly` \| `monthly` \| `manual` | the expected poll rhythm |
+| `kinds` | non-empty array | allowlist of `config.KINDS` for the lens |
+| `strength_model` | `value_role` \| `band_midpoint` | how strength is derived |
+| `half_life` | positive number | base decay in days when the kind has no entry |
+| `relationship_discount` | 0–1 | posterior-alpha multiplier for a spouse/dependent row |
+| `band_cap` | tier 1–5 | band model only: coarse-band ceiling |
+| `band_unknown` | tier 1–5 | band model only: strength for an unknown band |
+| `band_tiers` | ascending positive numbers | band model only: value-tier edges |
+
+The House descriptor, as shipped: `provenance_floor 0.75`, `lag_kind disclosure`,
+`eligibility_rule committee_fit`, `reliability_discount 0.35`, `expected_move 0.04`,
+`strength_model band_midpoint`, `half_life 14`, `relationship_discount 0.8`, `band_cap 4`,
+`band_unknown 3`. `sourceFields()` copies the scoring fields onto every stored row, so the scorer
+reads the row and never re-resolves the source.
+
+## Eligibility rules
+
+Rules are registered predicates named in snake_case. `always` is built in; `house-ptr` registers
+`committee_fit`, which requires a derived committee fit. Scoring and the ledger ask the row's
+`eligibility_rule`, so a new source with a different rule needs no scorer edit. A missing rule throws
+at score time rather than silently failing open.
+
+## Documents, raw bytes and cursors
+
+- The descriptor's `document.kind` fixes the raw extension; `intake` owns the file name, its SHA-256
+  and the store/deletion transaction.
+- Every candidate carries a stable `external_id`; the inbox is unique per `(source_id, external_id)`.
+- Candidate keys are snake_case (`external_id`, `subject`, `accepted_at`, `report_date`, …), as with
+  every JSON/DB key; `candidateKey()` derives the per-row key from the candidate id and row index.
+- A cursor is keyed `(source_id, subject)` by the caller. A subject need not be a CIK and may encode
+  a source class, so one class cannot hide another.
+- An empty, truncated or malformed metadata read must fail discovery closed. A cursor never advances
+  past an unfetched candidate.
+- A source whose artifact can never produce rows (a scan with no OCR in this chapter) still advances
+  its cursor after the terminal `needs_ocr` outcome.
+
+## Health
+
+The nightly run records one `source:<id>` stage with its own status, counts and error. `GET
+/api/v1/ingest/status` exposes a `sources[]` array from those stages, and the desk names a failed
+source in the ingest line. A House outage is therefore a House stage failure: EDGAR discovery, its
+cursors and its candidates continue, and the overall run is `partial`, not `failed`, while another
+source remains healthy.
+
+## Calibration backfill
+
+The same contract serves the manual twelve-month backfill (`docs/live/backfill.md`). Each source walks
+its own history: `sec-form4` pages submissions per issuer, and `house-ptr` walks the annual disclosure
+indexes and pages inside each year, both paced and resumable at the unfinished unit. Every stored row
+is marked `calibration = 1`, the run writes no cohort or pick, and the forward ledger starts empty.
+
+The backfill is calibration-only, so its pricing is deliberately frozen: the optional `price` hook
+prices a House document before its store, and the nightly pass skips calibration rows, so it cannot
+quietly re-price evidence a completed run reported as unpriced. Only a later backfill retry prices
+that row. A scan, a malformed PDF and an unresolved filer are counted per-row barriers that never
+abort a page. A source-wide index failure leaves that year's progress untouched and other years
+continue. A House outage that outlasts the cursor window is recovered with `pnpm backfill`, not with
+`pnpm ingest:resume`.
+
+## House PTR access policy
+
+- The House Clerk's disclosure host is public and needs no key, account or contract. Access is under
+  **5 U.S.C. app. § 105(c)** for personal, non-commercial use. News and media use qualifies too;
+  commercial redistribution, credit-rating use and fundraising do not. A local personal desk is
+  squarely inside the boundary, and the fixture PDFs remain the Clerk's.
+- Identify with the same declared contact User-Agent as EDGAR (`FarOut/0.2 (personal desk; <contact>)`,
+  from `pnpm contact`). The host publishes no rate limit, so the transport paces one request per
+  second and the nightly run makes a single index request.
+- Discovery is one `GET financial-pdfs/{YYYY}FD.zip` per run. Its XML entry is the only discovery
+  input; there is no per-member search and no crawling. The index rebuilds around 09:00 ET.
+- Documents are fetched from `ptr-pdfs/{YYYY}/{DocID}.pdf`, one at a time, through the same paced
+  transport. There is no Senate eFD source in this chapter (egress-blocked).
+- An empty, truncated or malformed index fails the House stage closed and advances no House cursor.
+
+## Testing a source
+
+Test at the two agreed seams: the source contract (fake transport plus recorded or synthesized
+fixtures) and the HTTP seam. House fixtures live in `test/fixtures/house/` with one case per parser
+state and eligibility branch, each carrying its own price bar; `test/house-fixtures.test.js` drives
+them all offline. `test/house-backfill.test.js` covers the backfill walk, the pre-store `price` hook
+and the explicit unpriced expectation; `test/source-jobs.test.js` proves a fake source runs through
+nightly and backfill with no job edit.

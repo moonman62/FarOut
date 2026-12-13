@@ -1,5 +1,5 @@
 import { buildDossier } from "../dossier.js";
-import { actorsWithEvidence, dataMeta, isWatched, issuerSignalGroups } from "../repo.js";
+import { allActorsWithEvidence, dataMeta, isWatched, issuerSignalGroups } from "../repo.js";
 import { rankIssuers } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
 
@@ -7,7 +7,7 @@ export function register(router) {
   router.get("/api/v1/issuers", ({ db, res, url }) => {
     const data = dataMeta(db);
     const q = parseQuery(url);
-    const actors = actorsWithEvidence(db, { limit: 100 });
+    const actors = allActorsWithEvidence(db);
     const now = new Date();
     let ranked = rankIssuers(issuerSignalGroups(db, { today: now.toISOString().slice(0, 10) }), actors, now, { version: data.methodology_version });
     if (q.q) {

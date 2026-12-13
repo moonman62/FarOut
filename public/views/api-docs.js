@@ -28,7 +28,7 @@ export async function renderApiDocs(ctx) {
     ["GET", "/api/v1/ledger", "Paper ledger: rules version, counts, metrics, five 60-day thresholds, kill clock."],
     ["GET", "/api/v1/ledger/books", "Long and short books with entry, outcome and unpriced state. side, state, limit."],
     ["GET", "/api/v1/ledger/cohorts", "Cohorts with horizon, state, outcome and unpriced reason. horizon, state, limit."],
-    ["GET", "/api/v1/ingest/status", "Ingest health: last run, last ok, last bad night, rejects."]
+    ["GET", "/api/v1/ingest/status", "Ingest health: last run, last ok, last bad night, rejects and one health line per source."]
   ];
 
   const curl = `curl -s http://127.0.0.1:8787/api/v1/opportunities?min_aix=58 \\

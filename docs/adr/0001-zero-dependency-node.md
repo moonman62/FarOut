@@ -1,6 +1,6 @@
 # ADR 0001 — Zero-dependency Node + built-in SQLite
 
-Status: accepted (2026-12-10)
+Status: superseded by ADR-0009 (2026-12-13) for the runtime-package clause; the Node-only, built-in-SQLite and no-bundler decisions stand.
 
 ## Context
 

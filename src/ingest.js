@@ -20,6 +20,7 @@ import {
 import { requireContact } from "./contact.js";
 import { openDb } from "./db.js";
 import { createYahooTransport } from "./prices.js";
+import { createHouseTransport } from "./house.js";
 import { runDaily } from "./run-daily.js";
 import { createSecTransport } from "./sec.js";
 import { createRotatingLog } from "./rotating-log.js";
@@ -82,6 +83,7 @@ if (MODE !== "live") {
   try {
     const report = await runDaily(db, {
       transport: createSecTransport(),
+      transports: { "house-ptr": createHouseTransport() },
       prices: createYahooTransport(),
       now: nowFor(options.date),
       dryRun: options.dryRun,
@@ -108,6 +110,7 @@ if (MODE !== "live") {
     } else {
       say(`Run ${report.run_id} finished ${report.status}.`);
       if (report.signals_stored) say(`Signals stored: ${report.signals_stored}.`);
+      if (report.needs_ocr) say(`Documents awaiting OCR: ${report.needs_ocr}.`);
       if (report.rejects) say(`Rejected filings kept in the inbox: ${report.rejects}.`);
       if (report.deletions) say(`Tolerated post-acceptance deletions: ${report.deletions}.`);
       if (report.ledger) {

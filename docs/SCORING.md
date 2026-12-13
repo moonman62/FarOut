@@ -1,10 +1,28 @@
 # Scoring model
 
-Two versions exist. **Live mode uses `aix-2`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
+Two versions exist. **Live mode uses `aix-3`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
 
-## AIX-2 (live, current)
+## AIX-3 (live, current)
 
-All constants live in `src/config.js`; every multiplier is reported in `components` and every payload carries `methodology_version: "aix-2"`.
+AIX-3 keeps the AIX-2 insider model (derived value strength, inferred crowding, learned alpha, the unpriced gate) and adds descriptor-driven congressional scoring. A source's descriptor declares `strength_model`, `half_life`, `relationship_discount` and, for the band model, its band cap, unknown base and tier edges. Scoring reads those fields off the row; it never branches on a source id. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-3"`.
+
+### Congressional strength
+
+A PTR carries a coarse reported amount range, not a value. The midpoint of that range runs through the value tiers, base 1–5, and clamps at the descriptor's cap (4): a band is never as certain as a filing-exact value. **Committee fit adds one tier, to a maximum of 5.** An unknown band holds the descriptor's unknown base (3) rather than the bottom tier; an exact printed amount is its own midpoint.
+
+Fit is a join done at score time: the actor's official `member_committees` assignments against the sector's committee jurisdictions (`SECTOR_COMMITTEES`). Only Energy & Commerce, Financial Services, Armed Services, Agriculture, Ways & Means and the commerce/infrastructure committee count. A trade with no fit stays in history and the feed and is excluded from AIX. An unresolved filer is never a fit and stays out of AIX in every case.
+
+### Relationship discount
+
+A spouse or dependent-child row keeps the member as actor but multiplies the posterior alpha by the descriptor's `relationship_discount` (0.8 for the House source). Self and joint rows take no discount. `components` reports `relationship`, `relationship_discount`, `alpha_before_relationship` and the discounted `alpha`, and the reason names the discount.
+
+### Lateness
+
+The statutory due date is the earlier of 30 days after notification and 45 days after the trade (5 U.S.C. § 13105(l)). Every filing after the due date is flagged `timeliness: "late"` and reports `late`, `due_date` and the days late. A filing more than 45 days after the trade additionally emits a separate `late_disclosure` signal of its own, with its own half-life (14d) and expected move (3%), so the disclosure failure scores on its own rather than inflating the trade.
+
+### Decay
+
+The descriptor's `half_life` sets decay for the source's kinds unless the kind table names an explicit entry (the late kind does). Expected move likewise comes from the kind table when present, else the descriptor's `expected_move`. A demo `aix-1` score still uses only the kind table.
 
 ### Strength, derived not supplied
 
@@ -32,7 +50,7 @@ Usable at `n ≥ 5`; clamp 0.15–0.90. Before five cohorts the posterior is the
 
 ### Calibration before go-live
 
-The twelve-month backfill (`pnpm backfill`) records per-role hit evidence into `calibration_evidence` and exposes it with `pnpm backfill:report` and `GET /api/v1/calibration`. A hit is a backfilled P/S row whose direction-signed issuer return over 20 trading days, entered at the next close, is positive; a row without an entry or exit stays pending. The report pairs the empirical rate with the ADR-0007 prior and the shrunk posterior, and flags a role usable only at five or more rows. Calibration writes no cohort or pick, so the forward ledger still starts empty. Survivorship, amendment, schema and provider biases are in `operator_notes`.
+The twelve-month backfill (`pnpm backfill`) records per-role hit evidence into `calibration_evidence` and exposes it with `pnpm backfill:report` and `GET /api/v1/calibration`. It walks both EDGAR Form 4 history and House PTR history through the source's pre-store `price` hook and marks every row `calibration = 1`; the nightly price pass skips those rows. A hit is a backfilled P/S row whose direction-signed issuer return over 20 trading days, entered at the next close, is positive; a row without an entry or exit stays pending and an absent bar stays an explicit unpriced expectation. The report pairs the empirical rate with the ADR-0007 prior and the shrunk posterior, and flags a role usable only at five or more rows. Calibration writes no cohort or pick, so the forward ledger still starts empty. Survivorship, amendment, schema, House identity/scan and provider biases are in `operator_notes`.
 
 ### Decay and expected moves
 
@@ -54,6 +72,8 @@ opened under.
 - A signal with no usable price at disclosure enters history but not the index until priced. A usable price is the reported transaction price or a cached close the store recorded (with `price_fallback`); a zero price with no resolved close is unpriced. An unpriced signal weighs nothing, is not counted as a corroborating filing, and is reported in `unpriced_count`.
 - Drift compares today's close with the disclosure price after any split since disclosure, so a corporate action cannot fake or erase drift.
 - Amendments recompute the affected signal; the superseded row is retained with `superseded_by`.
+- Congressional rows carry `committee_fit`, `relationship`, `amount_low`, `amount_high`, `notification_date` and the descriptor's scoring fields. Fit is persisted at store time and re-derived at score time, so a committee change lands without a re-ingest; surfaces read the derived fit, never the stored column.
+- `priced` and `in_index` are separate facts. A non-fit, unresolved or unpriced congressional row is in history but weighs nothing; `in_index` is false and the reasons name which gate held it. The issuer score counts `unpriced_count`, `non_fit_count` and `unresolved_count` apart, and only a missing price is called unpriced.
 
 ---
 

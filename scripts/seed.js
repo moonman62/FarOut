@@ -2,7 +2,7 @@
 // Usage: pnpm seed  |  import { seed } from "./scripts/seed.js"
 
 import { openDb, getMeta, setMeta, transaction } from "../src/db.js";
-import { DEMO_DB_PATH, KINDS, LENSES, METHODOLOGY_VERSION } from "../src/config.js";
+import { DEMO_DB_PATH, HOUSE_BAND_TIERS, KINDS, LENSES, METHODOLOGY_VERSION } from "../src/config.js";
 import { fileURLToPath } from "node:url";
 
 const SEED = 20261210;
@@ -35,12 +35,13 @@ const FUNDS = [
 ];
 
 const POLITICIANS = [
-  { id: "pol-bell", name: "Rep. Marcus Bell", role: "Representative", org: "House", party: "R", committee: "Energy & Commerce", alpha: 0.64, hit: 0.59, n: 33, bio: "Energy & Commerce; trades cluster in power and grid names." },
-  { id: "pol-nakamura", name: "Rep. Grant Nakamura", role: "Representative", org: "House", party: "D", committee: "Energy & Commerce", alpha: 0.61, hit: 0.56, n: 27, bio: "Sits on the energy subcommittee; filings often lag 40+ days." },
-  { id: "pol-raman", name: "Rep. Priya Raman", role: "Representative", org: "House", party: "D", committee: "Financial Services", alpha: 0.58, hit: 0.53, n: 41, bio: "Financial Services; spouse trades regional banks." },
-  { id: "pol-kessler", name: "Sen. Owen Kessler", role: "Senator", org: "Senate", party: "R", committee: "Armed Services", alpha: 0.55, hit: 0.51, n: 24, bio: "Defense and semiconductor supply chain focus." },
-  { id: "pol-ortiz", name: "Sen. Lila Ortiz", role: "Senator", org: "Senate", party: "D", committee: "Commerce", alpha: 0.49, hit: 0.47, n: 36, bio: "Commerce, Science & Transportation." },
-  { id: "pol-calloway", name: "Sen. Ruth Calloway", role: "Senator", org: "Senate", party: "I", committee: "Finance", alpha: 0.52, hit: 0.5, n: 19, bio: "Finance; disclosures frequently amended." }
+  { id: "pol-bell", name: "Rep. Marcus Bell", role: "Representative", org: "House", party: "R", chamber: "House", state: "TX", district: "07", bioguide: "B001300", committee: "Energy & Commerce", committees: [{ comcode: "EC00", name: "Energy & Commerce" }], alpha: 0.64, hit: 0.59, n: 33, bio: "Energy & Commerce; trades cluster in power and grid names." },
+  { id: "pol-nakamura", name: "Rep. Grant Nakamura", role: "Representative", org: "House", party: "D", chamber: "House", state: "WA", district: "02", bioguide: "N000200", committee: "Energy & Commerce", committees: [{ comcode: "EC00", name: "Energy & Commerce" }], alpha: 0.61, hit: 0.56, n: 27, bio: "Sits on the energy subcommittee; filings often lag 40+ days." },
+  { id: "pol-raman", name: "Rep. Priya Raman", role: "Representative", org: "House", party: "D", chamber: "House", state: "CA", district: "19", bioguide: "R000200", committee: "Financial Services", committees: [{ comcode: "FS00", name: "Financial Services" }], alpha: 0.58, hit: 0.53, n: 41, bio: "Financial Services; spouse trades regional banks." },
+  { id: "pol-kessler", name: "Sen. Owen Kessler", role: "Senator", org: "Senate", party: "R", chamber: "Senate", state: "OK", district: "00", bioguide: "K000300", committee: "Armed Services", committees: [{ comcode: "AS00", name: "Armed Services" }], alpha: 0.55, hit: 0.51, n: 24, bio: "Defense and semiconductor supply chain focus." },
+  { id: "pol-ortiz", name: "Sen. Lila Ortiz", role: "Senator", org: "Senate", party: "D", chamber: "Senate", state: "NM", district: "00", bioguide: "O000300", committee: "Commerce", committees: [{ comcode: "PW00", name: "Transportation & Infrastructure" }], alpha: 0.49, hit: 0.47, n: 36, bio: "Commerce, Science & Transportation." },
+  { id: "pol-calloway", name: "Sen. Ruth Calloway", role: "Senator", org: "Senate", party: "I", chamber: "Senate", state: "WA", district: "00", bioguide: "C000300", committee: "Finance", committees: [{ comcode: "FS00", name: "Financial Services" }], alpha: 0.52, hit: 0.5, n: 19, bio: "Finance; disclosures frequently amended." },
+  { id: "pol-unresolved", name: "Pappas, Chris (unmatched)", role: "Representative", org: "House", party: null, chamber: "House", state: "NH", district: "01", bioguide: null, committee: null, committees: [], alpha: 0.45, hit: 0.5, n: 0, status: "unresolved", queue_reason: "unmatched", bio: "Printed filer the official list did not match exactly; the rows wait in the identity queue." }
 ];
 
 const ISSUERS = [
@@ -121,13 +122,16 @@ function stories() {
     { ticker: "VST", signals: [
       { actor: "ins-vst-ceo", kind: "cluster_buy", dir: "bullish", strength: 5, daysAgo: 5, lag: 2, crowd: 0.16, detail: "CEO adds 24,000 shares, the largest open-market purchase of her tenure.", excerpt: "Acquired 24,000 shares at $129.40. Holdings after: 311,000." },
       { actor: "ins-vst-dir", kind: "open_market_buy", dir: "bullish", strength: 4, daysAgo: 4, lag: 2, crowd: 0.14, detail: "Second director buys within 48 hours of the CEO.", excerpt: "Acquired 6,500 shares at $131.10. Holdings after: 27,400." },
-      { actor: "pol-bell", kind: "committee_adjacent_buy", dir: "bullish", strength: 4, daysAgo: 11, lag: 38, crowd: 0.21, detail: "Energy & Commerce member reports a $50k–$100k purchase; disclosure landed 38 days late.", excerpt: "Spouse purchase, 11 Nov. Filed 19 Dec-ish under periodic transaction report." },
+      { actor: "pol-bell", kind: "committee_adjacent_buy", dir: "bullish", strength: 4, daysAgo: 11, lag: 47, crowd: 0.21, accession: "20030001", relationship: "spouse", amount_low: 50_001, amount_high: 100_000, fit: 1, detail: "Energy & Commerce member reports a $50k–$100k spouse purchase; disclosure landed 47 days after the trade.", excerpt: "Spouse purchase, 11 Nov. Filed under a periodic transaction report." },
+      { actor: "pol-bell", kind: "late_disclosure", dir: "bullish", strength: 4, daysAgo: 11, lag: 47, crowd: 0.21, accession: "20030001", relationship: "spouse", amount_low: 50_001, amount_high: 100_000, fit: 1, title: "Rep. Marcus Bell files a late disclosure", detail: "Filed 47 days after the statutory due date; the spouse trade itself is 58 days old.", excerpt: "Late PTR covering the 11 Nov spouse purchase." },
       { actor: null, kind: "risk_factor_removed", dir: "bullish", strength: 4, daysAgo: 7, lag: 3, crowd: 0.28, detail: "8-K removes the 'no executed data-center PPA' caveat and adds two named counterparties.", excerpt: "Item 1.01 excerpt: '…two long-dated PPAs executed with investment-grade counterparties.'" },
       { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.31, detail: "Call volume 3.1× the 20-day median, skewing to the January expiry.", excerpt: "Call/put volume 3.1:1; January 150 calls most active." },
       { actor: "fund-ardent", kind: "position_increase", dir: "bullish", strength: 2, daysAgo: 22, lag: 45, crowd: 0.5, detail: "Momentum fund adds 18% to an existing position.", excerpt: "Manager reports 1.9M shares, up from 1.6M." }
     ] },
     { ticker: "WAL", signals: [
-      { actor: "pol-raman", kind: "late_disclosure", dir: "bearish", strength: 4, daysAgo: 8, lag: 44, crowd: 0.33, detail: "Financial Services member's spouse sold a $100k–$250k block; filing came 44 days after the trade.", excerpt: "Spouse sale, 26 Oct. Filed 9 Dec. Prior position $250k–$500k." },
+      { actor: "pol-raman", kind: "committee_adjacent_sell", dir: "bearish", strength: 4, daysAgo: 8, lag: 47, crowd: 0.33, accession: "20030002", relationship: "spouse", amount_low: 100_001, amount_high: 250_000, fit: 1, detail: "Financial Services member's spouse sold a $100k–$250k block ahead of the CRE guidance cut.", excerpt: "Spouse sale, 26 Oct. Filed 9 Dec under a periodic transaction report." },
+      { actor: "pol-raman", kind: "late_disclosure", dir: "bearish", strength: 4, daysAgo: 8, lag: 47, crowd: 0.33, accession: "20030002", relationship: "spouse", amount_low: 100_001, amount_high: 250_000, fit: 1, title: "Rep. Priya Raman files a late disclosure", detail: "Filed 47 days after the statutory due date; the spouse sale itself is 55 days old.", excerpt: "Late PTR covering the 26 Oct spouse sale." },
+      { actor: "pol-unresolved", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 13, lag: 10, crowd: 0.4, accession: "20030004", relationship: "self", amount_low: 1_001, amount_high: 15_000, fit: 1, detail: "Printed filer with no exact official match; the row waits in the identity queue.", excerpt: "Purchase $1k–$15k; printed state NH-01." },
       { actor: null, kind: "short_interest_surge", dir: "bearish", strength: 4, daysAgo: 5, lag: 15, crowd: 0.4, detail: "Settlement-date short interest up 38% in one cycle; days-to-cover 4.9.", excerpt: "Short interest 9.8M shares, prior 7.1M. Days to cover 4.9." },
       { actor: null, kind: "risk_factor_added", dir: "bearish", strength: 4, daysAgo: 12, lag: 2, crowd: 0.46, detail: "10-Q adds a CRE office maturity-wall paragraph and a new sub-limit disclosure.", excerpt: "New risk: '…$1.4B of office CRE maturities in the next four quarters.'" },
       { actor: "ins-wal-cfo", kind: "open_market_buy", dir: "bullish", strength: 2, daysAgo: 17, lag: 2, crowd: 0.58, detail: "Small CFO purchase, the only insider buy this quarter.", excerpt: "Acquired 1,500 shares at $91.20." }
@@ -161,7 +165,7 @@ function stories() {
     { ticker: "CEG", signals: [
       { actor: "ins-ceg-dir", kind: "open_market_buy", dir: "bullish", strength: 3, daysAgo: 19, lag: 2, crowd: 0.48, detail: "Director adds after the nuclear PPA announcement sell-the-news dip.", excerpt: "Acquired 1,200 shares at $221.80." },
       { actor: "fund-blueslate", kind: "position_increase", dir: "bullish", strength: 3, daysAgo: 18, lag: 45, crowd: 0.45, detail: "Long-only fund adds 11%.", excerpt: "Manager reports 3.4M shares, up from 3.06M." },
-      { actor: "pol-nakamura", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 12, lag: 35, crowd: 0.3, detail: "Energy & Commerce member reports a nuclear-supply purchase 35 days late.", excerpt: "Purchase $15k–$50k, filed 35 days after the trade." }
+      { actor: "pol-nakamura", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 12, lag: 35, crowd: 0.3, accession: "20030003", relationship: "self", amount_low: 15_001, amount_high: 50_000, fit: 1, detail: "Energy & Commerce member reports a nuclear-supply purchase 35 days late.", excerpt: "Purchase $15k–$50k, filed 35 days after the trade." }
     ] },
     { ticker: "ETN", signals: [
       { actor: "ins-etn-ceo", kind: "open_market_buy", dir: "bullish", strength: 3, daysAgo: 24, lag: 2, crowd: 0.52, detail: "CEO buy after a guidance-driven de-rating.", excerpt: "Acquired 4,000 shares at $341.20." },
@@ -172,7 +176,7 @@ function stories() {
       { actor: null, kind: "risk_factor_removed", dir: "bullish", strength: 3, daysAgo: 29, lag: 2, crowd: 0.4, detail: "10-Q removes the going-concern-adjacent financing paragraph.", excerpt: "Prior financing-risk paragraph absent this quarter." }
     ] },
     { ticker: "META", signals: [
-      { actor: "pol-kessler", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 6, lag: 21, crowd: 0.72, detail: "Armed Services senator buys; committee fit is indirect.", excerpt: "Purchase $15k–$50k, filed 21 days late." },
+      { actor: "pol-kessler", kind: "committee_adjacent_buy", dir: "bullish", strength: 3, daysAgo: 6, lag: 21, crowd: 0.72, accession: "20030005", relationship: "self", amount_low: 15_001, amount_high: 50_000, fit: 1, detail: "Armed Services senator buys; the committee has no jurisdiction over interactive media, so it is a non-fit.", excerpt: "Purchase $15k–$50k, filed 21 days late." },
       { actor: null, kind: "options_skew_bullish", dir: "bullish", strength: 3, daysAgo: 2, lag: 1, crowd: 0.75, detail: "Skew improves into the print but positioning is already one-sided.", excerpt: "Risk reversal +0.6 from −0.2." },
       { actor: "ins-meta-dir", kind: "open_market_sell", dir: "bearish", strength: 2, daysAgo: 20, lag: 2, crowd: 0.7, detail: "Director trims 8% of holdings.", excerpt: "Sold 5,000 shares at $604.10." }
     ] },
@@ -309,6 +313,9 @@ export function seed(db, { now = NOW } = {}) {
     for (const table of ["alerts", "watchlist", "notes", "signals", "price_points", "universe", "issuers", "actors", "meta"]) {
       db.exec(`DELETE FROM ${table}`);
     }
+    db.exec("DELETE FROM member_committees");
+    db.exec("DELETE FROM committees");
+    db.exec("DELETE FROM members");
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('signals','notes','alerts')");
 
     setMeta(db, "demo", "true");
@@ -320,12 +327,33 @@ export function seed(db, { now = NOW } = {}) {
 
     const actorByKey = new Map();
     const insertActor = (a) => {
-      db.prepare(`INSERT INTO actors(id,name,kind,role,org,party,committee,alpha,hit_rate,sample_size,bio)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(a.id, a.name, a.kind, a.role, a.org ?? null, a.party ?? null, a.committee ?? null, a.alpha, a.hit_rate ?? 0.5, a.sample_size ?? 0, a.bio);
+      db.prepare(`INSERT INTO actors(id,name,kind,role,org,party,committee,alpha,hit_rate,sample_size,bio,
+          status,chamber,state,district,bioguide_id,queue_reason)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(a.id, a.name, a.kind, a.role, a.org ?? null, a.party ?? null, a.committee ?? null, a.alpha,
+          a.hit_rate ?? 0.5, a.sample_size ?? 0, a.bio, a.status ?? "resolved", a.chamber ?? null,
+          a.state ?? null, a.district ?? null, a.bioguide ?? null, a.queue_reason ?? null);
       actorByKey.set(a.id, a);
     };
     for (const f of FUNDS) insertActor({ ...f, kind: "fund", hit_rate: f.hit, sample_size: f.n });
     for (const p of POLITICIANS) insertActor({ ...p, kind: "politician", hit_rate: p.hit, sample_size: p.n });
+
+    // Demo members mirror the official shape so the member page and the derived fit work offline.
+    for (const p of POLITICIANS) {
+      if (!p.bioguide) continue;
+      const parts = p.name.split(" ");
+      db.prepare(`INSERT INTO members(bioguide_id,first_name,last_name,name,suffix,state,district,state_district,
+          chamber,party,committees,updated_at)
+        VALUES(?,?,?,?,NULL,?,?,?,?,?,?,?)`)
+        .run(p.bioguide, parts.at(-2), parts.at(-1), p.name, p.state, p.district,
+          `${p.state}${p.district}`, p.chamber, p.party, JSON.stringify(p.committees), now.toISOString());
+      for (const entry of p.committees) {
+        db.prepare("INSERT INTO member_committees(bioguide_id,comcode,rank,subcommittee_json,updated_at) VALUES(?,?,1,'[]',?)")
+          .run(p.bioguide, entry.comcode, now.toISOString());
+        db.prepare("INSERT OR IGNORE INTO committees(comcode,name,updated_at) VALUES(?,?,?)")
+          .run(entry.comcode, entry.name, now.toISOString());
+      }
+    }
 
     const issuerByTicker = new Map(ISSUERS.map((i) => [i.ticker, i]));
     for (const i of ISSUERS) {
@@ -377,6 +405,8 @@ export function seed(db, { now = NOW } = {}) {
         const acc = `000${issuer.cik.replace(/^0+/, "")}-26-000${String(100 + n).padStart(3, "0")}`;
         const ref = SOURCES[source].ref.replace("{acc}", acc).replace("{obs}", iso(observed));
         const url = sourceUrl(source, issuer, actor);
+        const house = source === "house";
+        const accession = entry.accession ?? (house ? `2003${String(100 + n).padStart(4, "0")}` : null);
         const signal = {
           external_id: `demo-${issuer.ticker}-${n}`,
           ticker: issuer.ticker,
@@ -392,6 +422,22 @@ export function seed(db, { now = NOW } = {}) {
           source_kind: SOURCES[source].kind,
           source_ref: ref,
           source_url: url,
+          source_id: source === "house" ? "house-ptr" : source === "senate" ? "senate-efd" : "sec-form4",
+          eligibility_rule: house ? "committee_fit" : null,
+          expected_move: house ? 0.04 : null,
+          lag_kind: house ? "disclosure" : null,
+          strength_model: house ? "band_midpoint" : null,
+          band_cap: house ? 4 : null,
+          band_unknown: house ? 3 : null,
+          band_tiers: house ? JSON.stringify(HOUSE_BAND_TIERS) : null,
+          relationship_discount: house ? 0.8 : null,
+          half_life_days: house ? 14 : null,
+          relationship: house ? entry.relationship ?? "self" : null,
+          amount_low: entry.amount_low ?? null,
+          amount_high: entry.amount_high ?? null,
+          accession,
+          committee_fit: house ? entry.fit ?? 1 : 0,
+          document_type: house ? "PTR" : null,
           excerpt: entry.excerpt,
           provenance_quality: SOURCES[source].q,
           crowding: entry.crowd,
@@ -404,12 +450,17 @@ export function seed(db, { now = NOW } = {}) {
         validate(signal);
         try {
         db.prepare(`INSERT INTO signals(external_id,ticker,actor_id,lens,kind,direction,title,detail,strength,informed_at,observed_at,
-            source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status,source,as_of)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+            source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status,source,as_of,
+            source_id,eligibility_rule,expected_move,lag_kind,strength_model,band_cap,band_unknown,band_tiers_json,
+            relationship_discount,half_life_days,relationship,amount_low,amount_high,accession,committee_fit,document_type)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
           signal.external_id, signal.ticker, signal.actor_id, signal.lens, signal.kind, signal.direction, signal.title,
           signal.detail, signal.strength, signal.informed_at, signal.observed_at, signal.source_kind, signal.source_ref,
           signal.source_url, signal.excerpt, signal.provenance_quality, signal.crowding, signal.price_at_disclosure,
-          signal.cluster_key, signal.status, signal.source, signal.as_of
+          signal.cluster_key, signal.status, signal.source, signal.as_of, signal.source_id, signal.eligibility_rule,
+          signal.expected_move, signal.lag_kind, signal.strength_model, signal.band_cap, signal.band_unknown,
+          signal.band_tiers, signal.relationship_discount, signal.half_life_days, signal.relationship,
+          signal.amount_low, signal.amount_high, signal.accession, signal.committee_fit, signal.document_type
         );
         } catch (err) {
           console.error("insert failed", signal.external_id, signal.ticker, signal.actor_id,

@@ -18,16 +18,20 @@ import {
   signedReturn
 } from "../src/ledger.js";
 
-const rank = (ticker, aix, direction, priced = true) => ({
-  ticker, aix, direction, components: { priced }
+const rank = (ticker, aix, direction, { priced = true, bookEligible = true } = {}) => ({
+  ticker, aix, direction, components: { priced, book_eligible: bookEligible }
 });
 
-test("eligibility needs the side's direction, the AIX floor and a priced component", () => {
+test("eligibility needs the side's direction, the AIX floor and the explicit book gate", () => {
   assert.equal(isEligible(rank("AAA", 58, "bullish"), "long"), true);
   assert.equal(isEligible(rank("AAA", 57, "bullish"), "long"), false);
   assert.equal(isEligible(rank("AAA", 90, "bearish"), "long"), false);
   assert.equal(isEligible(rank("AAA", 90, "bearish"), "short"), true);
-  assert.equal(isEligible(rank("AAA", 90, "bullish", false), "long"), false, "an unpriced name never enters a book");
+  assert.equal(isEligible(rank("AAA", 90, "bullish", { bookEligible: false }), "long"), false,
+    "a priced but non-fit name never enters a book");
+  assert.equal(isEligible({
+    ticker: "AAA", aix: 90, direction: "bullish", components: { priced: true }
+  }, "long"), false, "a legacy priced-only rank is not enough");
 });
 
 test("a book is the ten strongest eligible names, equal weight", () => {
@@ -35,7 +39,7 @@ test("a book is the ten strongest eligible names, equal weight", () => {
   for (let i = 0; i < 12; i++) ranked.push(rank(`B${String(i).padStart(2, "0")}`, 90 - i, "bullish"));
   ranked.push(rank("LOW", 58, "bullish"));
   ranked.push(rank("BEAR", 99, "bearish"));
-  ranked.push(rank("NOPRICE", 95, "bullish", false));
+  ranked.push(rank("NOPRICE", 95, "bullish", { bookEligible: false }));
 
   const book = pickBook(ranked, "long");
   assert.equal(book.length, 10);

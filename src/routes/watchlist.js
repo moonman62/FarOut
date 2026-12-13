@@ -1,5 +1,5 @@
 import {
-  actorsWithEvidence, addWatch, dataMeta, getIssuer, isWatched, removeWatch, signalsForIssuer,
+  allActorsWithEvidence, addWatch, dataMeta, getIssuer, isWatched, removeWatch, signalsForIssuer,
   universeByTicker, watchlist
 } from "../repo.js";
 import { scoreIssuer } from "../scoring.js";
@@ -8,7 +8,7 @@ import { sendJson, sendError, readJson } from "../http.js";
 export function register(router) {
   router.get("/api/v1/watchlist", ({ db, res }) => {
     const data = dataMeta(db);
-    const actors = new Map(actorsWithEvidence(db, { limit: 100 }).map((a) => [a.id, a]));
+    const actors = new Map(allActorsWithEvidence(db).map((a) => [a.id, a]));
     const now = new Date();
     const items = [];
     for (const row of watchlist(db)) {

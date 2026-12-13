@@ -1,4 +1,4 @@
-import { actorsWithEvidence, dataMeta, filterSignals, getSignal, signalsForIssuer } from "../repo.js";
+import { allActorsWithEvidence, dataMeta, filterSignals, getSignal, signalsForIssuer } from "../repo.js";
 import { scoreSignal } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
 
@@ -31,18 +31,26 @@ export function register(router) {
   });
 }
 
-const actorsMap = (db) => new Map(actorsWithEvidence(db, { limit: 100 }).map((a) => [a.id, a]));
+const actorsMap = (db) => new Map(allActorsWithEvidence(db).map((a) => [a.id, a]));
 
 /**
  * Signal evidence through the database's selected version. Peers are the ticker's other signals so
  * cluster and repeat inputs are the same ones the issuer score sees.
  */
-export function withEvidence(db, signal, actors, now, version) {
+export function withEvidence(db, signal, actors, now, version, peers = null) {
   const actor = signal.actor_id ? actors.get(signal.actor_id) : null;
-  const peers = signalsForIssuer(db, signal.ticker, { today: now.toISOString().slice(0, 10) });
-  const scored = scoreSignal(signal, actor, now, signal.entry_price ?? signal.price_at_disclosure, { version, peers });
+  const peerRows = peers ?? signalsForIssuer(db, signal.ticker, { today: now.toISOString().slice(0, 10) });
+  const scored = scoreSignal(
+    signal, actor, now, signal.entry_price ?? signal.price_at_disclosure,
+    { version, peers: peerRows, sector: signal.sector }
+  );
   return {
     ...signal,
+    // Fit is derived from the live assignments at score time; the stored column is only a snapshot
+    // and may be stale, so the payload carries the derived answer.
+    committee_fit: scored.components.committee_fit ?? signal.committee_fit,
+    in_index: scored.inIndex,
+    priced: scored.priced,
     pipeline_path: "/api/v1/signals",
     components: scored.components,
     reasons: scored.reasons,

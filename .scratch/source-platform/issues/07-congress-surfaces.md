@@ -4,10 +4,11 @@
 
 **Blocked by:** 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The wire groups congressional signals by acceptance day and shows relationship and fit.
-- [ ] A member page renders committees and recent trades in the measured tape system.
-- [ ] Dossier congressional evidence exposes the filing source and amount band.
-- [ ] Agent payloads carry source id, committee fit, relationship and amount bounds.
-- [ ] Unresolved actors have a readable page state.
+- [x] The wire groups congressional signals by acceptance day and shows relationship and fit.
+- [x] A member page renders committees and recent trades in the measured tape system.
+- [x] Dossier congressional evidence exposes the filing source and amount band.
+- [x] Agent payloads carry source id, committee fit, relationship and amount bounds.
+- [x] Unresolved actors have a readable page state.
+

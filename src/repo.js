@@ -12,7 +12,11 @@ const mapIssuer = (r) => ({
 
 const mapActor = (r) => ({
   id: r.id, name: r.name, kind: r.kind, role: r.role, org: r.org, party: r.party,
-  committee: r.committee, alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio
+  committee: r.committee, committees: r.committees ? String(r.committees).split(",") : [],
+  alpha: r.alpha, hit_rate: r.hit_rate, sample_size: r.sample_size, bio: r.bio,
+  status: r.status ?? "resolved", chamber: r.chamber ?? null, state: r.state ?? null,
+  district: r.district ?? null, bioguide_id: r.bioguide_id ?? null,
+  queue_reason: r.queue_reason ?? null, resolved_at: r.resolved_at ?? null
 });
 
 const mapSignal = (r) => ({
@@ -27,6 +31,15 @@ const mapSignal = (r) => ({
   superseded_by: r.superseded_by ?? null, withdrawn_at: r.withdrawn_at ?? null, row_key: r.row_key ?? null,
   co_owner_json: r.co_owner_json ?? "[]", co_owners: JSON.parse(r.co_owner_json || "[]"),
   accession: r.accession ?? null, table: r.table ?? null, row_index: r.row_index ?? null,
+  asset: r.asset ?? null, relationship: r.relationship ?? null,
+  committee_fit: Boolean(r.committee_fit), amount_low: r.amount_low ?? null, amount_high: r.amount_high ?? null,
+  source_id: r.source_id ?? null, provenance_floor: r.provenance_floor ?? null,
+  reliability_discount: r.reliability_discount ?? null, eligibility_rule: r.eligibility_rule ?? null,
+  expected_move: r.expected_move ?? null, lag_kind: r.lag_kind ?? null,
+  strength_model: r.strength_model ?? null, band_cap: r.band_cap ?? null, band_unknown: r.band_unknown ?? null,
+  band_tiers: r.band_tiers_json ?? null, relationship_discount: r.relationship_discount ?? null,
+  half_life_days: r.half_life_days ?? null, notification_date: r.notification_date ?? null,
+  sector: r.issuer_sector ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
   shares: r.shares ?? null, price_usd: r.price_usd ?? null, value_usd: r.value_usd ?? null,
@@ -43,14 +56,21 @@ const mapSignal = (r) => ({
     : 0,
   actor: r.actor_name ? {
     id: r.actor_id, name: r.actor_name, kind: r.actor_kind, role: r.actor_role_now ?? r.actor_role,
-    org: r.actor_org, alpha: r.actor_alpha
+    org: r.actor_org, alpha: r.actor_alpha, status: r.actor_status ?? "resolved",
+    chamber: r.actor_chamber ?? null,
+    committee: r.actor_committee ?? null,
+    committees: r.actor_committee ? String(r.actor_committee).split(",") : []
   } : null
 });
 
 const SIGNAL_SELECT = `
   SELECT s.*, a.name AS actor_name, a.kind AS actor_kind, a.role AS actor_role_now,
-         a.org AS actor_org, a.alpha AS actor_alpha
-  FROM signals s LEFT JOIN actors a ON a.id = s.actor_id`;
+         a.org AS actor_org, a.alpha AS actor_alpha, a.status AS actor_status, a.chamber AS actor_chamber,
+         a.committee AS actor_committee,
+         i.sector AS issuer_sector
+  FROM signals s
+  LEFT JOIN actors a ON a.id = s.actor_id
+  LEFT JOIN issuers i ON i.ticker = s.ticker`;
 
 /**
  * The index a score or ledger build may read: a row a later document replaced, or that a
@@ -191,13 +211,16 @@ export function getSignal(db, id, { today = null } = {}) {
   return row ? withAdjustedPrices(db, mapSignal(row), today) : null;
 }
 
-export function listActors(db, { kind, sort = "alpha", limit = 50, offset = 0 } = {}) {
+export function listActors(db, { kind, status, sort = "alpha", limit = 50, offset = 0 } = {}) {
   const order = sort === "signals" ? "signal_count DESC, alpha DESC" : "alpha DESC, signal_count DESC";
-  const where = kind ? "WHERE kind = ?" : "";
-  const params = kind ? [kind] : [];
+  const where = [];
+  const params = [];
+  if (kind) { where.push("kind = ?"); params.push(kind); }
+  if (status) { where.push("a.status = ?"); params.push(status); }
   return db.prepare(`
-    SELECT a.*, (SELECT COUNT(*) FROM signals s WHERE s.actor_id = a.id) AS signal_count
-    FROM actors a ${where} ORDER BY ${order} LIMIT ? OFFSET ?`)
+    SELECT a.*, (SELECT COUNT(*) FROM signals s WHERE s.actor_id = a.id) AS signal_count,
+      (SELECT group_concat(mc.comcode) FROM member_committees mc WHERE mc.bioguide_id = a.bioguide_id) AS committees
+    FROM actors a ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY ${order} LIMIT ? OFFSET ?`)
     .all(...params, clamp(limit, 1, 100), offset)
     .map((r) => ({ ...mapActor(r), signal_count: r.signal_count }));
 }
@@ -206,7 +229,36 @@ export function getActor(db, id) {
   const row = db.prepare("SELECT * FROM actors WHERE id = ?").get(id);
   if (!row) return null;
   const signals = db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.observed_at DESC LIMIT 20`).all(id).map(mapSignal);
-  return { ...mapActor(row), signals };
+  const actor = mapActor(row);
+  actor.committees = committeesOf(db, actor);
+  return { ...actor, signals };
+}
+
+/**
+ * Committee labels for an actor: the official assignments when the actor is a member, otherwise a
+ * demo actor's authored committee name. A live unresolved filer has no official answer yet.
+ */
+function committeesOf(db, actor) {
+  if (actor.bioguide_id) return memberCommittees(db, actor.bioguide_id);
+  if (!actor.committee) return [];
+  return String(actor.committee).split(",").map((name) => ({
+    comcode: null, rank: null, name: name.trim()
+  })).filter((entry) => entry.name);
+}
+
+/** Owner-relationship mix across an actor's current rows, for the member page. */
+export function relationshipMix(db, actorId) {
+  const counts = { self: 0, spouse: 0, dependent: 0, joint: 0, total: 0 };
+  const rows = db.prepare(`
+    SELECT s.relationship AS relationship, COUNT(*) AS n
+    FROM signals s WHERE s.actor_id = ? AND s.relationship IS NOT NULL AND ${CURRENT_SIGNAL}
+    GROUP BY s.relationship`).all(actorId);
+  for (const row of rows) {
+    if (!(row.relationship in counts)) continue;
+    counts[row.relationship] = row.n;
+    counts.total += row.n;
+  }
+  return counts;
 }
 
 /**
@@ -263,6 +315,17 @@ export function recentSameDirectionSignals(db, { ticker, direction, sinceDay, ex
 export function updateSignalDerived(db, rowKey, { strength, kind, crowding, title = null }) {
   db.prepare("UPDATE signals SET strength = ?, kind = ?, crowding = ?, title = COALESCE(?, title) WHERE row_key = ?")
     .run(strength, kind, crowding, title, rowKey);
+}
+
+/** Every signal a promoted actor holds, with the joined actor and issuer sector for re-derivation. */
+export function signalsForActor(db, actorId) {
+  return db.prepare(`${SIGNAL_SELECT} WHERE s.actor_id = ? ORDER BY s.id`).all(actorId).map(mapSignal);
+}
+
+/** Overwrite the derived fit and strength of one row after an identity resolution. */
+export function updateSignalFit(db, id, { committeeFit, strength }) {
+  db.prepare("UPDATE signals SET committee_fit = ?, strength = ? WHERE id = ?")
+    .run(committeeFit ? 1 : 0, strength, Number(id));
 }
 
 /** Unpriced days recorded for an issuer; a brief states them rather than hiding the outage. */
@@ -414,8 +477,13 @@ export function alertForDay(db, ticker, day) {
 export function liveQualifyingSignals(db, ticker, days, minStrength) {
   const marks = days.map(() => "?").join(",");
   return db.prepare(`
-    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at
+    SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at,
+           s.kind, s.strength_model, s.price_usd, s.price_at_disclosure, s.price_fallback,
+           s.actor_id, a.status AS actor_status, a.committee AS actor_committee,
+           i.sector AS issuer_sector
     FROM signals s
+    LEFT JOIN actors a ON a.id = s.actor_id
+    LEFT JOIN issuers i ON i.ticker = s.ticker
     WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
       AND s.calibration = 0
@@ -481,33 +549,60 @@ export function topSignalTitle(db, ticker) {
 export function ingestSignal(db, signal) {
   db.prepare(`
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
-      informed_at, observed_at, source_kind, source_ref, source_url, excerpt, provenance_quality,
+      informed_at, observed_at, source_kind, source_ref, source_url, source_id, provenance_floor,
+      reliability_discount, eligibility_rule, expected_move, lag_kind, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
-      co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
+      co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
+      amount_high, strength_model, band_cap, band_unknown, band_tiers_json, relationship_discount,
+      half_life_days, notification_date, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-    ON CONFLICT(external_id) DO UPDATE SET
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
       shares = excluded.shares, price_usd = excluded.price_usd,
       value_usd = excluded.value_usd, price_fallback = excluded.price_fallback,
       superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at,
+      row_index = excluded.row_index, asset = excluded.asset,
+      relationship = excluded.relationship, committee_fit = excluded.committee_fit,
+      amount_low = excluded.amount_low, amount_high = excluded.amount_high,
+      strength_model = COALESCE(excluded.strength_model, signals.strength_model),
+      band_cap = COALESCE(excluded.band_cap, signals.band_cap),
+      band_unknown = COALESCE(excluded.band_unknown, signals.band_unknown),
+      band_tiers_json = COALESCE(excluded.band_tiers_json, signals.band_tiers_json),
+      relationship_discount = COALESCE(excluded.relationship_discount, signals.relationship_discount),
+      half_life_days = COALESCE(excluded.half_life_days, signals.half_life_days),
+      notification_date = COALESCE(excluded.notification_date, signals.notification_date),
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
       ingest_run_id = COALESCE(excluded.ingest_run_id, signals.ingest_run_id),
       calibration = MAX(signals.calibration, excluded.calibration),
       calibration_run = COALESCE(excluded.calibration_run, signals.calibration_run),
-      actor_role = COALESCE(excluded.actor_role, signals.actor_role)`)
+      actor_role = COALESCE(excluded.actor_role, signals.actor_role),
+      source_id = COALESCE(excluded.source_id, signals.source_id),
+      provenance_floor = COALESCE(excluded.provenance_floor, signals.provenance_floor),
+      reliability_discount = COALESCE(excluded.reliability_discount, signals.reliability_discount),
+      eligibility_rule = COALESCE(excluded.eligibility_rule, signals.eligibility_rule),
+      expected_move = COALESCE(excluded.expected_move, signals.expected_move),
+      lag_kind = COALESCE(excluded.lag_kind, signals.lag_kind)`)
     .run(
       signal.external_id, signal.ticker, signal.actor_id ?? null, signal.lens, signal.kind,
       signal.direction, signal.title, signal.detail, signal.strength, signal.informed_at,
-      signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url, signal.excerpt,
+      signal.observed_at, signal.source_kind, signal.source_ref, signal.source_url,
+      signal.source_id ?? "sec-form4", signal.provenance_floor ?? null, signal.reliability_discount ?? null,
+      signal.eligibility_rule ?? null, signal.expected_move ?? null, signal.lag_kind ?? null,
+      signal.excerpt,
       signal.provenance_quality, signal.crowding, signal.price_at_disclosure, signal.cluster_key ?? null,
       signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null,
       signal.withdrawn_at ?? null, signal.row_key ?? null,
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
-      signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
+      signal.row_index ?? null, signal.asset ?? null, signal.relationship ?? null,
+      signal.committee_fit ? 1 : 0, signal.amount_low ?? null, signal.amount_high ?? null,
+      signal.strength_model ?? null, signal.band_cap ?? null, signal.band_unknown ?? null,
+      signal.band_tiers ?? null, signal.relationship_discount ?? null,
+      signal.half_life_days ?? null, signal.notification_date ?? null,
+      signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
       signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
       signal.calibration ? 1 : 0, signal.calibration_run ?? null, signal.actor_role ?? null,
@@ -525,22 +620,38 @@ export function upsertIssuerStub(db, { ticker, name, cik }) {
   db.prepare(`
     INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
       price, price_5d_ago, description)
-    VALUES(?, ?, COALESCE((SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL), 'Unknown'),
+    VALUES(?, ?, COALESCE(
+        (SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL),
+        (SELECT sector FROM universe WHERE ticker = ? AND sector IS NOT NULL),
+        'Unknown'),
       'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
     ON CONFLICT(ticker) DO UPDATE SET
       cik = excluded.cik,
       sector = excluded.sector,
       name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
     WHERE issuers.market_cap = 0`)
-    .run(ticker, name || ticker, cik, cik);
+    .run(ticker, name || ticker, cik, ticker, cik);
 }
 
-export function upsertActor(db, { id, name, role, org }) {
+export function upsertActor(db, {
+  id, name, role, org, kind = "insider", status = "resolved", chamber = null, state = null,
+  district = null, bioguideId = null, committee = null, queueReason = null, resolvedAt = null
+}) {
   db.prepare(`
-    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
-    VALUES(?, ?, 'insider', ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live Form 4.')
-    ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
-    .run(id, name, role, org ?? null);
+    INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio, status, chamber,
+      state, district, bioguide_id, committee, queue_reason, resolved_at)
+    VALUES(?, ?, ?, ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live filing.', ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      name = excluded.name, role = excluded.role, org = excluded.org, status = excluded.status,
+      chamber = COALESCE(excluded.chamber, actors.chamber),
+      state = COALESCE(excluded.state, actors.state),
+      district = COALESCE(excluded.district, actors.district),
+      bioguide_id = COALESCE(excluded.bioguide_id, actors.bioguide_id),
+      committee = COALESCE(excluded.committee, actors.committee),
+      queue_reason = COALESCE(excluded.queue_reason, actors.queue_reason),
+      resolved_at = COALESCE(excluded.resolved_at, actors.resolved_at)`)
+    .run(id, name, kind, role, org ?? null, status, chamber, state, district, bioguideId, committee,
+      queueReason, resolvedAt);
 }
 
 export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
@@ -553,34 +664,43 @@ export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
 
 export function upsertInboxRow(db, filing, state, extra = {}) {
   db.prepare(`
-    INSERT INTO filings_inbox(accession, cik, ticker, form_type, filed_at, fetched_at, state,
-      reject_reason, note, raw_path, document_url, period_of_report, original_submission_date,
-      deleted_at, amendment_of)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(accession) DO UPDATE SET
-      cik = excluded.cik, ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
+    INSERT INTO filings_inbox(source_id, accession, cik, subject, ticker, form_type, filed_at, fetched_at,
+      state, provenance_floor, reject_reason, note, raw_path, raw_sha256, document_url, period_of_report,
+      original_submission_date, deleted_at, amendment_of)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(source_id, accession) DO UPDATE SET
+      cik = COALESCE(excluded.cik, filings_inbox.cik),
+      subject = COALESCE(excluded.subject, filings_inbox.subject),
+      ticker = COALESCE(excluded.ticker, filings_inbox.ticker),
       form_type = excluded.form_type, filed_at = COALESCE(excluded.filed_at, filings_inbox.filed_at),
       state = CASE
         WHEN excluded.state = 'parsed' AND filings_inbox.superseded_by IS NOT NULL
         THEN 'superseded' ELSE excluded.state END,
       reject_reason = excluded.reject_reason, note = excluded.note,
       raw_path = COALESCE(excluded.raw_path, filings_inbox.raw_path),
+      raw_sha256 = COALESCE(excluded.raw_sha256, filings_inbox.raw_sha256),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE filings_inbox.raw_pruned_at END,
       document_url = COALESCE(excluded.document_url, filings_inbox.document_url),
       period_of_report = COALESCE(excluded.period_of_report, filings_inbox.period_of_report),
       original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
       deleted_at = excluded.deleted_at,
+      provenance_floor = COALESCE(excluded.provenance_floor, filings_inbox.provenance_floor),
       amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
     .run(
-      filing.accession, filing.cik, filing.ticker ?? null, filing.formType ?? "4",
-      filing.filedAt ?? null, filing.fetchedAt, state, extra.rejectReason ?? null, extra.note ?? null,
-      filing.rawPath ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
+      filing.sourceId ?? "sec-form4", filing.accession, filing.cik ?? null, filing.subject ?? null,
+      filing.ticker ?? null, filing.formType ?? "4", filing.filedAt ?? null, filing.fetchedAt, state,
+      filing.provenanceFloor ?? null, extra.rejectReason ?? null, extra.note ?? null,
+      filing.rawPath ?? null, filing.rawSha256 ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
       extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null
     );
 }
 
-export function setInboxTicker(db, accession, ticker) {
-  db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(ticker, accession);
+export function setInboxTicker(db, accession, ticker, sourceId = null) {
+  if (sourceId) {
+    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE source_id = ? AND accession = ?").run(ticker, sourceId, accession);
+  } else {
+    db.prepare("UPDATE filings_inbox SET ticker = ? WHERE accession = ?").run(ticker, accession);
+  }
 }
 
 export function filingRows(db, { state, ticker, limit = 50, offset = 0 }) {
@@ -595,11 +715,180 @@ export function filingRows(db, { state, ticker, limit = 50, offset = 0 }) {
 }
 
 export function filingStateCounts(db) {
-  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
+  const counts = { fetched: 0, parsed: 0, needs_ocr: 0, rejected: 0, superseded: 0, deleted: 0 };
   for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
     if (row.state in counts) counts[row.state] = row.n;
   }
   return counts;
+}
+
+/* --------------------------------------------------------------- members */
+
+/** The current House member list, minimal rows only. */
+export function memberRows(db) {
+  return db.prepare("SELECT * FROM members WHERE chamber = 'House' ORDER BY last_name, first_name").all();
+}
+
+/** Every stored member, House or Senate, for identity matching. */
+export function allMemberRows(db) {
+  return db.prepare("SELECT * FROM members ORDER BY last_name, first_name").all();
+}
+
+/** One member by bioguide id, for a manual resolution. */
+export function memberByBioguide(db, bioguideId) {
+  return db.prepare("SELECT * FROM members WHERE bioguide_id = ?").get(String(bioguideId)) ?? null;
+}
+
+/** Official assignments for one member, with the committee name when the list published it. */
+export function memberCommittees(db, bioguideId) {
+  return db.prepare(`
+    SELECT mc.comcode, mc.rank, c.name
+    FROM member_committees mc LEFT JOIN committees c ON c.comcode = mc.comcode
+    WHERE mc.bioguide_id = ? ORDER BY mc.comcode`).all(String(bioguideId));
+}
+
+/** A name search for the queue's member picker; exact-ish prefix on either name part. */
+export function searchMembers(db, q, limit = 20) {
+  const needle = `%${String(q ?? "").trim().toLowerCase()}%`;
+  return db.prepare(`
+    SELECT * FROM members
+    WHERE lower(last_name) LIKE ? OR lower(first_name) LIKE ? OR lower(name) LIKE ?
+    ORDER BY last_name, first_name LIMIT ?`).all(needle, needle, needle, clamp(limit, 1, 50));
+}
+
+/** Replace the member list with one official snapshot; the caller owns the transaction. */
+export function replaceMembers(db, members, { at }) {
+  db.prepare("DELETE FROM members").run();
+  db.prepare("DELETE FROM member_committees").run();
+  db.prepare("DELETE FROM committees").run();
+  const insert = db.prepare(`
+    INSERT INTO members(bioguide_id, first_name, last_name, name, suffix, state, district,
+      state_district, chamber, party, committees, updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const assignment = db.prepare(`
+    INSERT INTO member_committees(bioguide_id, comcode, rank, subcommittee_json, updated_at)
+    VALUES(?,?,?,?,?)`);
+  const committee = db.prepare(`
+    INSERT INTO committees(comcode, name, updated_at) VALUES(?,?,?)
+    ON CONFLICT(comcode) DO UPDATE SET name = COALESCE(excluded.name, committees.name), updated_at = excluded.updated_at`);
+  for (const member of members) {
+    const committees = member.committees ?? [];
+    insert.run(
+      member.bioguideId, member.firstName, member.lastName, member.name, member.suffix ?? null,
+      member.state, member.district, member.stateDistrict, member.chamber, member.party ?? null,
+      JSON.stringify(committees), at
+    );
+    for (const entry of committees) {
+      assignment.run(member.bioguideId, entry.comcode, entry.rank ?? null, JSON.stringify(entry.subcommittees ?? []), at);
+      committee.run(entry.comcode, entry.name ?? null, at);
+    }
+  }
+}
+
+/* --------------------------------------------------------------- identity queue */
+
+/** Keep one review row per source document; a rerun refreshes its evidence, never reopens it. */
+export function upsertIdentityQueue(db, {
+  sourceId, accession, actorId, reason, identityKey = null, filer, candidates = [], note, at
+}) {
+  db.prepare(`
+    INSERT INTO identity_queue(source_id, accession, actor_id, reason, identity_key, filer_json, candidates_json, note, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(source_id, accession) DO UPDATE SET
+      actor_id = excluded.actor_id, reason = excluded.reason, identity_key = excluded.identity_key,
+      filer_json = excluded.filer_json,
+      candidates_json = excluded.candidates_json, note = excluded.note`)
+    .run(String(sourceId), String(accession), actorId, reason, identityKey, JSON.stringify(filer ?? {}),
+      JSON.stringify(candidates), note ?? null, at);
+}
+
+/** The open review queue, newest first, with only the fields an operator needs. */
+export function identityQueue(db, { state = "open", limit = 100, offset = 0 } = {}) {
+  const rows = db.prepare(`
+    SELECT q.*, a.name AS actor_name, a.status AS actor_status, i.document_url, i.form_type
+    FROM identity_queue q
+    LEFT JOIN actors a ON a.id = q.actor_id
+    LEFT JOIN filings_inbox i ON i.source_id = q.source_id AND i.accession = q.accession
+    ${state ? "WHERE q.state = ?" : ""}
+    ORDER BY q.created_at DESC, q.id DESC LIMIT ? OFFSET ?`)
+    .all(...(state ? [state] : []), clamp(limit, 1, 200), offset);
+  return rows.map((row) => ({
+    ...row,
+    filer: JSON.parse(row.filer_json || "{}"),
+    candidates: JSON.parse(row.candidates_json || "[]")
+  }));
+}
+
+export function identityQueueCount(db) {
+  return db.prepare("SELECT COUNT(*) AS n FROM identity_queue WHERE state = 'open'").get().n;
+}
+
+export function identityQueueRow(db, id) {
+  return db.prepare("SELECT * FROM identity_queue WHERE id = ?").get(Number(id)) ?? null;
+}
+
+/** The member actor a previous manual resolution pinned to this filer key, if any. */
+export function identityAlias(db, identityKey) {
+  return db.prepare("SELECT * FROM identity_aliases WHERE identity_key = ?").get(String(identityKey)) ?? null;
+}
+
+export function upsertIdentityAlias(db, { identityKey, actorId, bioguideId, at }) {
+  db.prepare(`
+    INSERT INTO identity_aliases(identity_key, actor_id, bioguide_id, created_at)
+    VALUES(?,?,?,?)
+    ON CONFLICT(identity_key) DO UPDATE SET actor_id = excluded.actor_id,
+      bioguide_id = excluded.bioguide_id, created_at = excluded.created_at`)
+    .run(String(identityKey), actorId, String(bioguideId), at);
+}
+
+/** The open rows one unresolved actor still holds. */
+export function openIdentityQueueForActor(db, actorId) {
+  return db.prepare("SELECT * FROM identity_queue WHERE actor_id = ? AND state = 'open'").all(actorId);
+}
+
+/**
+ * Promote an unresolved actor onto the official member actor. Every stored signal moves with it,
+ * the queue rows close against the new actor and the old placeholder is removed. Returns null when
+ * the actor or the member is unknown.
+ */
+export function promoteActorToMember(db, { actorId, member, at, note = null }) {
+  const actor = db.prepare("SELECT * FROM actors WHERE id = ?").get(actorId);
+  if (!actor) return null;
+  if (actor.status !== "unresolved") return { conflict: "actor_resolved", actor };
+  if (!member) return { conflict: "member_unknown" };
+
+  const targetId = `bioguide:${member.bioguide_id}`;
+  const committees = memberCommittees(db, member.bioguide_id).map((entry) => entry.comcode).join(",");
+  const role = member.chamber === "Senate" ? "Senator" : "Representative";
+  const existing = db.prepare("SELECT * FROM actors WHERE id = ?").get(targetId);
+  if (existing) {
+    db.prepare(`UPDATE actors SET status = 'resolved', role = ?, chamber = ?, state = ?, district = ?,
+      bioguide_id = ?, committee = COALESCE(?, committee), resolved_at = ?, queue_reason = NULL
+      WHERE id = ?`)
+      .run(role, member.chamber, member.state, member.district, member.bioguide_id, committees || null, at, targetId);
+  } else {
+    db.prepare(`INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio, status,
+      chamber, state, district, bioguide_id, committee, resolved_at)
+      VALUES(?, ?, 'politician', ?, ?, 0.5, 0.5, 0, 'Member identity resolved from the official House list.',
+        'resolved', ?, ?, ?, ?, ?, ?)`)
+      .run(targetId, member.name, role, member.chamber, member.chamber, member.state, member.district,
+        member.bioguide_id, committees || null, at);
+  }
+
+  const signals = db.prepare("UPDATE signals SET actor_id = ? WHERE actor_id = ?").run(targetId, actorId).changes;
+  // Pin the filer key so later index evidence resolves instead of reopening a placeholder.
+  const keys = db.prepare("SELECT identity_key FROM identity_queue WHERE actor_id = ? AND state = 'open'")
+    .all(actorId).map((row) => row.identity_key).filter(Boolean);
+  for (const key of keys) {
+    upsertIdentityAlias(db, { identityKey: key, actorId: targetId, bioguideId: member.bioguide_id, at });
+  }
+  const queued = db.prepare(`
+    UPDATE identity_queue SET actor_id = ?, state = 'resolved', resolved_at = ?,
+      resolved_bioguide_id = ?, note = COALESCE(?, note)
+    WHERE actor_id = ? AND state = 'open'`)
+    .run(targetId, at, member.bioguide_id, note, actorId).changes;
+  db.prepare("DELETE FROM actors WHERE id = ?").run(actorId);
+  return { actorId: targetId, signals_reassigned: Number(signals), queue_rows: Number(queued) };
 }
 
 /* ----------------------------------------------------------------- ingest */
@@ -615,43 +904,62 @@ export function ingestUniverse(db) {
     ORDER BY u.ticker`).all();
 }
 
-export function ingestCursor(db, cik) {
-  return db.prepare("SELECT * FROM ingest_cursors WHERE cik = ?").get(String(cik)) ?? null;
+/** One source cursor by subject. `subject` is a reporting CIK for EDGAR, any stable key otherwise. */
+export function sourceCursor(db, sourceId, subject) {
+  return db.prepare("SELECT * FROM ingest_cursors WHERE source_id = ? AND cik = ?")
+    .get(String(sourceId), String(subject)) ?? null;
 }
 
-/** Advance the cursor forward only; a late older acceptance never winds it back. */
-export function advanceIngestCursor(db, cik, { accession, acceptedAt, at }) {
+/** Advance a source cursor forward only; a late older acceptance never winds it back. */
+export function advanceSourceCursor(db, sourceId, subject, { externalId, accepted_at, at }) {
   db.prepare(`
-    INSERT INTO ingest_cursors(cik, last_accession, last_acceptance_at, updated_at)
-    VALUES(?,?,?,?)
-    ON CONFLICT(cik) DO UPDATE SET
+    INSERT INTO ingest_cursors(source_id, cik, last_accession, last_acceptance_at, updated_at)
+    VALUES(?,?,?,?,?)
+    ON CONFLICT(source_id, cik) DO UPDATE SET
       last_accession = CASE
         WHEN ingest_cursors.last_acceptance_at IS NULL OR excluded.last_acceptance_at >= ingest_cursors.last_acceptance_at
         THEN excluded.last_accession ELSE ingest_cursors.last_accession END,
       last_acceptance_at = MAX(COALESCE(ingest_cursors.last_acceptance_at, excluded.last_acceptance_at), excluded.last_acceptance_at),
       updated_at = excluded.updated_at`)
-    .run(String(cik), accession, acceptedAt, at);
+    .run(String(sourceId), String(subject), externalId, accepted_at, at);
 }
 
-export function inboxState(db, accession) {
-  return db.prepare("SELECT state FROM filings_inbox WHERE accession = ?").get(accession)?.state ?? null;
+/** The EDGAR Form 4 cursor for a CIK; the default source keeps its historical call shape. */
+export function ingestCursor(db, cik) {
+  return sourceCursor(db, "sec-form4", cik);
 }
 
-export function inboxRow(db, accession) {
-  return db.prepare("SELECT * FROM filings_inbox WHERE accession = ?").get(accession) ?? null;
+export function advanceIngestCursor(db, cik, { accession, accepted_at, at }) {
+  return advanceSourceCursor(db, "sec-form4", cik, { externalId: accession, accepted_at, at });
+}
+
+/** One inbox row by accession, scoped to a source when one is given. */
+export function inboxRow(db, accession, sourceId = null) {
+  return (sourceId
+    ? db.prepare("SELECT * FROM filings_inbox WHERE source_id = ? AND accession = ?").get(sourceId, accession)
+    : db.prepare("SELECT * FROM filings_inbox WHERE accession = ? ORDER BY id LIMIT 1").get(accession)) ?? null;
+}
+
+export function inboxState(db, accession, sourceId = null) {
+  return inboxRow(db, accession, sourceId)?.state ?? null;
 }
 
 /**
- * Re-open one rejected filing for a retry and rewind its issuer's cursor to the catch-up floor.
+ * Re-open one rejected filing for a retry and rewind its subject cursor to the catch-up floor.
  * The next run rediscovery must offer the accession again, which the seven-day window bounds.
+ * The source and the cursor subject come from the row, so no CIK is assumed.
  * Returns the row that was reopened, or null when it was not a rejection.
  */
-export function retryRejectedFiling(db, accession, { at, note }) {
-  const row = inboxRow(db, accession);
+export function retryRejectedFiling(db, accession, { at, note, sourceId = null }) {
+  const row = inboxRow(db, accession, sourceId);
   if (!row || row.state !== "rejected") return null;
-  db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE accession = ?")
-    .run(note, accession);
-  db.prepare("DELETE FROM ingest_cursors WHERE cik = ?").run(row.cik);
+  db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE id = ?")
+    .run(note, row.id);
+  const subject = row.subject ?? row.cik;
+  if (subject) {
+    db.prepare("DELETE FROM ingest_cursors WHERE source_id = ? AND cik = ?")
+      .run(row.source_id ?? "sec-form4", subject);
+  }
   return { ...row, retried_at: at };
 }
 
@@ -673,6 +981,23 @@ export function amendmentCandidates(db, { cik, periodOfReport, originalSubmissio
     ORDER BY f.filed_at, f.accession`).all(String(cik), excludeAccession, periodOfReport, date, date);
 }
 
+/**
+ * Prior House accessions whose rows are restated by an incoming amendment. House PDFs carry no
+ * original Filing ID, so the match is the filer plus an overlapping (asset, trade date, direction)
+ * row; a superseded accession stays a candidate so a second amendment extends the chain.
+ */
+export function houseAmendmentCandidates(db, { sourceId, actorId, rows, excludeAccession }) {
+  if (!sourceId || !actorId || !rows?.length) return [];
+  const tuples = rows.map(() => "(s.asset = ? AND s.informed_at = ? AND s.direction = ?)").join(" OR ");
+  const params = rows.flatMap((row) => [row.asset, row.trade_date, row.direction]);
+  return db.prepare(`
+    SELECT DISTINCT f.accession, f.filed_at, f.superseded_by FROM signals s
+    JOIN filings_inbox f ON f.source_id = s.source_id AND f.accession = s.accession
+    WHERE s.source_id = ? AND s.actor_id = ? AND f.accession <> ?
+      AND f.state IN ('parsed','superseded') AND (${tuples})
+    ORDER BY f.filed_at, f.accession`).all(sourceId, actorId, excludeAccession, ...params);
+}
+
 /** The reporting-owner CIK set recorded on an accession's rows; the lead actor ids are padded. */
 export function accessionOwnerCiks(db, accession) {
   const owners = new Set();
@@ -692,41 +1017,53 @@ export function accessionRowContent(db, accession) {
  * Put a document back at the head of its amendment chain: its rows and inbox row stop pointing at a
  * superseder. A document that was deleted stays `deleted`; only a `superseded` state is restored.
  */
-export function restoreAccession(db, accession) {
-  db.prepare("UPDATE signals SET superseded_by = NULL WHERE accession = ? AND superseded_by IS NOT NULL")
-    .run(accession);
+export function restoreAccession(db, accession, sourceId = null) {
+  const signalWhere = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const signalParams = sourceId ? [sourceId, accession] : [accession];
+  db.prepare(`UPDATE signals SET superseded_by = NULL
+    WHERE ${signalWhere} AND superseded_by IS NOT NULL`).run(...signalParams);
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [sourceId, accession] : [accession];
   db.prepare(`UPDATE filings_inbox SET superseded_by = NULL,
       state = CASE WHEN state = 'superseded' THEN 'parsed' ELSE state END
-    WHERE accession = ?`).run(accession);
+    WHERE ${where}`).run(...params);
 }
 
 /** Date the inbox row of an older document that arrived after a newer one. */
-export function setInboxSupersededBy(db, accession, supersededBy) {
-  db.prepare("UPDATE filings_inbox SET superseded_by = ?, state = 'superseded' WHERE accession = ?")
-    .run(supersededBy, accession);
+export function setInboxSupersededBy(db, accession, supersededBy, sourceId = null) {
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [supersededBy, sourceId, accession] : [supersededBy, accession];
+  db.prepare(`UPDATE filings_inbox SET superseded_by = ?, state = 'superseded' WHERE ${where}`).run(...params);
 }
 
-export function supersedeAccession(db, { accession, supersededBy, note, at }) {
+export function supersedeAccession(db, { accession, supersededBy, note, at, sourceId = null }) {
+  const signalWhere = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const signalParams = sourceId ? [supersededBy, sourceId, accession, supersededBy] : [supersededBy, accession, supersededBy];
   const changed = db.prepare(`
     UPDATE signals SET superseded_by = ?, withdrawn_at = NULL
-    WHERE accession = ? AND COALESCE(superseded_by, '') <> ?`)
-    .run(supersededBy, accession, supersededBy).changes;
+    WHERE ${signalWhere} AND COALESCE(superseded_by, '') <> ?`).run(...signalParams).changes;
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [supersededBy, note ?? null, sourceId, accession] : [supersededBy, note ?? null, accession];
   db.prepare(`
     UPDATE filings_inbox SET state = 'superseded', superseded_by = ?, reject_reason = NULL,
       note = COALESCE(?, note), deleted_at = NULL
-    WHERE accession = ?`).run(supersededBy, note ?? null, accession);
+    WHERE ${where}`).run(...params);
   return changed;
 }
 
 /** A tolerated post-acceptance deletion: the accession stays visible, its rows leave the index. */
-export function markAccessionDeleted(db, { accession, note, at }) {
+export function markAccessionDeleted(db, { accession, note, at, sourceId = null }) {
+  const signalWhere = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const signalParams = sourceId ? [at, sourceId, accession] : [at, accession];
   const withdrawn = db.prepare(`
     UPDATE signals SET withdrawn_at = ?
-    WHERE accession = ? AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(at, accession).changes;
+    WHERE ${signalWhere} AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(...signalParams).changes;
+  const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const params = sourceId ? [note, at, sourceId, accession] : [note, at, accession];
   db.prepare(`
     UPDATE filings_inbox SET state = 'deleted', reject_reason = NULL, note = ?,
       deleted_at = ?
-    WHERE accession = ?`).run(note, at, accession);
+    WHERE ${where}`).run(...params);
   return withdrawn;
 }
 
@@ -788,6 +1125,25 @@ export function recentIngestErrors(db, limit = 5) {  return db.prepare(`
     ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 50));
 }
 
+/**
+ * The recent runs with their stage map, for per-source health. A source's health is read back from
+ * its own `source:<id>` stage, so the status payload can separate an EDGAR failure from a House one
+ * without a second run table.
+ */
+export function recentRunStages(db, limit = 100) {
+  return db.prepare(`
+    SELECT id, started_at, finished_at, status, error, stages_json FROM ingest_runs
+    WHERE COALESCE(dry_run, 0) = 0 ORDER BY started_at DESC, id DESC LIMIT ?`).all(clamp(limit, 1, 200))
+    .map((row) => ({
+      id: row.id,
+      started_at: row.started_at,
+      finished_at: row.finished_at,
+      status: row.status,
+      error: row.error,
+      stages: parseStages(row.stages_json)
+    }));
+}
+
 export function ingestRunCounts(db) {
   const counts = { running: 0, ok: 0, partial: 0, failed: 0, skipped: 0 };
   for (const row of db.prepare("SELECT status, COUNT(*) AS n FROM ingest_runs GROUP BY status").all()) {
@@ -810,31 +1166,32 @@ export function backfillUniverse(db) {
   return db.prepare("SELECT cik, ticker, name, delisted_at FROM universe ORDER BY ticker").all();
 }
 
-export function backfillProgress(db, cik) {
-  return db.prepare("SELECT * FROM backfill_progress WHERE cik = ?").get(String(cik)) ?? null;
+export function backfillProgress(db, cik, sourceId = "sec-form4") {
+  return db.prepare("SELECT * FROM backfill_progress WHERE source_id = ? AND cik = ?")
+    .get(String(sourceId), String(cik)) ?? null;
 }
 
-export function startBackfillIssuer(db, cik, at) {
+export function startBackfillIssuer(db, cik, at, sourceId = "sec-form4") {
   db.prepare(`
-    INSERT INTO backfill_progress(cik, started_at, updated_at) VALUES(?,?,?)
-    ON CONFLICT(cik) DO UPDATE SET started_at = COALESCE(backfill_progress.started_at, excluded.started_at),
+    INSERT INTO backfill_progress(source_id, cik, started_at, updated_at) VALUES(?,?,?,?)
+    ON CONFLICT(source_id, cik) DO UPDATE SET started_at = COALESCE(backfill_progress.started_at, excluded.started_at),
       updated_at = excluded.updated_at, finished_at = NULL`)
-    .run(String(cik), at, at);
+    .run(String(sourceId), String(cik), at, at);
 }
 
 /** Record a completed page and its counters; this is the resume point. */
-export function advanceBackfillPage(db, cik, { at, seen = 0, fetched = 0, stored = 0, rejects = 0, deletions = 0 }) {
+export function advanceBackfillPage(db, cik, { at, seen = 0, fetched = 0, stored = 0, rejects = 0, deletions = 0 }, sourceId = "sec-form4") {
   db.prepare(`
     UPDATE backfill_progress SET pages_done = pages_done + 1,
       filings_seen = filings_seen + ?, filings_fetched = filings_fetched + ?,
       signals_stored = signals_stored + ?, rejects = rejects + ?, deletions = deletions + ?,
-      updated_at = ? WHERE cik = ?`)
-    .run(seen, fetched, stored, rejects, deletions, at, String(cik));
+      updated_at = ? WHERE source_id = ? AND cik = ?`)
+    .run(seen, fetched, stored, rejects, deletions, at, String(sourceId), String(cik));
 }
 
-export function finishBackfillIssuer(db, cik, at) {
-  db.prepare("UPDATE backfill_progress SET finished_at = ?, updated_at = ? WHERE cik = ?")
-    .run(at, at, String(cik));
+export function finishBackfillIssuer(db, cik, at, sourceId = "sec-form4") {
+  db.prepare("UPDATE backfill_progress SET finished_at = ?, updated_at = ? WHERE source_id = ? AND cik = ?")
+    .run(at, at, String(sourceId), String(cik));
 }
 
 export function resetBackfillProgress(db) {
@@ -1002,6 +1359,28 @@ export function upsertPriceBar(db, bar) {
 
 export function getPriceBar(db, ticker, d) {
   return db.prepare("SELECT * FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
+}
+
+/**
+ * Settle every still-unpriced row on a ticker/day with a close the price hook just cached, the
+ * calibration rows included; the clearing timestamp is the caller's.
+ */
+export function settleSignalClose(db, { ticker, d, close }) {
+  return db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
+    WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
+      AND (price_usd IS NULL OR price_usd <= 0)`)
+    .run(close, close, String(ticker).toUpperCase(), d).changes;
+}
+
+/** The committee codes an official member currently carries, for the store's fit join. */
+export function memberCommitteeCodes(db, bioguideId) {
+  return db.prepare("SELECT comcode FROM member_committees WHERE bioguide_id = ?")
+    .all(String(bioguideId)).map((entry) => entry.comcode);
+}
+
+/** The issuer's sector, or null before the stub has one, for the store's fit join. */
+export function issuerSector(db, ticker) {
+  return db.prepare("SELECT sector FROM issuers WHERE ticker = ?").get(String(ticker))?.sector ?? null;
 }
 
 export function rawClose(db, ticker, d) {
@@ -1419,10 +1798,17 @@ export function pendingEntriesDue(db, day) {
   return counts;
 }
 
-/** Every actor with its cohort evidence, unpaged, for one snapshot's shrinkage. */
+/**
+ * Every actor with its cohort evidence and live committee assignments, unpaged, for one
+ * snapshot's shrinkage. Scoring needs the whole roster: a member outside the first hundred by
+ * alpha must still be found when their filing is scored.
+ */
 export function allActorsWithEvidence(db) {
   const evidence = actorEvidence(db);
-  return db.prepare("SELECT * FROM actors").all().map((row) => {
+  return db.prepare(`
+    SELECT a.*, (SELECT group_concat(mc.comcode) FROM member_committees mc
+      WHERE mc.bioguide_id = a.bioguide_id) AS committees
+    FROM actors a`).all().map((row) => {
     const entry = evidence.get(row.id);
     return { ...mapActor(row), cohort_n: entry?.n ?? 0, cohort_hits: entry?.hits ?? 0 };
   });
@@ -1537,4 +1923,6 @@ export function ledgerCohortRows(db, { state = "all", horizon = null, limit = 10
   return db.prepare(`SELECT c.* FROM cohorts c
     ${where} ORDER BY c.observed_at DESC, c.horizon_days, c.id LIMIT ?`).all(...params, clamp(limit, 1, 200));
 }
+
+
 
