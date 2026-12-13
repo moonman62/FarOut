@@ -22,7 +22,12 @@ const mapActor = (r) => ({
 
 const byPublicDay = "COALESCE(NULLIF(s.publication_date, ''), substr(s.observed_at, 1, 10))";
 
+// The documented cover states. A stored state wins; an older row without one is derived from the
+// number alone, which can never recover `no_adv` because zero ADV was not stored beside it.
+const COVER_STATES = new Set(["reported", "sentinel", "no_adv", "unavailable"]);
 const daysToCoverState = (row) => {
+  const stored = String(row.days_to_cover_state ?? "");
+  if (COVER_STATES.has(stored)) return stored;
   if (row.days_to_cover == null) return "unavailable";
   if (Number(row.days_to_cover) === 999.99) return "sentinel";
   return "reported";
@@ -612,11 +617,12 @@ export function ingestSignal(db, signal) {
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
       amount_high, strength_model, band_cap, band_unknown, band_tiers_json, relationship_discount,
-      half_life_days, publication_date, settlement_date, ratio, days_to_cover, ratio_tiers_json,
+      half_life_days, publication_date, settlement_date, ratio, days_to_cover, days_to_cover_state,
+      ratio_tiers_json,
       notification_date, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
@@ -636,6 +642,7 @@ export function ingestSignal(db, signal) {
       settlement_date = COALESCE(excluded.settlement_date, signals.settlement_date),
       ratio = COALESCE(excluded.ratio, signals.ratio),
       days_to_cover = COALESCE(excluded.days_to_cover, signals.days_to_cover),
+      days_to_cover_state = COALESCE(excluded.days_to_cover_state, signals.days_to_cover_state),
       ratio_tiers_json = COALESCE(excluded.ratio_tiers_json, signals.ratio_tiers_json),
       notification_date = COALESCE(excluded.notification_date, signals.notification_date),
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
@@ -666,7 +673,8 @@ export function ingestSignal(db, signal) {
       signal.strength_model ?? null, signal.band_cap ?? null, signal.band_unknown ?? null,
       signal.band_tiers ?? null, signal.relationship_discount ?? null,
       signal.half_life_days ?? null, signal.publication_date ?? "", signal.settlement_date ?? null,
-      signal.ratio ?? null, signal.days_to_cover ?? null, signal.ratio_tiers ?? null,
+      signal.ratio ?? null, signal.days_to_cover ?? null, signal.days_to_cover_state ?? null,
+      signal.ratio_tiers ?? null,
       signal.notification_date ?? null,
       signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,

@@ -301,6 +301,7 @@ export function store(db, record) {
       settlement_date: settlement,
       ratio: facts.ratio,
       days_to_cover: row.days_to_cover,
+      days_to_cover_state: facts.days_to_cover_state,
       source_kind: "finra_short_interest",
       source_ref: `SHORT-INTEREST ${accession} ${row.symbol}`,
       source_url: FINRA_API_URL,

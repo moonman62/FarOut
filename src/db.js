@@ -31,6 +31,7 @@ const SIGNAL_COLUMNS = {
   settlement_date: "TEXT",
   ratio: "REAL",
   days_to_cover: "REAL",
+  days_to_cover_state: "TEXT",
   ratio_tiers_json: "TEXT",
   notification_date: "TEXT",
   document_type: "TEXT",

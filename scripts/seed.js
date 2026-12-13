@@ -449,6 +449,10 @@ export function seed(db, { now = NOW } = {}) {
           settlement_date: positioning ? settlement : null,
           ratio: positioning ? entry.ratio ?? 1 : null,
           days_to_cover: positioning && financial ? entry.days_to_cover ?? null : null,
+          days_to_cover_state: positioning
+            ? (!financial ? "unavailable"
+              : entry.days_to_cover === 999.99 ? "sentinel" : "reported")
+            : null,
           accession,
           committee_fit: house ? entry.fit ?? 1 : 0,
           document_type: house ? "PTR" : null,
@@ -467,9 +471,9 @@ export function seed(db, { now = NOW } = {}) {
             source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status,source,as_of,
             source_id,eligibility_rule,expected_move,lag_kind,strength_model,band_cap,band_unknown,band_tiers_json,
             relationship_discount,half_life_days,relationship,amount_low,amount_high,
-            publication_date,settlement_date,ratio,days_to_cover,ratio_tiers_json,
+            publication_date,settlement_date,ratio,days_to_cover,days_to_cover_state,ratio_tiers_json,
             accession,committee_fit,document_type)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
           signal.external_id, signal.ticker, signal.actor_id, signal.lens, signal.kind, signal.direction, signal.title,
           signal.detail, signal.strength, signal.informed_at, signal.observed_at, signal.source_kind, signal.source_ref,
           signal.source_url, signal.excerpt, signal.provenance_quality, signal.crowding, signal.price_at_disclosure,
@@ -477,7 +481,7 @@ export function seed(db, { now = NOW } = {}) {
           signal.expected_move, signal.lag_kind, signal.strength_model, signal.band_cap, signal.band_unknown,
           signal.band_tiers, signal.relationship_discount, signal.half_life_days, signal.relationship,
           signal.amount_low, signal.amount_high, signal.publication_date, signal.settlement_date,
-          signal.ratio, signal.days_to_cover, signal.ratio_tiers,
+          signal.ratio, signal.days_to_cover, signal.days_to_cover_state, signal.ratio_tiers,
           signal.accession, signal.committee_fit, signal.document_type
         );
         } catch (err) {
