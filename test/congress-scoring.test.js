@@ -341,9 +341,9 @@ test("book eligibility is the explicit price, fit and identity conjunction, not 
   assert.equal(unpriced.components.book_eligible, false);
 });
 
-test("aix-1 is untouched and the live version is aix-3", () => {
+test("aix-1 is untouched and the live version is aix-4", () => {
   assert.equal(METHODOLOGY_VERSION, "aix-1");
-  assert.equal(VERSION, "aix-3");
+  assert.equal(VERSION, "aix-4");
   const legacy = scoreSignal(signal({ strength: 5 }), actor(), NOW, 100, { version: METHODOLOGY_VERSION });
   assert.equal(legacy.components.strength, 5);
   assert.equal(legacy.methodology_version, METHODOLOGY_VERSION);

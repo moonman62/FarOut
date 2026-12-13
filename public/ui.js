@@ -155,6 +155,46 @@ export function drift(value, direction) {
   return el("span", { class: `drift ${SIDE[direction] ?? ""}` }, fmt.pct(Number(value)));
 }
 
+/* Positioning fields are structural: the two dates read apart, the ratio is its own figure and
+   the source_ref is the attribution. The title and detail already carry the sentence, so this is
+   compact data, never a repeated sentence. Dossier text imports the same formatters, so a cover
+   state cannot read one way in the brief and another on the wire. */
+
+const isOcc = (signal) => signal.source_id === "occ-options" || signal.source_kind === "occ_options";
+
+const COVER_TEXT = {
+  reported: (signal) => `days to cover ${Number(signal.days_to_cover)}`,
+  sentinel: () => "days to cover N/A (999.99 sentinel)",
+  no_adv: () => "days to cover N/A (no average volume)",
+  unavailable: () => "days to cover unavailable"
+};
+
+export function coverText(signal) {
+  const state = COVER_TEXT[signal.days_to_cover_state] ? signal.days_to_cover_state : "unavailable";
+  return COVER_TEXT[state](signal);
+}
+
+/** A threshold multiple as a compact figure; unknown and null both read as unavailable. */
+export function ratioText(value) {
+  return value != null && Number.isFinite(Number(value)) ? `${Number(value)}×` : "ratio unavailable";
+}
+
+export function positioningMeta(signal) {
+  return el("span", { class: "positioning-meta" },
+    el("span", {}, "published ", signal.publication_date ?? "unknown"),
+    el("span", {}, isOcc(signal) ? "report session " : "settlement ", signal.settlement_date ?? "unknown"),
+    signal.ratio != null && Number.isFinite(Number(signal.ratio))
+      ? el("span", {}, ratioText(signal.ratio))
+      : el("span", { class: "sub" }, ratioText(null)),
+    el("span", {
+      class: signal.days_to_cover_state === "unavailable" || signal.days_to_cover_state === "no_adv" ? "sub" : null
+    }, coverText(signal)),
+    signal.source_ref
+      ? el("a", { class: "attr", href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
+          signal.source_ref)
+      : el("span", { class: "sub" }, "attribution unavailable"));
+}
+
 /* Labels, figures and bars. */
 
 export function label(text, cls) {

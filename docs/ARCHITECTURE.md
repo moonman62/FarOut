@@ -21,8 +21,13 @@ AI agent (JSON + API key) ─┘
 - `src/repo.js` — all SQL. Routes never build SQL strings.
 - `src/scoring.js` — pure functions: signal quality, recency, edge, corroboration, issuer index. No I/O, deterministic, unit-tested.
 - `src/form4.js` — pure Form 4 XML parser: non-derivative `P`/`S` rows or a typed rejection. No I/O.
+- `src/short-interest.js` — pure FINRA cycle mapping: quoted-safe CSV, the prior-cycle comparison, the change/float/cover floors and the sentinel and zero-ADV cover states. No I/O.
+- `src/finra.js` — the FINRA short-interest domain: the Rule 4560 settlement/publication calendar, due-cycle selection, raw-result validation and the paced async bulk transport.
+- `src/options-signals.js` — pure OCC classification: the 20-session median, volume and contract floors, and the moneyness skew proxy with its own typed unavailability reason.
 - `src/sources/contract.js` — the source contract: descriptor fields, loud registration validation, the eligibility-rule registry and the source registry.
 - `src/sources/form4.js` — the EDGAR Form 4 adapter: submissions and company-index discovery, raw XML fetch, parser dispatch, store.
+- `src/sources/finra.js` — the FINRA adapter: publication-cursor discovery, the exchange-file alias lookup for class shares, store and calibration pricing hook.
+- `src/sources/occ.js` — the OCC adapter: one paced per-symbol fetch with a raw cache, volume and open-interest parsing, signal store and the spot price hook.
 - `src/sources/house-ptr.js` — the House Clerk PTR adapter: one index read per run, `P` rows past the DocID cursor, re-resolving every printed filer at store time. It registers `committee_fit` at import.
 - `src/sources/index.js` — the one registration point for sources; jobs list it.
 - `src/document-text.js` — the PDF text seam over `pdfjs-dist`: positioned text items, typed errors for an encrypted or malformed document, and no text for a scan. The only runtime package lives here.
@@ -46,6 +51,7 @@ AI agent (JSON + API key) ─┘
 - `src/ingest-status.js` — health payload: overall health, per-source health, last run, last success, last bad night, counts, current errors.
 - `src/universe.js` — parse the committed ticker snapshot, resolve it and the watchlist to SEC CIKs, mark vanished names delisted. Dry-run capable.
 - `src/prices.js` — paced browser-UA Yahoo daily transport, raw-bar cache, unpriced-day marking and split maths. No network in tests.
+- `src/floats.js` — the SEC shares-outstanding float proxy refresh: company-concept parsing, the 30-day cache and the unknown stays named.
 - `src/retention.js` — raw-XML retention: prunes past 90 days unless an open cohort or pick still cites the document.
 - `src/rotating-log.js` — bounded rotating nightly log (size cap, kept generations).
 - `src/contact.js` — the single declared SEC contact and its User-Agent; jobs refuse before any network call while unset.
@@ -85,7 +91,7 @@ House discovery flow (ticket 03): `one GET of the year's FD.zip index → XML ro
 
 Transaction nests through savepoints, so `runDaily` can wrap a cursor advance and `storeFiling` (which opens its own transaction) per filing without a "transaction within a transaction" error.
 
-Calibration backfill flow (tickets 09, 11): `every source through the same intake seam → EDGAR submissions pages (delisted universe names included) and House annual index pages, window-filtered → the source's optional pre-store price hook requests explicit Yahoo chunks around each trade date → accession XML or PDF → store with calibration flags → per-page progress → role evidence`. It never calls the ledger. A completed issuer or page is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact, and the nightly price pass skips calibration rows so the evidence a completed run reported stays put.
+Calibration backfill flow (tickets 09, 11): `every source through the same intake seam → EDGAR submissions pages (delisted universe names included), House annual index pages and FINRA publication cycles, window-filtered → the source's optional pre-store price hook requests explicit Yahoo chunks around each trade date → accession XML/JSON or PDF → store with calibration flags → per-page or per-cycle progress → role evidence`. The FINRA walk goes oldest first and re-fetches a pruned prior before comparing, or skips the cycle with a reason. It never calls the ledger. A completed issuer, page or cycle is skipped on a rerun; an incomplete page is replayed, and an accession that answers 403/404 is a tolerated deletion. The backfill's own cursor keeps the nightly seven-day floor intact, and the nightly price pass skips calibration rows so the evidence a completed run reported stays put.
 
 ## Failure modes
 

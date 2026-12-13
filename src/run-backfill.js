@@ -10,6 +10,7 @@
 // completed unit is skipped unless `restart` is set. It never creates ledger picks or cohorts: the
 // ledger is the nightly job's business, and go-live must start from an empty forward record.
 
+import { existsSync } from "node:fs";
 import {
   BACKFILL_MONTHS,
   BACKFILL_NOTES_PATH,
@@ -34,6 +35,7 @@ import {
   dataMeta,
   finishBackfillIssuer,
   finishBackfillRun,
+  inboxRow,
   latestBackfillRun,
   resetBackfillProgress,
   startBackfillIssuer,
@@ -65,9 +67,56 @@ function reportBase(runId, window, dryRun) {
     evaluated: 0,
     pending: 0,
     would_fetch: [],
+    priors_refetched: 0,
+    cycles_skipped: 0,
     errors: [],
     price_errors: []
   };
+}
+
+/**
+ * Whether a candidate's prior raw is still readable. A prior is a comparison denominator: a parsed
+ * inbox row with an unpruned, existing raw file. A cycle can also carry a prior that was never
+ * fetched (the first cycle of a backfill, or one whose predecessor failed), so the state is an
+ * expected condition, not a bug.
+ */
+function priorRawState(db, sourceId, accession) {
+  const row = inboxRow(db, accession, sourceId);
+  if (!row) return { ready: false, reason: "no retained prior cycle" };
+  if (row.state !== "parsed") return { ready: false, reason: `the prior cycle is ${row.state}` };
+  if (row.raw_pruned_at) return { ready: false, reason: "the prior raw file was pruned" };
+  if (!row.raw_path) return { ready: false, reason: "the prior cycle has no raw path" };
+  if (!existsSync(row.raw_path)) return { ready: false, reason: "the prior raw file is missing" };
+  return { ready: true, reason: null };
+}
+
+/**
+ * Make a candidate's prior readable during a backfill. Retention deletes raw bytes after ninety
+ * days, and a twelve-month walk can outlive that, so a pruned prior is fetched again before the
+ * cycle's store. A prior that still cannot be read is returned as a reason; the cycle is skipped
+ * with it rather than stored against the wrong denominator.
+ */
+async function ensureBackfillPrior(db, source, transport, prices, at, rawDir, runId, prior) {
+  const sourceId = source.descriptor.id;
+  const before = priorRawState(db, sourceId, prior.external_id);
+  if (before.ready) return { ok: true, refetched: false, result: null };
+
+  let result;
+  try {
+    result = await intakeCandidate({
+      db, source, transport, prices, at, rawDir, runId, refetchKnown: true,
+      calibration: true, calibrationRun: runId, alerts: false
+    }, prior);
+  } catch (err) {
+    return { ok: false, refetched: true, result: null, reason: `${before.reason}; refetch failed: ${err.message}` };
+  }
+
+  const after = priorRawState(db, sourceId, prior.external_id);
+  if (after.ready) return { ok: true, refetched: true, result };
+  const failure = result.outcome === "error"
+    ? `refetch failed: ${result.error?.message ?? "unknown error"}`
+    : `refetch returned ${result.outcome}`;
+  return { ok: false, refetched: true, result, reason: `${before.reason}; ${failure}` };
 }
 
 /**
@@ -247,13 +296,34 @@ export async function runBackfill(db, {
         let deletions = 0;
 
         for (const candidate of group.candidates) {
+          // A source may declare the comparison a candidate needs. Make that prior readable first;
+          // if it cannot be, skip this cycle with a reason and keep walking rather than storing a
+          // print against an older denominator or aborting the run.
+          if (candidate.prior && !candidate.prior_only) {
+            const ensured = await ensureBackfillPrior(
+              db, source, sourceTransport, priceTransport, at, rawDir, runId, candidate.prior
+            );
+            if (ensured.refetched) report.priors_refetched += 1;
+            if (ensured.result) countOutcome(report, ensured.result);
+            if (!ensured.ok) {
+              report.cycles_skipped += 1;
+              report.errors.push({
+                cik: issuer.cik,
+                ticker: issuer.ticker,
+                message: `Prior cycle ${candidate.prior.external_id} for ${candidate.external_id} is unavailable (${ensured.reason}); the cycle was skipped.`
+              });
+              aborted = true;
+              continue;
+            }
+          }
+
           report.filings_seen += 1;
 
           // Intake owns the fetch, the raw hash and path, the store-or-deletion and the run
           // attribution. It also restores the document-URL fallback the backfill lacked.
           const result = await intakeCandidate({
             db, source, transport: sourceTransport, prices: priceTransport, at, rawDir, runId, refetchKnown: true,
-            calibration: true, calibrationRun: runId
+            calibration: true, calibrationRun: runId, alerts: false
           }, candidate);
           const entry = countOutcome(report, result);
           for (const error of result.price_errors ?? []) {
@@ -295,7 +365,7 @@ export async function runBackfill(db, {
       for (const candidate of extra.candidates ?? []) {
         const result = await intakeCandidate({
           db, source, transport: sourceTransport, prices: priceTransport, at, runId, dryRun, refetchKnown: true,
-          calibration: !dryRun, calibrationRun: dryRun ? null : runId
+          calibration: !dryRun, calibrationRun: dryRun ? null : runId, alerts: false
         }, candidate);
         const entry = countOutcome(report, result);
         if (entry.kind === "dry") {
@@ -341,7 +411,8 @@ export async function runBackfill(db, {
       ? `Dry run: ${report.would_fetch.length} filing(s) would be fetched across ${report.issuers_total} issuer(s).`
       : `Backfill ${status}: ${report.issuers_done}/${report.issuers_total} issuer(s), ` +
         `${report.filings_fetched} fetched, ${report.signals_stored} calibration signal(s) stored, ` +
-        `${report.rejects} rejected, ${report.deletions} deletion(s).`
+        `${report.rejects} rejected, ${report.deletions} deletion(s), ` +
+        `${report.priors_refetched} prior(s) re-fetched, ${report.cycles_skipped} cycle(s) skipped.`
   );
   return finish(status, { error: errorText });
 }

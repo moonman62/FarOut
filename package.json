@@ -28,13 +28,16 @@
     "universe": "node --disable-warning=ExperimentalWarning scripts/universe.js",
     "universe:dry": "node --disable-warning=ExperimentalWarning scripts/universe.js --dry-run",
     "prices": "node --disable-warning=ExperimentalWarning scripts/prices.js",
+    "floats": "node --disable-warning=ExperimentalWarning scripts/floats.js",
     "ledger": "node --disable-warning=ExperimentalWarning scripts/ledger-read.js",
     "filings:retry": "node --disable-warning=ExperimentalWarning scripts/filings-retry.js",
     "test": "node --disable-warning=ExperimentalWarning --test",
     "check": "node scripts/check-syntax.js && node --disable-warning=ExperimentalWarning --test",
     "ui:probe": "node --disable-warning=ExperimentalWarning scripts/ui-probe.js",
     "house:probe": "node --disable-warning=ExperimentalWarning scripts/house-probe.js",
+    "finra:probe": "node --disable-warning=ExperimentalWarning scripts/finra-probe.js",
     "members:probe": "node --disable-warning=ExperimentalWarning scripts/members-probe.js",
+    "occ:probe": "node --disable-warning=ExperimentalWarning scripts/occ-probe.js",
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js"
   },
   "dependencies": {

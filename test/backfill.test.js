@@ -321,7 +321,7 @@ test("a backfill stores calibration-marked live rows, prices the history and lea
     assert.equal(db.prepare("SELECT finished_at FROM backfill_runs").get().finished_at, OPEN.toISOString());
     assert.equal(db.prepare("SELECT finished_at FROM backfill_progress").get().finished_at, OPEN.toISOString());
     assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'calibration_computed_at'").get().value, OPEN.toISOString());
-    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'methodology_version'").get().value, "aix-3");
+    assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'methodology_version'").get().value, "aix-4");
     assert.equal(db.prepare("SELECT status FROM backfill_runs").get().status, "ok");
   } finally {
     db.close();

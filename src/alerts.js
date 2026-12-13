@@ -5,19 +5,29 @@
 // second, and later qualifying signals only recount the body from stored rows. A tolerated deletion
 // refreshes an existing alert; it never creates one.
 
-import { ALERT_CRITICAL_STRENGTH, ALERT_MIN_STRENGTH } from "./config.js";
+import { ALERT_CRITICAL_STRENGTH, ALERT_MIN_STRENGTH, LIVE_METHODOLOGY_VERSION } from "./config.js";
 import { etDate } from "./market-calendar.js";
-import { alertEligible } from "./scoring.js";
+import { alertEligible, scoreIssuer } from "./scoring.js";
 import {
-  alertForDay, insertAlert, isWatched, liveQualifyingSignals, updateAlert
+  alertForDay, allActorsWithEvidence, insertAlert, isWatched, latestClose, liveQualifyingSignals,
+  signalsForIssuer, updateAlert
 } from "./repo.js";
 
 const levelFor = (strength) => (strength >= ALERT_CRITICAL_STRENGTH ? "critical" : "high");
 
 // The desk's day is the New York day the run belongs to, not the UTC date an acceptance that
-// crosses midnight would fall on. A UTC day can cover at most two ET dates.
+// crosses midnight would fall on. A UTC day can cover at most two ET dates. A source that carries
+// an explicit publication day (FINRA, OCC) alerts on that day; the report session is not the
+// publication, and a date-only observation keeps its own day.
 const nextUtcDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-const alertDayFor = (observedAt) => etDate(new Date(observedAt));
+const alertDayFor = (row) => {
+  if (row.publication_date) return row.publication_date;
+  const observed = String(row.observed_at ?? "");
+  // A date-only observation is the source's own day, never the preceding ET evening.
+  if (observed.length === 10) return observed;
+  if (observed.endsWith("T00:00:00.000Z")) return observed.slice(0, 10);
+  return etDate(new Date(observed));
+};
 
 function bodyFor({ count, day, rows, prior, amends }) {
   if (!count) {
@@ -34,10 +44,14 @@ function bodyFor({ count, day, rows, prior, amends }) {
 /**
  * The stored, current, high-strength rows this ticker produced on `day`. Superseded and withdrawn
  * rows are history: counting them would double an amendment or resurrect a deletion.
+ *
+ * A positioning row is also asked the book gate, which is an issuer-level question: the peers for
+ * the same-direction second lens and the AIX the high-AIX escape reads come from the issuer's
+ * current rows. The score is computed once per ticker/day and reused by every candidate.
  */
-function candidates(db, ticker, day) {
+function candidates(db, ticker, day, { at }) {
   const rows = liveQualifyingSignals(db, ticker, [day, nextUtcDay(day)], ALERT_MIN_STRENGTH)
-    .filter((row) => alertDayFor(row.observed_at) === day)
+    .filter((row) => alertDayFor(row) === day)
     .map((row) => ({
       ...row,
       source: "live",
@@ -50,16 +64,33 @@ function candidates(db, ticker, day) {
           committees: row.actor_committee ? String(row.actor_committee).split(",") : []
         }
         : null
-    }))
-    .filter(alertEligible);
+    }));
+
+  let gate = {};
+  if (rows.some((row) => row.lens === "positioning")) {
+    const peers = signalsForIssuer(db, ticker, { today: etDate(new Date(at)) });
+    const actorById = new Map(allActorsWithEvidence(db).map((actor) => [actor.id, actor]));
+    const priceNow = latestClose(db, ticker) ?? Number(rows.find((row) => row.price_usd > 0)?.price_usd) ?? 0;
+    const scored = scoreIssuer(
+      { ticker, name: null, sector: rows[0]?.sector ?? null },
+      peers,
+      new Date(at),
+      priceNow,
+      actorById,
+      { version: LIVE_METHODOLOGY_VERSION }
+    );
+    gate = { peers, aix: scored.aix };
+  }
+
+  const eligible = rows.filter((row) => alertEligible(row, gate));
 
   // A trade and its late-disclosure sibling share an accession and one disclosure event, so the
   // sibling never counts beside the row it duplicates. Other rows of the same accession (a joint
   // filing, an amendment) are distinct transactions and stay.
   const primaryAccessions = new Set(
-    rows.filter((row) => row.kind !== "late_disclosure" && row.accession).map((row) => row.accession)
+    eligible.filter((row) => row.kind !== "late_disclosure" && row.accession).map((row) => row.accession)
   );
-  return rows.filter((row) => row.kind !== "late_disclosure" || !primaryAccessions.has(row.accession));
+  return eligible.filter((row) => row.kind !== "late_disclosure" || !primaryAccessions.has(row.accession));
 }
 
 /**
@@ -130,7 +161,7 @@ export function recordWatchedAlert(db, { ticker, day, at, amends = null, runId =
   const upper = String(ticker).toUpperCase();
   if (!isWatched(db, upper)) return null;
   const prior = alertForDay(db, upper, day);
-  const rows = candidates(db, upper, day);
+  const rows = candidates(db, upper, day, { at });
   if (!prior && !rows.length) return null;
   return recount(db, { upper, day, at, amends, runId, prior, rows });
 }
@@ -158,7 +189,7 @@ export function replayAlertsForSignals(db, rows, { at, runId = null }) {
   const days = new Map();
   for (const row of rows ?? []) {
     if (!row?.ticker || !row?.observed_at) continue;
-    days.set(`${row.ticker}|${row.observed_at}`, { ticker: row.ticker, day: alertDayFor(row.observed_at) });
+    days.set(`${row.ticker}|${row.observed_at}`, { ticker: row.ticker, day: alertDayFor(row) });
   }
   recordStoreAlerts(db, { alertDays: [...days.values()], at, runId });
 }
@@ -169,6 +200,6 @@ export function refreshWatchedAlert(db, { ticker, day, at, runId = null }) {
   const upper = String(ticker).toUpperCase();
   const prior = alertForDay(db, upper, day);
   if (!prior) return null;
-  return recount(db, { upper, day, at, amends: null, runId, prior, rows: candidates(db, upper, day) });
+  return recount(db, { upper, day, at, amends: null, runId, prior, rows: candidates(db, upper, day, { at }) });
 }
 

@@ -1,9 +1,9 @@
 // Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
 import { fileURLToPath } from "node:url";
 
-// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-3 at the DB.
+// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-4 at the DB.
 export const METHODOLOGY_VERSION = "aix-1";
-export const LIVE_METHODOLOGY_VERSION = "aix-3";
+export const LIVE_METHODOLOGY_VERSION = "aix-4";
 
 /** The version a database of `mode` scores under. Never compare scores across versions. */
 export function methodologyFor(mode) {
@@ -37,6 +37,8 @@ export const CONTACT_FILE_PATH = process.env.FAROUT_CONTACT_FILE
   || fileURLToPath(new URL("../data/contact.txt", import.meta.url));
 export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
 export const SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/";
+// The XBRL company-concept API: one JSON document per CIK, taxonomy and tag.
+export const SEC_COMPANYCONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/";
 export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
 // Daily indexes are dated and quarter-foldered; the text index is primary, the JSON one fallback.
 export const SEC_DAILY_INDEX_URL = "https://www.sec.gov/Archives/edgar/daily-index/";
@@ -54,6 +56,38 @@ export const HOUSE_BACKOFF_MS = 1000;
 export const HOUSE_BACKFILL_PAGE_SIZE = 30;
 // The official member list is a daily snapshot; a stored list younger than this is reused.
 export const MEMBERS_STALE_HOURS = 24;
+
+// FINRA equity short interest. One async bulk pull per official publication cycle, settled on the
+// 15th and last business day and published on the seventh business day after settlement. The API is
+// keyless and undocumented as to a numeric rate limit; it gets the same one-request-per-second
+// politeness as EDGAR, one cycle per run. Attribution lives in docs/SOURCES.md.
+export const FINRA_API_URL = "https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest";
+// The host sits behind Cloudflare; a browser-shaped, still-identifying UA is the safe client shape.
+export const FINRA_USER_AGENT = "Mozilla/5.0 (compatible; FarOut/0.2; personal non-commercial desk)";
+export const FINRA_MIN_REQUEST_INTERVAL_MS = 1000;
+export const FINRA_MAX_ATTEMPTS = 3;
+export const FINRA_BACKOFF_MS = 1000;
+export const FINRA_RESULT_LIMIT = 100_000;
+// An async job is polled about once a second; a full cycle completes in seconds, so a minute is a
+// generous ceiling before the cycle is left for the next run.
+export const FINRA_POLL_ATTEMPTS = 60;
+export const FINRA_POLL_INTERVAL_MS = 1000;
+// Threshold-multiple edges for the ratio strength model. One unit is the 20% change threshold, so a
+// 30% move is 1.5, 40% is 2, and an 80% move reaches the top tier. Deliberately steeper than the
+// generic fallback: a half-cycle print needs a large move to carry full strength.
+export const FINRA_RATIO_TIERS = Object.freeze([1.5, 2, 3, 4]);
+
+// OCC options positioning. Two volume sides plus the per-symbol series list are three keyless
+// requests; the source keeps them at one per second and caches the raw JSON by symbol and report
+// day, so a rerun spends no request. The report day is the prior session, because OCC publishes
+// after the close and serves a completed session's file the next business day.
+export const OCC_BASE_URL = "https://marketdata.theocc.com";
+export const OCC_BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 FarOut/0.2";
+export const OCC_PACE_MS = 1000;
+export const OCC_RETRIES = 3;
+export const OCC_TIMEOUT_MS = 30_000;
+export const OCC_CACHE_DIR = fileURLToPath(new URL("../data/occ-cache", import.meta.url));
 
 // Politeness: one request per second (a 10x margin under the 10/s fair-access limit),
 // with bounded exponential backoff on 403/429 and 5xx.
@@ -133,7 +167,8 @@ export const KINDS = {
   short_interest_drop:   { lens: "positioning", halfLife: 10, expected: 0.07, label: "Short covering" },
   options_skew_bearish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bearish skew flip" },
   options_skew_bullish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bullish skew flip" },
-  unusual_call_volume:   { lens: "positioning", halfLife: 7,  expected: 0.08, label: "Unusual call volume" }
+  unusual_call_volume:   { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual call volume" },
+  unusual_put_volume:    { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual put volume" }
 };
 
 export const DIRECTIONS = ["bullish", "bearish", "neutral"];
@@ -208,13 +243,19 @@ export const AIX2_KINDS = {
 };
 
 /**
- * AIX-3 adds one kind of its own, the late STOCK Act disclosure, and otherwise inherits AIX-2.
- * A congressional source's regular kinds are absent from this table on purpose: its descriptor
- * supplies their half-life and expected move, so no source id has to appear in the scorer.
+ * AIX-1 and AIX-2 are untouched. AIX-3 adds the late STOCK Act disclosure. AIX-4 adds the
+ * positioning lens, whose kinds are deliberately absent from every table: both positioning
+ * descriptors supply their own half-life, expected move and threshold edges, so a structural print
+ * can be retuned without a scorer or table edit.
  */
 export const AIX3_KINDS = {
   ...AIX2_KINDS,
   late_disclosure: { halfLife: 14, expected: 0.03 }
+};
+
+/** AIX-4 inherits AIX-3; the positioning kinds come entirely from their descriptors. */
+export const AIX4_KINDS = {
+  ...AIX3_KINDS
 };
 
 /**
@@ -261,6 +302,12 @@ export const SECTOR_COMMITTEES = Object.freeze({
 export function committeesForSector(sector) {
   return SECTOR_COMMITTEES[String(sector ?? "").trim().toLowerCase()] ?? [];
 }
+
+/** A structural positioning print needs a same-direction second lens or this AIX to reach a book. */
+export const POSITIONING_BOOK_AIX = 72;
+
+/** Fallback threshold-multiple edges when a ratio row carries no descriptor tiers. */
+export const RATIO_TIERS = Object.freeze([4, 6, 8, 12]);
 
 export const CORROBORATION_WINDOW_DAYS = 45;
 export const MAX_INDEX_AGE_HALFLIVES = 3;

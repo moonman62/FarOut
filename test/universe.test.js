@@ -155,6 +155,49 @@ test("the watchlist is always folded in and committed membership wins the source
   }
 });
 
+test("a refresh caches every exchange-file ticker per CIK, including a class sibling", async () => {
+  const db = liveDb();
+  try {
+    await refreshUniverse(db, {
+      filePath: FIXTURE("universe-one.txt"),
+      transport: fakeExchange(
+        [1234, "Alpha Corp", "AAA", "Nasdaq"],
+        [777, "Berkshire Hathaway", "BRK.A", "NYSE"],
+        [777, "Berkshire Hathaway", "BRK.B", "NYSE"]
+      ),
+      now: NOW
+    });
+    const aliases = db.prepare("SELECT symbol, cik FROM ticker_aliases WHERE cik = '0000000777' ORDER BY symbol")
+      .all().map((row) => row.symbol);
+    assert.deepEqual(aliases, ["BRK-A", "BRK-B", "BRKA", "BRKB"],
+      "both the canonical and flattened forms are aliased to the one CIK");
+    assert.equal(db.prepare("SELECT cik FROM ticker_aliases WHERE symbol = 'BRKA'").get().cik, "0000000777");
+  } finally {
+    db.close();
+  }
+});
+
+test("a dry run leaves the alias table untouched", async () => {
+  const db = liveDb();
+  try {
+    await refreshUniverse(db, {
+      filePath: FIXTURE("universe-one.txt"),
+      transport: fakeExchange([1234, "Alpha", "AAA", "Nasdaq"], [777, "B", "BRK.B", "NYSE"]),
+      now: NOW
+    });
+    const before = db.prepare("SELECT symbol, cik FROM ticker_aliases ORDER BY symbol").all().map((row) => ({ ...row }));
+    await refreshUniverse(db, {
+      filePath: FIXTURE("universe-one.txt"),
+      transport: fakeExchange([1234, "Alpha", "AAA", "Nasdaq"]),
+      now: LATER,
+      dryRun: true
+    });
+    assert.deepEqual(db.prepare("SELECT symbol, cik FROM ticker_aliases ORDER BY symbol").all().map((row) => ({ ...row })), before);
+  } finally {
+    db.close();
+  }
+});
+
 test("names missing from the exchange file are delisted, and ticker reuse keeps both CIKs", async () => {
   const db = liveDb();
   try {

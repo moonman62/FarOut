@@ -32,7 +32,7 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 
 - `insiders`: `open_market_buy`, `open_market_sell`, `cluster_buy`, `cluster_sell`, `plan_exit`, `option_exercise_hold`
 - `disclosures`: `risk_factor_added`, `risk_factor_removed`, `guidance_tone_shift`, `customer_concentration`, `segment_disclosure_shift`, `mdna_hedge_added`
-- `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`
+- `positioning`: `short_interest_surge`, `short_interest_drop`, `options_skew_bearish`, `options_skew_bullish`, `unusual_call_volume`, `unusual_put_volume`
 
 ## Source classes and quality
 
@@ -42,6 +42,7 @@ Required: `external_id`, `issuer_ticker`, `lens`, `kind`, `direction`, `strength
 | `house_stock_act`, `senate_stock_act` | 0.90 | filing portal link |
 | `finra_short_interest` | 0.85 | semi-monthly settlement date |
 | `exchange_options_summary` | 0.80 | daily aggregate |
+| `occ_options` | 0.70 | keyless clearing-house print, no actor |
 | `aggregator` | 0.60 | must link the primary source too |
 | `social` | 0.40 | actor alpha must carry the weight |
 
@@ -106,6 +107,12 @@ Every fetched document is stored in `filings_inbox` exactly once per **source an
 
 House PTR discovery is one GET of the current year's `financial-pdfs/{YYYY}FD.zip` index per run (the XML entry inside it), filtered to `P` originals whose DocID is past the source cursor. A row whose filer does not match the official member list exactly is kept as a candidate and queued, never dropped. The cursor is per filing year and DocID class (`house-ptr`, subject `2026-2`): DocIDs are monotonic only within a class, so a scan class can never hide an electronic filing. An empty, truncated or malformed index, a missing XML entry or a bad archive fails the discovery stage and advances no cursor; only the index request is made on a dry run, which lists candidates and fetches no PDF. The member list and its committee assignments live in `members`, `committees` and `member_committees`, and are refreshed at most once a day or on demand with `pnpm members:refresh`.
 
+FINRA short interest is discovered from the official Rule 4560 calendar, not by daily polling: settlement is the 15th and last business day of the month and publication is the seventh business day after settlement. The cursor subject is the constant `publication` and its value is the last settlement taken, so a cycle is fetched at most once and a missed publication catches up in order. Fetch is the keyless async bulk POST; a 202 is followed through its status link to a signed S3 result, whose raw bytes are hashed and retained. A 204 (not published yet) and an empty or malformed result both fail the source and advance no cursor. `pnpm finra:probe` is the read-only live check: it opens no database and writes no raw file, and the only server-side effect is FINRA's own async job (usage in `docs/SOURCES.md`). The synthetic `test/fixtures/finra/` set is the offline proof of the same branches, driven by `test/positioning-fixtures.test.js` through intake, signals, the gate and the ledger; the per-case expectations live in `test/fixtures/finra/README.md`.
+
+Signals are a threshold read of the cycle, never the raw row set. The parser accepts the live JSON array (a CSV body is the fallback) and maps `symbolCode` through the active universe exact ticker first, then the exchange-file alias table (every ticker the SEC file names for a CIK, canonical and flattened), then the flattened form, so `BRKA` is the `BRK.B` issuer and `BRKC` is never a prefix match. The alias table is replaced whole at each universe refresh and is empty until one runs; a symbol with no universe resolution emits nothing. A print is compared with the prior retained cycle by re-reading that cycle's raw bytes; the prior position is the denominator. Surge and drop fire only at a 20% change against it, at least 0.5% of the issuer's float and days-to-cover 2, and the ratio is the absolute change over the 20% threshold. `999.99` days-to-cover and zero ADV are explicit no-cover states and are carried, never clamped. Quiet names and non-universe rows emit nothing; the signal key is `(settlement, symbol)`, so a cycle rerun upserts. `informed_at` is the settlement, `observed_at` is the publication day and scoring ages the print on publication. The float denominator is the SEC cover-page share count (`dei:EntityCommonStockSharesOutstanding`), a documented proxy cached on `issuers.float_fetched_at` and refreshed by `pnpm floats` after 30 days. An unknown float (no issuer row, `float_shares` 0, or no successful proxy fetch) cannot trip the float gate, so the signal passes and names the missing float; a known one is named as the proxy. The change and days-to-cover floors always apply.
+
+Positioning surfaces keep the two dates distinct: `publication_date` is the day the print became public and `settlement_date` is the FINRA settlement session (the OCC report session). `ratio`, `days_to_cover` and `days_to_cover_state` ride beside them on every payload and in the dossier brief. `days_to_cover_state` is `reported`, `sentinel` for the 999.99 no-ADV print, `no_adv` for a zero average volume, or `unavailable` for OCC, which has no cover column; the state is stored on the row so zero ADV survives beside its zero days. One UI formatter renders the cover and ratio for both the brief and the wire. `attribution` mirrors `source_ref` so a wire row and a brief cite the same line. `since` on `/api/v1/signals` filters the publication day, never the observation instant. A structural row is priced from its publication-day close, never the session close. The wire and dossier show publication and session as separate fields; the ratio is a compact figure, not a repeated sentence. FINRA and OCC keep separate source-health lines.
+
 ## House member identity
 
 `src/identity.js` resolves a printed PTR filer only on an exact official match: normalized last name, first name token, and the `state_district` key (a Senate row would match state and chamber). There is no fuzzy fallback. A clean match updates the member actor as `bioguide:<id>` with role `Representative` or `Senator`, the chamber, state, district and committee codes.
@@ -118,6 +125,35 @@ A `4/A` supersedes the filing it restates. Candidates must agree on issuer, peri
 
 House access is personal, non-commercial under 5 U.S.C. app. § 105(c), with the declared contact User-Agent and one index request per run; the boundary and the pacing rule are recorded in `docs/SOURCES.md`.
 
+## OCC options observations
+
+`occ-options` pulls the prior completed session for every active universe symbol after the close:
+call volume, put volume and the per-series call/put open interest, three paced requests behind a raw
+JSON cache keyed by symbol and report day. Volume is summed across account types and exchanges and
+kept beside the per-account breakdown; the series list is kept in full so the moneyness read has
+its contracts. Spot is the report session's cached close.
+
+Classification is against the symbol's own 20-session median: a side needs four times that median,
+rising open interest and 500 contracts, and calls read bullish while puts read bearish. Fewer than
+twenty prior sessions is a cold start and emits nothing; there is no median to multiply. The skew
+signal is the put/call open-interest ratio inside ten percent of spot, with series inside two days
+of expiry excluded, and needs at least two contracts and twenty open contracts on each side. A
+missing spot or thinner coverage leaves the day volume-only and writes the reason on the inbox and
+on every signal. `observed_at` is the publication instant, `informed_at` is the report session, and a
+missing publication date is a store refusal (the schema's empty default only serves older rows).
+Every row copies the descriptor's model, edges and dates, and the key is the accession and side, so
+a rerun updates the row rather than duplicating it.
+
+`occ_observations` is unique on `(symbol, report_date)` and carries `publication_date`, the volume
+and open-interest totals, `series_json`, `spot`/`spot_source`, the raw path and hash, the source id
+and the calibration flag. A rerun of the same symbol and day updates that row rather than
+duplicating it. A `404`, a malformed body and a symbol with no volume or series are typed inbox
+rejections; a symbol with volume but thin series coverage is stored and leaves `spot` null when no
+bar exists. Options are forward-only and take no part in the calibration backfill. The synthetic
+`test/fixtures/occ/` set covers a quiet day, both volume thresholds, thin open-interest coverage and
+an ETF against a shared 20-session baseline; `pnpm occ:probe [SYMBOL]` is the read-only live check
+and passes `cacheDir: null`, so it never warms the nightly cache.
+
 `GET /api/v1/ingest/status` exposes the last run, the last success, per-source health (`sources[]`), live signal count, run counts, the current errors and the throttle cooldown with its `resume_command`. A source is its own health line, so a House failure is distinguishable from an EDGAR one and a House outage degrades only the House stage. A `running` row older than an hour is reported as stale rather than blocking a new run. `ingest_runs` rows are append-only. The desk rail shows the same last-run health with a link to the inbox.
 
 ## Watchlist alerts
@@ -129,16 +165,24 @@ The alert is append-only with a partial unique index on `(ticker, day)`, where `
 ## Calibration backfill
 
 `pnpm backfill` is a manual, live-only job that walks twelve months of history for the resolved
-universe and stores the parsed rows with `calibration = 1`: EDGAR submissions for Form 4 and the
-annual House Clerk disclosure indexes for PTRs, through the same intake seam and optional `price`
-hook as the nightly. It is evidence for priors and half-lives, not a ledger: no cohort or pick row is
-written. `pnpm backfill:dry` counts the filings and pages it would fetch and stores nothing;
-`pnpm backfill:report` prints the role evidence without network. `--restart` clears progress,
-`--limit` and `--months` narrow the run.
+universe and stores the parsed rows with `calibration = 1`: EDGAR submissions for Form 4, the annual
+House Clerk disclosure indexes for PTRs and FINRA's published short-interest cycles, through the same
+intake seam and optional `price` hook as the nightly. It is evidence for priors and half-lives, not a
+ledger: no cohort or pick row is written. `pnpm backfill:dry` counts the filings and pages it would
+fetch and stores nothing; `pnpm backfill:report` prints the role evidence without network.
+`--restart` clears progress, `--limit` and `--months` narrow the run.
 
-The job uses `filings.files[]` pages (`submissionsPage`) for EDGAR and `{year}-{class}` House pages,
-keeps per-issuer and per-page progress in `backfill_progress`, and leaves `ingest_cursors` alone so
-the nightly seven-day window does not grow. A completed issuer or page is skipped on a rerun. A
+FINRA is walked oldest cycle first, one cycle per progress row, so every signal compares against the
+immediately preceding official print. The predecessor of the oldest cycle is fetched as a prior seed
+even when it falls outside the window. A prior whose raw bytes retention pruned is fetched again
+before the comparison; if it still cannot be read, its dependent cycle is skipped with a reason and
+keeps its progress for the next run. Options are forward-only, so the FINRA walk carries no OCC
+history.
+
+The job uses `filings.files[]` pages (`submissionsPage`) for EDGAR, `{year}-{class}` House pages and
+one settlement per FINRA cycle, keeps per-issuer, per-page and per-cycle progress in
+`backfill_progress`, and leaves `ingest_cursors` alone so the nightly seven-day window does not grow.
+A completed issuer, page or cycle is skipped on a rerun. A
 403/404 on a re-offered accession is the same tolerated deletion as the nightly path. `observed_at` is
 the filing (or acceptance) timestamp and `informed_at` the transaction date; a missing historical bar
 is recorded in `price_unpriced_days` and reported as an explicit unpriced expectation instead of being

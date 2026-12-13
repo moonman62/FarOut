@@ -21,7 +21,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/issuers` | `q`, `sector`, `limit`, `offset` |
 | GET | `/api/v1/issuers/:ticker` | full dossier incl. components, signals, counters, notes |
 | GET | `/api/v1/issuers/:ticker/brief` | agent brief |
-| GET | `/api/v1/signals` | `lens`, `kind`, `direction`, `ticker`, `since`, `min_strength`, `limit`, `offset` |
+| GET | `/api/v1/signals` | `lens`, `kind`, `direction`, `ticker`, `since` (publication day, falling back to observation), `min_strength`, `limit`, `offset` |
 | GET | `/api/v1/filings` | `state=fetched\|parsed\|needs_ocr\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset`; response carries `queue_count` |
 | GET | `/api/v1/filings/queue` | `state=open\|resolved`, `limit`, `offset`; unresolved filers with reason, printed filer and official candidates |
 | GET | `/api/v1/actors` | `kind`, `status=resolved\|unresolved`, `sort=alpha\|signals`, `limit`, `offset` |
@@ -62,11 +62,13 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 }
 ```
 
-`methodology_version` follows the database: `aix-3` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count` and `non_fit_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count`, `unpriced_count`, `non_fit_count` and `unresolved_count`. A congressional signal additionally reports `source_id`, `committee_fit` (derived from the actor's live assignments, never the stored snapshot), `fit_bonus`, `band_midpoint`, `band_low`, `band_high`, `band_cap`, `relationship`, `relationship_discount`, `late`, `late_disclosure`, `due_date` and `timeliness`; `in_index` is false for a non-fit, unresolved or unpriced row, and `components.priced` stays true for a priced non-fit row. The reasons name the gate that held it; only a missing price is called unpriced.
+`methodology_version` follows the database: `aix-4` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count` and `non_fit_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count`, `unpriced_count`, `non_fit_count` and `unresolved_count`. A congressional signal additionally reports `source_id`, `committee_fit` (derived from the actor's live assignments, never the stored snapshot), `fit_bonus`, `band_midpoint`, `band_low`, `band_high`, `band_cap`, `relationship`, `relationship_discount`, `late`, `late_disclosure`, `due_date` and `timeliness`; `in_index` is false for a non-fit, unresolved or unpriced row, and `components.priced` stays true for a priced non-fit row. The reasons name the gate that held it; only a missing price is called unpriced.
 
 ## Signal object
 
 `{ id, external_id, ticker, actor, lens, kind, direction, title, detail, strength, observed_at, informed_at, lag_days, source_kind, source_id, source_ref, source_url, excerpt, provenance_quality, provenance_floor, reliability_discount, eligibility_rule, relationship, committee_fit, amount_low, amount_high, components, reasons, evidence, methodology_version }`. `source_id` and the provenance floor carry the source's trust contract; a House row's `source_url` is the Clerk PDF and its `accession` is the DocID. A trade and its `late_disclosure` sibling share the accession, so a client can group them as one accepted event.
+
+A positioning row adds `publication_date`, `settlement_date`, `ratio`, `days_to_cover`, `days_to_cover_state` and `attribution`. `observed_at` is the publication instant and `informed_at` the settlement or report session; a missing `publication_date` is a store refusal. `settlement_date` is the FINRA settlement or the OCC report session; both are shown apart in the desk and the brief. `ratio` is the threshold multiple (the absolute change over 20% on FINRA, the volume or skew multiple on OCC). `days_to_cover_state` is `reported`, `sentinel` (the 999.99 no-ADV print), `no_adv` (zero average volume) or `unavailable` (OCC never prints the column); `days_to_cover` stays null for OCC. `attribution` mirrors `source_ref`, the citable line such as `SHORT-INTEREST <settlement> <symbol>` or `OCC <report> <side>`. A positioning signal carries no actor.
 
 ## Actor object
 
@@ -74,9 +76,9 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 
 ## Brief object
 
-`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], unknowns[], questions_for_agent[], provenance[], components, ingest_run, methodology_version, demo, source, as_of }`.
+`{ ticker, generated_at, direction, aix, tier, confidence, consensus_gap, thesis, facts[], counters[], positioning[], unknowns[], questions_for_agent[], provenance[], components, ingest_run, methodology_version, demo, source, as_of }`.
 
-`facts` are sourced sentences. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. A live brief also names unpriced days, superseded or withdrawn rows, actors below the five-cohort floor and calibration rows on the file. `ingest_run` is `{ run_id, status, started_at, finished_at, partial }` and a `partial` or `failed` run is stated in `unknowns`. A brief only cites rows from its own `source`: rows from the other mode are counted in `unknowns`. Briefs are for reasoning assistance, not advice.
+`facts` are sourced sentences. `positioning` carries the same rows compactly as `{ signal_id, ticker, direction, strength, title, observed_at, informed_at, publication_date, settlement_date, ratio, days_to_cover, days_to_cover_state, attribution, source_ref, source_url }`, so an agent can date and cite a structural print without parsing prose. `provenance[]` repeats those fields. `unknowns` list missing lenses, stale evidence and low-provenance items so agents can hedge. A live brief also names unpriced days, superseded or withdrawn rows, actors below the five-cohort floor and calibration rows on the file. `ingest_run` is `{ run_id, status, started_at, finished_at, partial }` and a `partial` or `failed` run is stated in `unknowns`. A brief only cites rows from its own `source`: rows from the other mode are counted in `unknowns`. Briefs are for reasoning assistance, not advice.
 
 ## Retention
 

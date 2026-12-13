@@ -13,6 +13,7 @@ import { BACKFILL_MONTHS, DB_PATH, MODE, RAW_DIR } from "../src/config.js";
 import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
 import { calibrationReport } from "../src/calibration.js";
+import { createFinraTransport } from "../src/finra.js";
 import { createHouseTransport } from "../src/house.js";
 import { createYahooTransport } from "../src/prices.js";
 import { runBackfill } from "../src/run-backfill.js";
@@ -102,7 +103,9 @@ try {
       process.exit(2);
     }
     const report = await runBackfill(db, {
-      transport: { ...createSecTransport(), ...createYahooTransport(), ...createHouseTransport() },
+      transport: {
+        ...createSecTransport(), ...createYahooTransport(), ...createHouseTransport(), ...createFinraTransport()
+      },
       dryRun: options["dry-run"],
       restart: options.restart,
       months,
@@ -125,6 +128,7 @@ try {
     } else {
       console.log(`Run ${report.run_id} finished ${report.status}.`);
       console.log(`Issuers done: ${report.issuers_done}/${report.issuers_total} · signals stored: ${report.signals_stored} · rejects: ${report.rejects} · deletions: ${report.deletions}`);
+      console.log(`Priors re-fetched: ${report.priors_refetched} · cycles skipped: ${report.cycles_skipped}`);
       console.log(`Evaluated: ${report.evaluated} · pending: ${report.pending}. Inspect with pnpm backfill:report.`);
       if (report.errors.length) {
         console.error("Issuer errors (the page stays put for the next run):");

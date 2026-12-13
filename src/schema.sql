@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS issuers (
   cik TEXT NOT NULL,
   market_cap REAL NOT NULL,
   float_shares REAL NOT NULL,
+  -- The last successful SEC shares-outstanding float-proxy fetch; null means never or failed.
+  float_fetched_at TEXT,
   avg_volume REAL NOT NULL,
   price REAL NOT NULL,
   price_5d_ago REAL NOT NULL,
@@ -105,6 +107,14 @@ CREATE TABLE IF NOT EXISTS signals (
   band_tiers_json TEXT,
   relationship_discount REAL,
   half_life_days REAL,
+  -- Structural positioning facts: the print's publication and settlement dates, the threshold
+  -- multiple and the days-to-cover state. No actor is required for any of them.
+  publication_date TEXT NOT NULL DEFAULT '',
+  settlement_date TEXT,
+  ratio REAL,
+  days_to_cover REAL,
+  days_to_cover_state TEXT,
+  ratio_tiers_json TEXT,
   notification_date TEXT,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,
@@ -325,6 +335,36 @@ CREATE TABLE IF NOT EXISTS price_history_ranges (
   PRIMARY KEY (ticker, from_d, to_d)
 );
 
+-- One OCC report per symbol and session, stored before any classification. Volume is summed over
+-- account types and exchanges; the contract list carries the per-series open interest a later skew
+-- read needs. Spot is the report session's cached close and stays null when no bar exists.
+CREATE TABLE IF NOT EXISTS occ_observations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  symbol TEXT NOT NULL,
+  report_date TEXT NOT NULL,
+  publication_date TEXT NOT NULL DEFAULT '',
+  fetched_at TEXT NOT NULL,
+  call_volume INTEGER NOT NULL DEFAULT 0,
+  put_volume INTEGER NOT NULL DEFAULT 0,
+  call_volume_accounts_json TEXT,
+  put_volume_accounts_json TEXT,
+  series_count INTEGER NOT NULL DEFAULT 0,
+  call_open_interest INTEGER NOT NULL DEFAULT 0,
+  put_open_interest INTEGER NOT NULL DEFAULT 0,
+  series_json TEXT NOT NULL DEFAULT '[]',
+  spot REAL,
+  spot_source TEXT,
+  raw_path TEXT,
+  raw_sha256 TEXT,
+  source_id TEXT NOT NULL DEFAULT 'occ-options',
+  ingest_run_id INTEGER,
+  calibration INTEGER NOT NULL DEFAULT 0 CHECK (calibration IN (0,1)),
+  created_at TEXT NOT NULL,
+  UNIQUE (symbol, report_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_occ_observations_report ON occ_observations(report_date DESC);
+
 CREATE TABLE IF NOT EXISTS daily_ranks (
   d TEXT NOT NULL,
   ticker TEXT NOT NULL,
@@ -481,6 +521,17 @@ CREATE TABLE IF NOT EXISTS universe (
   refreshed_at TEXT NOT NULL,
   delisted_at TEXT
 );
+
+-- Every ticker the SEC exchange file names for a CIK, in canonical and flattened form. FINRA
+-- flattens class shares (`BRKA`), so a universe with only `BRK.B` still resolves the sibling class
+-- to the same issuer. This is the exchange file's own evidence, replaced whole at each refresh.
+CREATE TABLE IF NOT EXISTS ticker_aliases (
+  symbol TEXT PRIMARY KEY,
+  cik TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ticker_aliases_cik ON ticker_aliases(cik);
 
 CREATE TABLE IF NOT EXISTS actor_roles (
   actor_cik TEXT NOT NULL,

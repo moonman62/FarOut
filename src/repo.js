@@ -5,7 +5,8 @@ import { clamp, entryPrice, isPriced } from "./scoring.js";
 
 const mapIssuer = (r) => ({
   ticker: r.ticker, name: r.name, sector: r.sector, industry: r.industry, cik: r.cik,
-  market_cap: r.market_cap, float_shares: r.float_shares, avg_volume: r.avg_volume,
+  market_cap: r.market_cap, float_shares: r.float_shares, float_fetched_at: r.float_fetched_at ?? null,
+  avg_volume: r.avg_volume,
   price: r.price, price_5d_ago: r.price_5d_ago, description: r.description,
   tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat
 });
@@ -18,6 +19,19 @@ const mapActor = (r) => ({
   district: r.district ?? null, bioguide_id: r.bioguide_id ?? null,
   queue_reason: r.queue_reason ?? null, resolved_at: r.resolved_at ?? null
 });
+
+const byPublicDay = "COALESCE(NULLIF(s.publication_date, ''), substr(s.observed_at, 1, 10))";
+
+// The documented cover states. A stored state wins; an older row without one is derived from the
+// number alone, which can never recover `no_adv` because zero ADV was not stored beside it.
+const COVER_STATES = new Set(["reported", "sentinel", "no_adv", "unavailable"]);
+const daysToCoverState = (row) => {
+  const stored = String(row.days_to_cover_state ?? "");
+  if (COVER_STATES.has(stored)) return stored;
+  if (row.days_to_cover == null) return "unavailable";
+  if (Number(row.days_to_cover) === 999.99) return "sentinel";
+  return "reported";
+};
 
 const mapSignal = (r) => ({
   id: r.id, external_id: r.external_id, ticker: r.ticker, actor_id: r.actor_id, lens: r.lens,
@@ -39,6 +53,9 @@ const mapSignal = (r) => ({
   strength_model: r.strength_model ?? null, band_cap: r.band_cap ?? null, band_unknown: r.band_unknown ?? null,
   band_tiers: r.band_tiers_json ?? null, relationship_discount: r.relationship_discount ?? null,
   half_life_days: r.half_life_days ?? null, notification_date: r.notification_date ?? null,
+  publication_date: r.publication_date ?? null, settlement_date: r.settlement_date ?? null,
+  ratio: r.ratio ?? null, days_to_cover: r.days_to_cover ?? null, ratio_tiers: r.ratio_tiers_json ?? null,
+  days_to_cover_state: daysToCoverState(r), attribution: r.source_ref ?? null,
   sector: r.issuer_sector ?? null,
   document_type: r.document_type ?? null, plan_flag: Boolean(r.plan_flag),
   timeliness: r.timeliness ?? null, raw_path: r.raw_path ?? null,
@@ -199,7 +216,7 @@ export function filterSignals(db, { lens, kind, direction, ticker, since, min_st
   if (kind) { where.push("s.kind = ?"); params.push(kind); }
   if (direction) { where.push("s.direction = ?"); params.push(direction); }
   if (ticker) { where.push("s.ticker = ?"); params.push(String(ticker).toUpperCase()); }
-  if (since) { where.push("s.observed_at >= ?"); params.push(since); }
+  if (since) { where.push(`${byPublicDay} >= ?`); params.push(since); }
   if (min_strength) { where.push("s.strength >= ?"); params.push(Number(min_strength)); }
   const sql = `${SIGNAL_SELECT} ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY s.observed_at DESC, s.id DESC LIMIT ? OFFSET ?`;
   return db.prepare(sql).all(...params, clamp(limit, 1, 100), offset)
@@ -398,6 +415,51 @@ export function activeUniverse(db) {
   return db.prepare("SELECT cik, ticker, name FROM universe WHERE delisted_at IS NULL ORDER BY ticker").all();
 }
 
+/** Every alias the last refresh recorded, as `{ symbol, cik }` rows. */
+export function allTickerAliases(db) {
+  return db.prepare("SELECT symbol, cik FROM ticker_aliases").all();
+}
+
+/** Replace the alias table whole: it is a snapshot of one exchange file, never merged across runs. */
+export function replaceTickerAliases(db, rows, at) {
+  db.prepare("DELETE FROM ticker_aliases").run();
+  const insert = db.prepare(
+    "INSERT OR REPLACE INTO ticker_aliases(symbol, cik, ticker, updated_at) VALUES(?,?,?,?)"
+  );
+  for (const row of rows) insert.run(row.symbol, row.cik, row.ticker, at);
+}
+
+/** The latest retained cycle before `accession`, with the raw bytes' path. */
+export function priorParsedCycle(db, sourceId, accession) {
+  return db.prepare(`
+    SELECT accession, raw_path FROM filings_inbox
+    WHERE source_id = ? AND state = 'parsed' AND accession < ? AND raw_path IS NOT NULL
+    ORDER BY accession DESC LIMIT 1`).get(String(sourceId), String(accession)) ?? null;
+}
+
+/** The issuer's float, or null when the name has no issuer row or no float yet. */
+export function issuerFloat(db, ticker) {
+  const value = db.prepare("SELECT float_shares FROM issuers WHERE ticker = ?")
+    .get(String(ticker).toUpperCase())?.float_shares;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Active universe names whose float proxy is missing or older than the refresh window. A real float
+ * with no date is stale too: the date is the cache's only age. The caller passes the refresh window
+ * and clock, so this stays free of the float module's I/O.
+ */
+export function staleFloatTargets(db, { now = new Date(), refreshDays = 30 } = {}) {
+  const cutoff = new Date(now.getTime() - refreshDays * 86_400_000).toISOString();
+  return db.prepare(`
+    SELECT u.cik, u.ticker, u.name
+    FROM universe u
+    LEFT JOIN issuers i ON i.ticker = u.ticker
+    WHERE u.delisted_at IS NULL
+      AND (i.ticker IS NULL OR i.float_shares <= 0 OR i.float_fetched_at IS NULL OR i.float_fetched_at < ?)
+    ORDER BY u.ticker`).all(cutoff);
+}
+
 /** The only rows a price or discovery pass should touch. */
 export function universeForPricing(db) {
   return activeUniverse(db);
@@ -478,23 +540,24 @@ export function liveQualifyingSignals(db, ticker, days, minStrength) {
   const marks = days.map(() => "?").join(",");
   return db.prepare(`
     SELECT s.id, s.title, s.detail, s.strength, s.value_usd, s.source_url, s.accession, s.observed_at,
-           s.kind, s.strength_model, s.price_usd, s.price_at_disclosure, s.price_fallback,
-           s.actor_id, a.status AS actor_status, a.committee AS actor_committee,
-           i.sector AS issuer_sector
+           s.publication_date, s.kind, s.lens, s.strength_model, s.eligibility_rule, s.price_usd,
+           s.price_at_disclosure, s.price_fallback, s.actor_id, a.status AS actor_status,
+           a.committee AS actor_committee, i.sector AS issuer_sector
     FROM signals s
     LEFT JOIN actors a ON a.id = s.actor_id
     LEFT JOIN issuers i ON i.ticker = s.ticker
-    WHERE s.ticker = ? AND s.source = 'live' AND substr(s.observed_at, 1, 10) IN (${marks})
+    WHERE s.ticker = ? AND s.source = 'live'
+      AND substr(${byPublicDay}, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
       AND s.calibration = 0
     ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
     .all(String(ticker).toUpperCase(), ...days, minStrength);
 }
 
-/** The ticker/observed-instant pairs an accession contributed rows to, for a deletion recount. */
+/** The ticker, observation and publication pairs an accession contributed rows to, for a deletion recount. */
 export function accessionAlertDays(db, accession) {
   return db.prepare(`
-    SELECT DISTINCT ticker, observed_at FROM signals
+    SELECT DISTINCT ticker, observed_at, publication_date FROM signals
     WHERE accession = ? AND source = 'live'`).all(accession);
 }
 
@@ -554,10 +617,12 @@ export function ingestSignal(db, signal) {
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
       amount_high, strength_model, band_cap, band_unknown, band_tiers_json, relationship_discount,
-      half_life_days, notification_date, document_type, plan_flag, timeliness, raw_path,
+      half_life_days, publication_date, settlement_date, ratio, days_to_cover, days_to_cover_state,
+      ratio_tiers_json,
+      notification_date, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
@@ -573,6 +638,12 @@ export function ingestSignal(db, signal) {
       band_tiers_json = COALESCE(excluded.band_tiers_json, signals.band_tiers_json),
       relationship_discount = COALESCE(excluded.relationship_discount, signals.relationship_discount),
       half_life_days = COALESCE(excluded.half_life_days, signals.half_life_days),
+      publication_date = COALESCE(excluded.publication_date, signals.publication_date),
+      settlement_date = COALESCE(excluded.settlement_date, signals.settlement_date),
+      ratio = COALESCE(excluded.ratio, signals.ratio),
+      days_to_cover = COALESCE(excluded.days_to_cover, signals.days_to_cover),
+      days_to_cover_state = COALESCE(excluded.days_to_cover_state, signals.days_to_cover_state),
+      ratio_tiers_json = COALESCE(excluded.ratio_tiers_json, signals.ratio_tiers_json),
       notification_date = COALESCE(excluded.notification_date, signals.notification_date),
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
@@ -601,7 +672,10 @@ export function ingestSignal(db, signal) {
       signal.committee_fit ? 1 : 0, signal.amount_low ?? null, signal.amount_high ?? null,
       signal.strength_model ?? null, signal.band_cap ?? null, signal.band_unknown ?? null,
       signal.band_tiers ?? null, signal.relationship_discount ?? null,
-      signal.half_life_days ?? null, signal.notification_date ?? null,
+      signal.half_life_days ?? null, signal.publication_date ?? "", signal.settlement_date ?? null,
+      signal.ratio ?? null, signal.days_to_cover ?? null, signal.days_to_cover_state ?? null,
+      signal.ratio_tiers ?? null,
+      signal.notification_date ?? null,
       signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
       signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
@@ -615,22 +689,30 @@ export function ingestSignal(db, signal) {
 /**
  * A discovered issuer stub that never clobbers a priced row. The universe's committed broad sector
  * is copied on, so the ledger's sector benchmark is not lost to a stub's `Unknown` fallback.
+ *
+ * A real float proxy (and its fetched date) may be supplied: it replaces a known zero or an older
+ * proxy, while a stub without one leaves a real value in place. The conflict update is therefore
+ * allowed through a populated row only when it carries a real float.
  */
-export function upsertIssuerStub(db, { ticker, name, cik }) {
+export function upsertIssuerStub(db, { ticker, name, cik, floatShares = 0, floatFetchedAt = null }) {
+  const supplied = Number(floatShares);
+  const shares = Number.isFinite(supplied) && supplied > 0 ? supplied : 0;
   db.prepare(`
-    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
-      price, price_5d_ago, description)
+    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, float_fetched_at,
+      avg_volume, price, price_5d_ago, description)
     VALUES(?, ?, COALESCE(
         (SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL),
         (SELECT sector FROM universe WHERE ticker = ? AND sector IS NOT NULL),
         'Unknown'),
-      'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
+      'Unknown', ?, 0, ?, ?, 0, 0, 0, 'Discovered from a live filing.')
     ON CONFLICT(ticker) DO UPDATE SET
       cik = excluded.cik,
-      sector = excluded.sector,
-      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
-    WHERE issuers.market_cap = 0`)
-    .run(ticker, name || ticker, cik, ticker, cik);
+      sector = CASE WHEN issuers.market_cap = 0 THEN excluded.sector ELSE issuers.sector END,
+      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END,
+      float_shares = CASE WHEN excluded.float_shares > 0 THEN excluded.float_shares ELSE issuers.float_shares END,
+      float_fetched_at = CASE WHEN excluded.float_shares > 0 THEN excluded.float_fetched_at ELSE issuers.float_fetched_at END
+    WHERE issuers.market_cap = 0 OR excluded.float_shares > 0`)
+    .run(ticker, name || ticker, cik, ticker, cik, shares, floatFetchedAt);
 }
 
 export function upsertActor(db, {
@@ -1359,6 +1441,67 @@ export function upsertPriceBar(db, bar) {
 
 export function getPriceBar(db, ticker, d) {
   return db.prepare("SELECT * FROM price_bars WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), d) ?? null;
+}
+
+/** Insert or replace one parsed OCC report. A rerun of the same symbol and day stays one row. */
+export function upsertOccObservation(db, row) {
+  const json = (value) => JSON.stringify(value ?? {});
+  db.prepare(`
+    INSERT INTO occ_observations(symbol, report_date, publication_date, fetched_at, call_volume,
+      put_volume, call_volume_accounts_json, put_volume_accounts_json, series_count,
+      call_open_interest, put_open_interest, series_json, spot, spot_source, raw_path, raw_sha256,
+      source_id, ingest_run_id, calibration, created_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(symbol, report_date) DO UPDATE SET
+      publication_date = excluded.publication_date,
+      fetched_at = excluded.fetched_at,
+      call_volume = excluded.call_volume,
+      put_volume = excluded.put_volume,
+      call_volume_accounts_json = excluded.call_volume_accounts_json,
+      put_volume_accounts_json = excluded.put_volume_accounts_json,
+      series_count = excluded.series_count,
+      call_open_interest = excluded.call_open_interest,
+      put_open_interest = excluded.put_open_interest,
+      series_json = excluded.series_json,
+      spot = excluded.spot,
+      spot_source = excluded.spot_source,
+      raw_path = COALESCE(excluded.raw_path, occ_observations.raw_path),
+      raw_sha256 = COALESCE(excluded.raw_sha256, occ_observations.raw_sha256),
+      source_id = excluded.source_id,
+      ingest_run_id = excluded.ingest_run_id,
+      calibration = excluded.calibration`)
+    .run(
+      String(row.symbol).toUpperCase(), row.report_date, row.publication_date, row.fetched_at,
+      row.call_volume ?? 0, row.put_volume ?? 0, json(row.call_volume_accounts),
+      json(row.put_volume_accounts), row.series_count ?? 0, row.call_open_interest ?? 0,
+      row.put_open_interest ?? 0, JSON.stringify(row.series ?? []), row.spot ?? null,
+      row.spot_source ?? null, row.raw_path ?? null, row.raw_sha256 ?? null,
+      row.source_id ?? "occ-options", row.ingest_run_id ?? null, row.calibration ?? 0,
+      row.created_at
+    );
+}
+
+export function getOccObservation(db, symbol, reportDate) {
+  return db.prepare("SELECT * FROM occ_observations WHERE symbol = ? AND report_date = ?")
+    .get(String(symbol).toUpperCase(), reportDate) ?? null;
+}
+
+export function occObservationsForDay(db, reportDate) {
+  return db.prepare("SELECT * FROM occ_observations WHERE report_date = ? ORDER BY symbol")
+    .all(reportDate);
+}
+
+/**
+ * The newest prior sessions for one symbol, for the 20-session volume median and the prior open
+ * interest. Strictly before the report day, so a rerun of the same day compares the same history.
+ */
+export function occPriorSessions(db, symbol, beforeDate, { limit = 20, sourceId = "occ-options" } = {}) {
+  return db.prepare(`
+    SELECT report_date, call_volume, put_volume, call_open_interest, put_open_interest
+    FROM occ_observations
+    WHERE symbol = ? AND report_date < ? AND source_id = ?
+    ORDER BY report_date DESC LIMIT ?`)
+    .all(String(symbol).toUpperCase(), beforeDate, String(sourceId), Number(limit));
 }
 
 /**

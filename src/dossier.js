@@ -6,6 +6,7 @@ import {
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
+import { coverText, ratioText } from "../public/ui.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
@@ -93,6 +94,7 @@ export function buildDossier(db, ticker, now = new Date()) {
     },
     median_lag_days: median(signals.map((s) => s.evidence.lag_days)),
     primary_sources: signals.filter((s) => s.provenance_quality >= 0.85).length,
+    positioning: signals.filter((s) => s.lens === "positioning").map((s) => positioningEvidence(s)),
     brief,
     methodology_version: version
   };
@@ -107,7 +109,8 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
     const congressional = s.strength_model === "band_midpoint"
       ? ` ${bandText(s)}; ${s.relationship ?? "self"} owner; ${s.committee_fit ? "committee fit" : "non-fit"}.`
       : "";
-    return `${observed}: ${who} — ${s.title}. ${s.excerpt} (source: ${s.source_ref}, quality ${s.provenance_quality.toFixed(2)}, lag ${s.evidence.lag_days}d).${congressional}`;
+    const positioning = s.lens === "positioning" ? ` ${positioningText(s)}.` : "";
+    return `${observed}: ${who} — ${s.title}. ${s.excerpt} (source: ${s.source_ref}, quality ${s.provenance_quality.toFixed(2)}, lag ${s.evidence.lag_days}d).${congressional}${positioning}`;
   });
 
   const unknowns = [];
@@ -175,6 +178,7 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
     thesis: thesisFor(issuer, score),
     facts,
     counters: counters.map((s) => `${s.observed_at}: ${s.title}. ${s.detail}`),
+    positioning: ranked.filter((s) => s.lens === "positioning").map((s) => positioningEvidence(s)),
     unknowns,
     questions_for_agent: questions,
     components: score.components,
@@ -186,6 +190,12 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
       source_url: s.source_url,
       observed_at: s.observed_at,
       informed_at: s.informed_at,
+      publication_date: s.publication_date ?? null,
+      settlement_date: s.settlement_date ?? null,
+      ratio: s.ratio ?? null,
+      days_to_cover: s.days_to_cover ?? null,
+      days_to_cover_state: s.days_to_cover_state ?? "unavailable",
+      attribution: s.source_ref ?? null,
       provenance_quality: s.provenance_quality,
       relationship: s.relationship ?? null,
       committee_fit: s.committee_fit ?? null,
@@ -227,6 +237,40 @@ function bandText(signal) {
   if (high == null) return `amount ${part(low)}+`;
   if (low == null) return `amount up to ${part(high)}`;
   return `amount ${part(low)}–${part(high)}`;
+}
+
+/** A cover state is explicit: OCC never prints the column and the FINRA sentinel is not a number. */
+function sessionLabel(signal) {
+  return signal.source_id === "occ-options" || signal.source_kind === "occ_options"
+    ? "report session" : "settlement";
+}
+
+/** The published sentence an agent can date: both dates apart, the ratio, the cover state. */
+function positioningText(signal) {
+  return `published ${signal.publication_date ?? "unknown"}; `
+    + `${sessionLabel(signal)} ${signal.settlement_date ?? "unknown"}; `
+    + `ratio ${ratioText(signal.ratio)}; ${coverText(signal)}; `
+    + `attribution ${signal.source_ref ?? "unavailable"}`;
+}
+
+function positioningEvidence(signal) {
+  return {
+    signal_id: signal.id,
+    ticker: signal.ticker,
+    direction: signal.direction,
+    strength: signal.strength,
+    title: signal.title,
+    observed_at: signal.observed_at,
+    informed_at: signal.informed_at,
+    publication_date: signal.publication_date ?? null,
+    settlement_date: signal.settlement_date ?? null,
+    ratio: signal.ratio ?? null,
+    days_to_cover: signal.days_to_cover ?? null,
+    days_to_cover_state: signal.days_to_cover_state ?? "unavailable",
+    attribution: signal.source_ref ?? null,
+    source_ref: signal.source_ref ?? null,
+    source_url: signal.source_url ?? null
+  };
 }
 
 export function median(values) {

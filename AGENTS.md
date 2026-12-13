@@ -11,6 +11,8 @@ pnpm smoke
 pnpm ui:probe     # headless routes, both themes and widths, screenshots
 pnpm members:probe # read-only check of the live member list
 pnpm house:probe  # read-only index + one PTR parse
+pnpm finra:probe  # read-only FINRA cycle fetch and hash
+pnpm occ:probe    # read-only OCC volume + series parse for one symbol
 pnpm contact --email=you@example.com
 pnpm universe     # live first: resolve universe + watchlist to CIKs
 pnpm ingest       # polite EDGAR pass, then prices, snapshot and ledger

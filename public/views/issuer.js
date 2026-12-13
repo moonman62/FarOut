@@ -1,7 +1,7 @@
 import { api, currentKey } from "../api.js";
 import {
   el, arrow, fmt, axis, tableHead, expandToggle, detailBlock,
-  label, empty, toast, copy
+  label, empty, toast, copy, positioningMeta
 } from "../ui.js";
 
 const LENS_LABELS = { insiders: "informed holders", disclosures: "disclosure texture", positioning: "positioning" };
@@ -113,6 +113,12 @@ function sourceLink(dossier, signal) {
     return el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
       `${signal.source_ref ?? "PTR"} · ${/ptr-pdfs/.test(signal.source_url) ? "PDF" : "source"}`);
   }
+  // A structural print has no EDGAR document: its source_ref is the attribution and the print page
+  // is the link.
+  if (signal.lens === "positioning") {
+    return el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
+      signal.source_ref ?? signal.source_kind);
+  }
   const accession = signal.accession;
   const href = accession
     ? `https://www.sec.gov/Archives/edgar/data/${Number(dossier.cik)}/${String(accession).replace(/-/g, "")}/`
@@ -123,10 +129,12 @@ function sourceLink(dossier, signal) {
 
 function evidenceDetail(dossier, signal) {
   const congressional = signal.components?.strength_model === "band_midpoint";
+  const positioning = signal.lens === "positioning";
   return detailBlock(
-    el("div", {}, "accession ", sourceLink(dossier, signal)),
+    el("div", {}, positioning ? "attribution " : "accession ", sourceLink(dossier, signal)),
     el("div", {}, "source ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind),
       ` · ${signal.source_id ?? "unknown"} · q${Number(signal.provenance_quality).toFixed(2)}`),
+    positioning ? positioningMeta(signal) : null,
     congressional
       ? el("div", { class: "evidence-assertion" },
           `assertion ${fmt.amountBand(signal.amount_low, signal.amount_high)} · ${signal.relationship ?? "self"} owner · `,
@@ -156,7 +164,8 @@ function evidenceTable(dossier, signals, caption) {
             signal.components?.strength_model === "band_midpoint"
               ? el("span", { class: signal.committee_fit ? "fit" : "nonfit" },
                   `${signal.source_ref ?? "PTR"} · ${signal.relationship ?? "self"} · assertion ${fmt.amountBand(signal.amount_low, signal.amount_high)} · ${signal.committee_fit ? "committee fit" : "non-fit"}`)
-              : null)),
+              : null,
+            signal.lens === "positioning" ? positioningMeta(signal) : null)),
         el("td", { "data-label": "detail" }, el("div", { class: "evidence-detail" }, signal.detail)),
         el("td", { class: "num", "data-label": "strength" }, `${signal.strength}/5`),
         el("td", { class: "num", "data-label": "lag" }, `${Number(signal.evidence?.lag_days ?? signal.lag_days ?? 0)}d`),

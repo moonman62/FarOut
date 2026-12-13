@@ -1,8 +1,16 @@
 # Scoring model
 
-Two versions exist. **Live mode uses `aix-3`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
+Two versions exist. **Live mode uses `aix-4`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
 
-## AIX-3 (live, current)
+## AIX-4 (live, current)
+
+AIX-4 keeps the AIX-2 insider model and the AIX-3 congressional model and adds the structural positioning lens, through the same descriptor path: a positioning source declares `strength_model: "ratio_tiers"`, its own ascending `ratio_tiers` edges, a short half-life and `corroborated_or_high`. `ratio` is the threshold multiple (FINRA: change divided by its 20% threshold; options: volume against its 20-day median); each edge reached adds a strength tier, an unknown ratio holds the midpoint 3, and the scorer reads only the row. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-4"`.
+
+Each descriptor owns its own edges, so they differ by data: short interest declares `[1.5, 2, 3, 4]`, in units of its statutory 20% threshold, and the options descriptor declares `[4, 6, 8, 12]` against its 20-day median, with an 8-day half-life and 7% expected move. The options kinds are deliberately absent from the live kind table, so the descriptor is also the only source of their decay and expected move.
+
+A positioning row is index-eligible alone but reaches a book only through `corroborated_or_high`: a same-direction second lens inside the 45-day corroboration window, or AIX ≥ 72. A lone structural print is therefore visible and scored without owning a book slot. Cohorts still open either way. Alerts are watchlist-only, need a threshold row at derived strength 4–5, and fire only after this same book gate; they are keyed by issuer and publication day, so both sides of one report share one alert. The signals themselves are ticket 05's; ticket 04 stores the parsed OCC aggregate and wires this model.
+
+## AIX-3 (inherited)
 
 AIX-3 keeps the AIX-2 insider model (derived value strength, inferred crowding, learned alpha, the unpriced gate) and adds descriptor-driven congressional scoring. A source's descriptor declares `strength_model`, `half_life`, `relationship_discount` and, for the band model, its band cap, unknown base and tier edges. Scoring reads those fields off the row; it never branches on a source id. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-3"`.
 

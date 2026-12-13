@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createSecTransport, dailyIndexJsonUrl, companyIndexUrl, SecTransportError, submissionsUrl } from "../src/sec.js";
+import { createSecTransport, companyConceptUrl, dailyIndexJsonUrl, companyIndexUrl, SecTransportError, submissionsUrl } from "../src/sec.js";
 
 const CIK = "0001555279";
 const ACCESSION = "0001836988-26-000033";
@@ -90,6 +90,26 @@ test("a 400 is not retried", async () => {
   const { transport } = transportWith(async () => { calls++; return new Response("bad", { status: 400 }); });
   await assert.rejects(transport.submissions(CIK), /HTTP 400/);
   assert.equal(calls, 1);
+});
+
+test("the shares-outstanding concept is read from data.sec.gov, and an absent one is null", async () => {
+  const fetched = [];
+  const { transport } = transportWith(async (url) => {
+    fetched.push(url);
+    return url.includes("CIK0001555279")
+      ? jsonResponse({ units: { shares: [{ end: "2026-11-15", val: 5 }] } })
+      : new Response("gone", { status: 404 });
+  });
+  assert.equal(
+    companyConceptUrl(CIK),
+    "https://data.sec.gov/api/xbrl/companyconcept/CIK0001555279/dei/EntityCommonStockSharesOutstanding.json"
+  );
+  assert.deepEqual(await transport.companyConcept(CIK), { units: { shares: [{ end: "2026-11-15", val: 5 }] } });
+  assert.equal(await transport.companyConcept("0000000001"), null);
+  assert.deepEqual(fetched, [
+    "https://data.sec.gov/api/xbrl/companyconcept/CIK0001555279/dei/EntityCommonStockSharesOutstanding.json",
+    "https://data.sec.gov/api/xbrl/companyconcept/CIK0000000001/dei/EntityCommonStockSharesOutstanding.json"
+  ]);
 });
 
 test("the raw XML is chosen ahead of the rendered XSL copy", async () => {

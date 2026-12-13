@@ -27,6 +27,12 @@ const SIGNAL_COLUMNS = {
   band_tiers_json: "TEXT",
   relationship_discount: "REAL",
   half_life_days: "REAL",
+  publication_date: "TEXT NOT NULL DEFAULT ''",
+  settlement_date: "TEXT",
+  ratio: "REAL",
+  days_to_cover: "REAL",
+  days_to_cover_state: "TEXT",
+  ratio_tiers_json: "TEXT",
   notification_date: "TEXT",
   document_type: "TEXT",
   plan_flag: "INTEGER NOT NULL DEFAULT 0",
@@ -78,6 +84,12 @@ const ACTOR_COLUMNS = {
 
 const MEMBER_COLUMNS = {
   committees: "TEXT NOT NULL DEFAULT '[]'"
+};
+
+// Ticket 10: the SEC shares-outstanding float proxy is cached with the date it was fetched. The
+// float itself already exists; only the age marker is new.
+const ISSUER_COLUMNS = {
+  float_fetched_at: "TEXT"
 };
 
 const QUEUE_COLUMNS = {
@@ -174,6 +186,7 @@ function addMissingColumns(db) {
   }
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_alerts_ticker_day ON alerts(ticker, day) WHERE day IS NOT NULL");
 
+  addColumns(db, "issuers", ISSUER_COLUMNS);
   addColumns(db, "actors", ACTOR_COLUMNS);
   addColumns(db, "members", MEMBER_COLUMNS);
   addColumns(db, "identity_queue", QUEUE_COLUMNS);
