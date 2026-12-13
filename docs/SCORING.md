@@ -1,10 +1,14 @@
 # Scoring model
 
-Two versions exist. **Live mode uses `aix-3`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
+Two versions exist. **Live mode uses `aix-4`.** The demo fixture database keeps `aix-1` so the authored signals stay reproducible. Scores are never compared across versions.
 
-## AIX-3 (live, current)
+## AIX-4 (live, current)
 
-AIX-3 keeps the AIX-2 insider model (derived value strength, inferred crowding, learned alpha, the unpriced gate) and adds descriptor-driven congressional scoring. A source's descriptor declares `strength_model`, `half_life`, `relationship_discount` and, for the band model, its band cap, unknown base and tier edges. Scoring reads those fields off the row; it never branches on a source id. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-3"`.
+AIX-4 adds structural positioning to the AIX-3 model, through the same descriptor path: a positioning source declares `strength_model: "ratio_tiers"`, its own ascending `ratio_tiers` edges, a short half-life and `corroborated_or_high`. `ratio` is the threshold multiple (FINRA: change divided by its 20% threshold); each edge reached adds a strength tier, an unknown ratio holds the midpoint 3, and the scorer reads only the row. `corroborated_or_high` keeps a lone print index-eligible but a book slot needs a same-direction second lens inside the 45-day window or AIX ≥ 72. Cohorts still open either way.
+
+## AIX-3 (inherited)
+
+AIX-3 keeps the AIX-2 insider model (derived value strength, inferred crowding, learned alpha, the unpriced gate) and adds descriptor-driven congressional scoring. A source's descriptor declares `strength_model`, `half_life`, `relationship_discount` and, for the band model, its band cap, unknown base and tier edges. Scoring reads those fields off the row; it never branches on a source id. Every multiplier is reported in `components` and every payload carries `methodology_version: "aix-4"`.
 
 ### Congressional strength
 

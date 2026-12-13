@@ -4,9 +4,11 @@ A source is a module behind `src/sources/contract.js`. The job, the intake seam 
 contract, never a source id. Adding a source is a descriptor, a discovery function, a parser, a store
 and one `registerSource` call in `src/sources/index.js` — no job edit and no scorer branch.
 
-The two shipped sources are `sec-form4` (EDGAR Form 4/4-A XML) and `house-ptr` (House Clerk periodic
-transaction reports, PDF). `sec-form4` is the reference adapter; the House source is the proof that a
-different format, identity model and cadence need no job change.
+The three shipped sources are `sec-form4` (EDGAR Form 4/4-A XML), `house-ptr` (House Clerk periodic
+transaction reports, PDF) and `finra-short` (FINRA consolidated short interest, async JSON bulk).
+`sec-form4` is the reference adapter; the House source is the proof that a different format, identity
+model and cadence need no job change; `finra-short` is the structural, actor-free counterpart with a
+publication calendar of its own.
 
 ## Module shape
 
@@ -173,6 +175,24 @@ continue. A House outage that outlasts the cursor window is recovered with `pnpm
 - Documents are fetched from `ptr-pdfs/{YYYY}/{DocID}.pdf`, one at a time, through the same paced
   transport. There is no Senate eFD source in this chapter (egress-blocked).
 - An empty, truncated or malformed index fails the House stage closed and advances no House cursor.
+
+## FINRA short-interest access policy
+
+- `api.finra.org` is keyless. FINRA's Website Terms allow "your own non-commercial personal or
+  professional use"; the documented API and async file route are the intended automation path. A
+  local personal desk is judgment, not a documented safe harbour. FINRA Data is attributed here and
+  no bulk file is redistributed.
+- The transport declares a browser-shaped, self-identifying User-Agent, paces one request per
+  second, backs off on 403/429/5xx, and makes one async bulk pull per cycle. A full cycle is about
+  22.5k rows; `limit` tops out at 100,000.
+- Discovery is the official Rule 4560 calendar, not a daily poll: settlement is the 15th and last
+  business day (the prior business day when needed) and publication is the seventh business day
+  after settlement. The cursor is the last settlement taken, subject `publication`, so a rerun does
+  not refetch a cycle and a missed publication catches up in order.
+- A bulk POST answers 202 with a status link; the link is polled to a signed S3 result (about 12 h
+  validity) and those bytes are hashed and retained. A 204 means the derived cycle is not published
+  yet. An empty or malformed result is a throw and advances no cursor.
+- `pnpm finra:probe` is read-only and validates the endpoint on demand.
 
 ## Testing a source
 

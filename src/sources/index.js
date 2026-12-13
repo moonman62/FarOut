@@ -3,10 +3,12 @@
 // House module also registers its `committee_fit` eligibility rule.
 
 import { registerSource } from "./contract.js";
+import { finraSource } from "./finra.js";
 import { form4Source } from "./form4.js";
 import { houseSource } from "./house-ptr.js";
 
 registerSource(form4Source);
 registerSource(houseSource);
+registerSource(finraSource);
 
 export { getSource, listSources } from "./contract.js";

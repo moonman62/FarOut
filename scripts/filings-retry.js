@@ -10,6 +10,7 @@
 import { DB_PATH, MODE, RAW_DIR } from "../src/config.js";
 import { requireContact } from "../src/contact.js";
 import { openDb } from "../src/db.js";
+import { createFinraTransport } from "../src/finra.js";
 import { createHouseTransport } from "../src/house.js";
 import { retryFiling, retryReport } from "../src/retry.js";
 import { createSecTransport } from "../src/sec.js";
@@ -30,7 +31,11 @@ try {
   let transports = null;
   try {
     requireContact();
-    transports = { "sec-form4": createSecTransport(), "house-ptr": createHouseTransport() };
+    transports = {
+      "sec-form4": createSecTransport(),
+      "house-ptr": createHouseTransport(),
+      "finra-short": createFinraTransport()
+    };
   } catch (err) {
     console.warn(`${err.message.split("\n")[0]} The accession is reopened but not refetched.`);
   }
