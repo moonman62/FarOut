@@ -1,10 +1,10 @@
-﻿# FarOut
+# FarOut
 
 **The asymmetry desk.** A local information platform that ranks US equities by *who knew what before the market did* â€” not by chart patterns.
 
 Prices are the last place information shows up. FarOut scores the gap between an informed act and consensus: insider and congressional trades, 13F conviction changes, filing-language diffs, short-interest and options positioning. Every claim carries a source, a lag and an expiry. Humans get a research desk; agents get the same data as JSON.
 
-> v0.2 live mode: a nightly, polite EDGAR Form 4 ingest on a committed ~500-name universe, scored by AIX-2 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
+> v0.2 live mode: a nightly, polite EDGAR Form 4 ingest on a committed ~500-name universe, scored by AIX-3 and measured by a pre-registered paper ledger. A synthetic demo desk stays one env var away. Not investment advice.
 
 ## Quick start
 
@@ -106,7 +106,7 @@ Read `docs/VISION.md` for the argument and `docs/SCORING.md` for the model.
 
 ## The score
 
-AIX (0â€“100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-2` on the live desk (strength and crowding derived from the filing), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
+AIX (0â€“100) weights signal strength by source quality and actor alpha, decays by per-kind half-life, rewards lag and independent corroboration, and penalises crowding and realized price drift. Every payload carries `components`, `reasons` and a `methodology_version`: `aix-3` on the live desk (strength and crowding derived from the filing, and congressional strength from the reported amount band plus committee fit), `aix-1` on demo. Signals older than three half-lives drop out of the index but remain visible, and an unpriced live signal stays in history without touching AIX.
 
 ## API in one screen
 

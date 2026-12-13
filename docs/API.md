@@ -62,7 +62,7 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 }
 ```
 
-`methodology_version` follows the database: `aix-2` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count` and `unpriced_count`.
+`methodology_version` follows the database: `aix-3` on the live desk, `aix-1` on demo. Scores are never compared across versions. Live items also carry `unpriced_count`, and `components` reports `derived_strength`, `crowding`, `drift_ratio`, `repeat_filings_30d`, `mean_alpha`, `priced_count` and `unpriced_count`. A congressional signal additionally reports `committee_fit`, `fit_bonus`, `band_midpoint`, `band_low`, `band_high`, `band_cap`, `relationship`, `relationship_discount`, `late`, `late_disclosure`, `due_date` and `timeliness`; `in_index` is false for a non-fit, unresolved or unpriced row.
 
 ## Brief object
 
