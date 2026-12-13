@@ -103,7 +103,8 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
   const facts = ranked.map((s) => {
     const who = s.actor?.name ?? "Market signal";
     const observed = s.observed_at;
-    const congressional = s.source_id === "house-ptr"
+    // The descriptor's band model, not a source id, says the evidence is congressional.
+    const congressional = s.strength_model === "band_midpoint"
       ? ` ${bandText(s)}; ${s.relationship ?? "self"} owner; ${s.committee_fit ? "committee fit" : "non-fit"}.`
       : "";
     return `${observed}: ${who} — ${s.title}. ${s.excerpt} (source: ${s.source_ref}, quality ${s.provenance_quality.toFixed(2)}, lag ${s.evidence.lag_days}d).${congressional}`;
