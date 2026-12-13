@@ -51,6 +51,15 @@ const timeFmt = new Intl.DateTimeFormat("en-GB", {
   timeZone: TZ, hour: "2-digit", minute: "2-digit", hour12: false
 });
 const dayFmt = new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
+const etDayFmt = new Intl.DateTimeFormat("en-US", {
+  timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit"
+});
+
+/** The ISO day of an instant in New York, where a disclosure's acceptance day is judged. */
+function etDay(iso) {
+  const parts = Object.fromEntries(etDayFmt.formatToParts(new Date(iso)).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
 
 export const fmt = {
   date: (iso) => new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
@@ -79,7 +88,7 @@ const LATE_KIND = "late_disclosure";
 export function acceptanceGroups(signals) {
   const days = [];
   for (const signal of signals) {
-    const day = String(signal.observed_at).slice(0, 10);
+    const day = etDay(signal.observed_at);
     let bucket = days.at(-1);
     if (!bucket || bucket.day !== day) {
       bucket = { day, groups: [] };
