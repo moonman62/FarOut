@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { openDb } from "../src/db.js";
 import { inboxRow, retryRejectedFiling } from "../src/repo.js";
-import { retryFiling } from "../src/retry.js";
+import { retryFiling, retryReport } from "../src/retry.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CONTACT = fileURLToPath(new URL("./fixtures/contact.txt", import.meta.url));
@@ -85,6 +85,18 @@ test("a failed refetch keeps the row reopened and the cursor rewound; a 404 is a
   } finally {
     db.close();
   }
+});
+
+test("a needs_ocr retry reports without an error object", () => {
+  const report = retryReport({ outcome: "needs_ocr", accession: ACCESSION });
+  assert.equal(report.level, "warn");
+  assert.match(report.message, /needs OCR/);
+});
+
+test("an error retry without a message still reports its outcome", () => {
+  const report = retryReport({ outcome: "error", accession: ACCESSION });
+  assert.equal(report.level, "warn");
+  assert.match(report.message, /error/);
 });
 
 test("the retry command reports an unknown accession and a real one", () => {

@@ -17,6 +17,30 @@ export const RETRY_OUTCOMES = Object.freeze([
 ]);
 
 /**
+ * The operator line for one retry outcome. Only `error` and `throttled` carry an `error` object;
+ * `needs_ocr` and `skipped` do not, so the command must never dereference it unconditionally.
+ */
+export function retryReport(result) {
+  switch (result?.outcome) {
+    case "parsed":
+      return { level: "log", message: `Reopened and stored ${result.accession}: ${result.row_keys?.length ?? 0} row(s) now in the index.` };
+    case "rejected":
+      return { level: "log", message: `Reopened ${result.accession}; it is still rejected: ${result.rejection?.message ?? "unknown reason"}.` };
+    case "deleted":
+      return { level: "log", message: `Reopened ${result.accession}; the document now answers ${result.status} and is recorded as deleted.` };
+    case "needs_ocr":
+      return { level: "warn", message: `Reopened ${result.accession}; it still has no text layer and needs OCR.` };
+    case "throttled":
+      return { level: "warn", message: `Reopened ${result.accession}; the source throttled the refetch: ${result.error?.message ?? "no message"}.` };
+    default:
+      return {
+        level: "warn",
+        message: `Reopened ${result?.accession}; the refetch failed: ${result?.error?.message ?? result?.outcome ?? "unknown outcome"}.`
+      };
+  }
+}
+
+/**
  * @param {import("node:sqlite").DatabaseSync} db
  * @param {string} accession
  * @param {{transport?: object, transports?: Record<string, object>, at?: string,
