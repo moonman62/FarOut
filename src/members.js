@@ -1,6 +1,6 @@
-// The member list: the official House MemberData.xml, kept as minimal rows so discovery can tell a
-// member from a candidate or a former member. Refreshing is at most once a day; a failed refresh
-// reuses the stored list, and only an empty list with no stored members is fatal.
+// The member list: the official House MemberData.xml, kept as rows with committee assignments so
+// identity and discovery can read the current universe. Refreshing is at most once a day; a failed
+// refresh reuses the stored list, and only an empty list with no stored members is fatal.
 
 import { MEMBERS_STALE_HOURS } from "./config.js";
 import { transaction } from "./db.js";

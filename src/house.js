@@ -18,6 +18,41 @@ import { requireContact, secUserAgent } from "./contact.js";
 const REQUEST_TIMEOUT_MS = 20_000;
 const STATE_DISTRICT = /^([A-Z]{2})(\d{2})$/;
 const FIELD = (name) => new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)</${name}>`, "i");
+const ATTRIBUTE = (name) => new RegExp(`\\b${name}="([^"]*)"`, "i");
+
+/** `comcode` → published name from the list's parallel `<committees>` block. */
+function parseCommitteeNames(xml) {
+  const block = String(xml ?? "").match(/<committees\b[^>]*>([\s\S]*?)<\/committees>/i)?.[1] ?? "";
+  const names = new Map();
+  for (const match of block.matchAll(/<committee\b([^>]*)>([\s\S]*?)<\/committee>/gi)) {
+    const comcode = match[1].match(ATTRIBUTE("comcode"))?.[1]?.toUpperCase();
+    if (!comcode) continue;
+    names.set(comcode, field(match[2], "committee-name") || null);
+  }
+  return names;
+}
+
+/** One member's assignments and subcommittees, in list order. */
+function parseAssignments(block, names) {
+  const assignments = [];
+  const subcommittees = [...block.matchAll(/<subcommittee\b([^>]*?)\/?>/gi)].map((match) => ({
+    subcomcode: match[1].match(ATTRIBUTE("subcomcode"))?.[1]?.toUpperCase() ?? null,
+    rank: Number(match[1].match(ATTRIBUTE("rank"))?.[1]) || null,
+    leadership: match[1].match(ATTRIBUTE("leadership"))?.[1] ?? null
+  })).filter((entry) => entry.subcomcode);
+  for (const match of block.matchAll(/<committee\b([^>]*?)\/?>/gi)) {
+    const comcode = match[1].match(ATTRIBUTE("comcode"))?.[1]?.toUpperCase();
+    if (!comcode) continue;
+    const rank = Number(match[1].match(ATTRIBUTE("rank"))?.[1]);
+    assignments.push({
+      comcode,
+      rank: Number.isFinite(rank) ? rank : null,
+      name: names.get(comcode) ?? null,
+      ...(subcommittees.length ? { subcommittees } : {})
+    });
+  }
+  return assignments;
+}
 
 /** A failed House request that carries its HTTP status so discovery can report it honestly. */
 export class HouseTransportError extends Error {
@@ -95,11 +130,14 @@ export function parseHouseIndex(xml) {
 }
 
 /**
- * Parse the official member list into minimal House rows: bioguide id, name parts, state, district
- * and chamber. The rest of MemberData (committees, offices) is a later ticket's business.
+ * Parse the official member list into House rows: bioguide id, name parts, state, district, chamber
+ * and the member's committee assignments. The list's parallel `<committees>` block supplies the
+ * published committee name; an unknown code keeps its code as the only identity.
  */
 export function parseMemberData(xml) {
-  const blocks = String(xml ?? "").split(/<member>/i).slice(1);
+  const body = String(xml ?? "");
+  const names = parseCommitteeNames(body);
+  const blocks = body.split(/<member>/i).slice(1);
   if (!blocks.length) throw new Error("The member list is malformed (no members).");
   const members = [];
   for (const block of blocks) {
@@ -121,7 +159,8 @@ export function parseMemberData(xml) {
       district,
       stateDistrict: statedistrict,
       chamber: "House",
-      party: field(block, "party") || null
+      party: field(block, "party") || null,
+      committees: parseAssignments(block, names)
     });
   }
   if (!members.length) throw new Error("The member list is malformed (no usable members).");

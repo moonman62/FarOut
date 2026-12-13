@@ -496,3 +496,12 @@ footer a:hover { color: var(--ink); }
   html { scroll-behavior: auto; }
   * { transition: none !important; animation: none !important; }
 }
+
+/* Identity queue (ticket 05): unresolved filers stay visible above the inbox. */
+.queue { display: grid; gap: 10px; margin-bottom: 22px; }
+.queue-label { margin: 0; }
+.queue-row { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line, #2a2a2a); }
+.queue-filer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.queue-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.queue-controls input { width: 130px; }
+.queue-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }

@@ -12,6 +12,8 @@ pnpm ui:probe     # headless routes, both themes and widths, screenshots
 pnpm contact --email=you@example.com
 pnpm universe     # live first: resolve universe + watchlist to CIKs
 pnpm ingest       # polite EDGAR pass, then prices, snapshot and ledger
+pnpm members:refresh # refresh the official member list and committees now
+pnpm resolve --actor=<id> --bioguide=<id> # promote a queued unresolved filer
 pnpm backfill     # 12 months of history, calibration only
 pnpm ledger       # read-only verdict
 pnpm schedule     # register the 23:30 ET nightly task

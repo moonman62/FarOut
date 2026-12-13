@@ -90,7 +90,7 @@ const signals = (db, sourceId = SOURCE) =>
 /* --------------------------------------------------------------- the store */
 
 test("a parsed PTR stores signals with the contract, relationship, band and a false fit placeholder", async () => {
-  const db = liveDb();
+  const db = withMembers(liveDb());
   try {
     const transport = transportFor({ "20035807": PDF.normal });
     const result = await ingest(db, transport, candidate("20035807"));

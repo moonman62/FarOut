@@ -19,6 +19,8 @@
     "backfill:dry": "node --disable-warning=ExperimentalWarning scripts/backfill.js --dry-run",
     "backfill:report": "node --disable-warning=ExperimentalWarning scripts/backfill.js --report",
     "contact": "node --disable-warning=ExperimentalWarning scripts/contact.js",
+    "members:refresh": "node --disable-warning=ExperimentalWarning scripts/members-refresh.js",
+    "resolve": "node --disable-warning=ExperimentalWarning scripts/resolve-actor.js",
     "schedule": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-task.ps1 -Register",
     "schedule:show": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-task.ps1 -Show",
     "schedule:unregister": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/schedule-task.ps1 -Unregister",

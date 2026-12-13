@@ -22,9 +22,11 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | GET | `/api/v1/issuers/:ticker` | full dossier incl. components, signals, counters, notes |
 | GET | `/api/v1/issuers/:ticker/brief` | agent brief |
 | GET | `/api/v1/signals` | `lens`, `kind`, `direction`, `ticker`, `since`, `min_strength`, `limit`, `offset` |
-| GET | `/api/v1/filings` | `state=fetched\|parsed\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset` |
-| GET | `/api/v1/actors` | `kind`, `sort=alpha\|signals`, `limit`, `offset` |
-| GET | `/api/v1/actors/:id` | profile + recent signals |
+| GET | `/api/v1/filings` | `state=fetched\|parsed\|needs_ocr\|rejected\|superseded\|deleted`, `ticker`, `limit`, `offset`; response carries `queue_count` |
+| GET | `/api/v1/filings/queue` | `state=open\|resolved`, `limit`, `offset`; unresolved filers with reason, printed filer and official candidates |
+| GET | `/api/v1/actors` | `kind`, `status=resolved\|unresolved`, `sort=alpha\|signals`, `limit`, `offset` |
+| GET | `/api/v1/actors/:id` | profile + committees + recent signals |
+| GET | `/api/v1/members` | `q` name search, `limit`; the identity picker |
 | GET | `/api/v1/alerts` | `unread_only`, `limit`; each item carries `day`, `count`, `run_id`, `source_url`, `dossier_url` |
 | GET | `/api/v1/watchlist` | tracked issuers with current AIX |
 | GET | `/api/v1/ingest/status` | last run, last success, last bad night, health, filing/signal/run counts, current errors, throttle cooldown and its `resume_command` |
@@ -42,6 +44,9 @@ Rate limit: 120 requests/minute per key, `429` with `Retry-After`.
 | POST | `/api/v1/notes` | `{ "ticker": "NVDA", "body": "...", "source_url": "https://…", "confidence": 0.7 }` |
 | DELETE | `/api/v1/notes/:id` | — |
 | POST | `/api/v1/alerts/read` | `{ "ids": [1,2] }` or `{ "all": true }` |
+| POST | `/api/v1/actors/:id/resolve` | `{ "bioguide_id": "H001072" }` |
+| POST | `/api/v1/filings/queue/:id/resolve` | `{ "bioguide_id": "H001072" }` |
+| POST | `/api/v1/members/refresh` | — |
 
 `GET /api/v1/alerts` returns `unread` as the total unread backlog, independent of `limit`, so the bell dot is not page-size dependent. An alert is one per watched issuer per observed day (`day`), a `count` of qualifying live signals, the ingest `run_id` that produced it, a primary-filing `source_url` and a `dossier_url`; `read_at` is null until marked. Live alerts come only from ingest, and calibration backfill rows mint none.
 
@@ -71,7 +76,9 @@ Raw XML is pruned automatically after 90 days. Signals, price bars, the filing i
 
 ## Filings inbox object
 
-`GET /api/v1/filings` returns `{ items[], counts, limit, offset, count, source, as_of, demo }`. An item is `{ accession, cik, ticker, form_type, filed_at, fetched_at, state, reject_reason, note, amendment_of, original_submission_date, superseded_by, deleted_at, provenance_url }`.
+`GET /api/v1/filings` returns `{ items[], counts, queue_count, limit, offset, count, source, as_of, demo }`. An item is `{ accession, cik, ticker, form_type, filed_at, fetched_at, state, reject_reason, note, amendment_of, original_submission_date, superseded_by, deleted_at, provenance_url }`.
+
+`GET /api/v1/filings/queue` returns `{ items[], count, open, source, as_of, demo }`. An item is `{ id, source_id, accession, actor_id, reason, filer, candidates, note, state, created_at, resolved_at, resolved_bioguide_id }`; `reason` is `unmatched`, `ambiguous` or `missing_filer` and `candidates` carries `{ bioguide_id, name, state, district, chamber }`. An unresolved actor is visible on its rows but scoring holds it out of AIX until a resolve call moves the rows to `bioguide:<id>` and closes every open queue row for that actor.
 
 `superseded` and `deleted` are retained evidence, not rejections. `superseded_by` names the amendment that replaced the filing, `amendment_of` names the restated original with `original_submission_date`, and `deleted_at` dates a tolerated post-acceptance deletion. Signals from `superseded` or `deleted` accessions stay in history but are excluded from the index that `/api/v1/signals`, dossiers and scoring read.
 

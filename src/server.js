@@ -3,14 +3,15 @@ import { fileURLToPath } from "node:url";
 import { APP_NAME, DB_PATH, HOST, MODE, PORT } from "./config.js";
 import { openDb } from "./db.js";
 import { countIssuers } from "./repo.js";
+import { createHouseTransport } from "./house.js";
 import { initKey, presentedKey, rateLimit, safeEqual, currentKey } from "./auth.js";
 import { buildRouter } from "./routes/index.js";
 import { sendError, servePublic, sendShell } from "./http.js";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../public/", import.meta.url));
 
-export function createApp({ db }) {
-  const router = buildRouter(PUBLIC_DIR);
+export function createApp({ db, houseTransport = null }) {
+  const router = buildRouter(PUBLIC_DIR, { houseTransport });
   return createServer(async (req, res) => {
     const url = new URL(req.url, "http://local");
     const pathname = url.pathname;
@@ -33,7 +34,7 @@ export function createApp({ db }) {
 
     if (matched && matched.handler) {
       try {
-        await matched.handler({ req, res, url, params: matched.params, db });
+        await matched.handler({ req, res, url, params: matched.params, db, houseTransport });
       } catch (err) {
         if (res.headersSent) return res.end();
         const status = err.status ?? 500;
@@ -73,7 +74,9 @@ function main() {
   }
 
   initKey();
-  const server = createApp({ db });
+  let houseTransport = null;
+  try { houseTransport = createHouseTransport(); } catch { /* refresh reports the missing contact */ }
+  const server = createApp({ db, houseTransport });
 
   server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {

@@ -111,6 +111,16 @@ continues. Rejection codes are documented in `docs/DATA.md` (`malformed_xml`, `n
 Never edit or delete a signal row to force a reparse: the row key makes re-ingest idempotent, and
 the inbox is the audit trail of what was tried.
 
+### Unresolved filers
+
+An unmatched or ambiguous House filer appears in the Filings page identity queue and in
+`GET /api/v1/filings/queue`, with `unmatched`, `ambiguous` or `missing_filer` as its reason. Its
+rows are stored and visible but held out of AIX. Confirm the printed name and state/district in the
+PDF, then promote it with `pnpm resolve --actor=<unresolved id> --bioguide=<official id>` or the
+queue's Resolve control. Every queued signal moves to the member actor, the queue rows close, and
+the filer key is remembered so later filings resolve without another review. Refresh a stale
+official list with `pnpm members:refresh`.
+
 ## 7. Unpriced data
 
 An unpriced day means no usable close was stored for a ticker and date. It is recorded in
@@ -216,6 +226,8 @@ on the next run. To run one night by hand without the task: `pnpm ingest`.
 | `pnpm prices --day YYYY-MM-DD [--force]` | Repair or warm the price cache |
 | `pnpm ledger [--json]` | Read the verdict; read-only |
 | `pnpm filings:retry <accession>` | Re-open one rejected filing |
+| `pnpm members:refresh` | Refresh the official member list and committees now |
+| `pnpm resolve --actor=<id> --bioguide=<id>` | Promote one queued unresolved filer onto the official member |
 | `pnpm schedule` / `pnpm schedule:show` / `pnpm schedule:unregister` | Manage the task |
 | `pnpm nightly` | Run the wrapper once, no wait (still exits on a closed market) |
 

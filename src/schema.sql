@@ -40,7 +40,16 @@ CREATE TABLE IF NOT EXISTS actors (
   alpha REAL NOT NULL CHECK (alpha BETWEEN 0 AND 1),
   hit_rate REAL NOT NULL CHECK (hit_rate BETWEEN 0 AND 1),
   sample_size INTEGER NOT NULL,
-  bio TEXT NOT NULL
+  bio TEXT NOT NULL,
+  -- Ticket 05 identity: a filer that did not resolve exactly stays `unresolved` in the queue and
+  -- out of AIX. The member fields are the official-list answer once a human promotes the actor.
+  status TEXT NOT NULL DEFAULT 'resolved' CHECK (status IN ('resolved','unresolved')),
+  chamber TEXT,
+  state TEXT,
+  district TEXT,
+  bioguide_id TEXT,
+  queue_reason TEXT,
+  resolved_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS signals (
@@ -219,9 +228,58 @@ CREATE TABLE IF NOT EXISTS members (
   state_district TEXT NOT NULL,
   chamber TEXT NOT NULL DEFAULT 'House',
   party TEXT,
+  -- The official committee assignments as parsed JSON, kept beside the normalized table below.
+  committees TEXT NOT NULL DEFAULT '[]',
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_members_state_district ON members(last_name, state_district);
+
+-- Official committee names, from the list's parallel `<committees>` block.
+CREATE TABLE IF NOT EXISTS committees (
+  comcode TEXT PRIMARY KEY,
+  name TEXT,
+  updated_at TEXT NOT NULL
+);
+
+-- One official assignment per member and committee. A refresh replaces both tables together.
+CREATE TABLE IF NOT EXISTS member_committees (
+  bioguide_id TEXT NOT NULL REFERENCES members(bioguide_id) ON DELETE CASCADE,
+  comcode TEXT NOT NULL,
+  rank INTEGER,
+  subcommittee_json TEXT NOT NULL DEFAULT '[]',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (bioguide_id, comcode)
+);
+CREATE INDEX IF NOT EXISTS idx_member_committees_comcode ON member_committees(comcode);
+
+-- A filer the official list could not resolve exactly. The row is the inbox's review queue: it
+-- names the source document, the printed filer and, for an ambiguity, every official candidate.
+CREATE TABLE IF NOT EXISTS identity_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source_id TEXT NOT NULL,
+  accession TEXT NOT NULL,
+  actor_id TEXT NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL CHECK (reason IN ('unmatched','ambiguous','missing_filer')),
+  identity_key TEXT,
+  filer_json TEXT NOT NULL DEFAULT '{}',
+  candidates_json TEXT NOT NULL DEFAULT '[]',
+  note TEXT,
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','resolved')),
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolved_bioguide_id TEXT,
+  UNIQUE (source_id, accession)
+);
+CREATE INDEX IF NOT EXISTS idx_identity_queue_state ON identity_queue(state, created_at DESC);
+
+-- A manual resolution survives later evidence: the filer's stable key now maps to the member actor,
+-- so a rerun of a still-unmatched index row resolves instead of opening a fresh placeholder.
+CREATE TABLE IF NOT EXISTS identity_aliases (
+  identity_key TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+  bioguide_id TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS price_bars (
   ticker TEXT NOT NULL,
