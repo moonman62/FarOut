@@ -18,8 +18,8 @@ import { ensureFilerActor, matchMember } from "../identity.js";
 import { AIX2, HOUSE_BACKFILL_PAGE_SIZE, HOUSE_BAND_TIERS } from "../config.js";
 import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
-  clearUnpricedDay, houseAmendmentCandidates, ingestSignal, rawClose, recordUnpricedDay, restoreAccession,
-  setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
+  clearUnpricedDay, houseAmendmentCandidates, inboxRow, ingestSignal, rawClose, recordUnpricedDay,
+  restoreAccession, setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
 import { registerEligibilityRule } from "./contract.js";
@@ -414,6 +414,9 @@ export function store(db, record) {
   }
 
   const document = parsed.document;
+  // A refetch of a superseded original is not an amendment and must keep its existing pointer;
+  // otherwise its rows would silently rejoin the index beside the amendment that replaced them.
+  const existing = inboxRow(db, String(item.external_id), id);
   const filer = filerOf(item, document);
   // Every row gets an actor, resolved or not. An unresolved one is queued here and stays out of AIX
   // until an operator promotes it; the printed filer, never `item.member`, decides the match.
@@ -436,7 +439,7 @@ export function store(db, record) {
   const sup = document.amended
     ? applyAmendment(db, { item, document, rows, at, sourceId: id, actorId })
     : null;
-  const superseder = sup?.superseder ?? null;
+  const superseder = document.amended ? sup?.superseder ?? null : existing?.superseded_by ?? null;
   const inboxState = superseder ? "superseded" : "parsed";
   const note = parsed.document.warnings.map((warning) => warning.message).join(" ") || null;
 
