@@ -400,6 +400,21 @@ export function activeUniverse(db) {
   return db.prepare("SELECT cik, ticker, name FROM universe WHERE delisted_at IS NULL ORDER BY ticker").all();
 }
 
+/** The latest retained cycle before `accession`, with the raw bytes' path. */
+export function priorParsedCycle(db, sourceId, accession) {
+  return db.prepare(`
+    SELECT accession, raw_path FROM filings_inbox
+    WHERE source_id = ? AND state = 'parsed' AND accession < ? AND raw_path IS NOT NULL
+    ORDER BY accession DESC LIMIT 1`).get(String(sourceId), String(accession)) ?? null;
+}
+
+/** The issuer's float, or null when the name has no issuer row or no float yet. */
+export function issuerFloat(db, ticker) {
+  const value = db.prepare("SELECT float_shares FROM issuers WHERE ticker = ?")
+    .get(String(ticker).toUpperCase())?.float_shares;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
 /** The only rows a price or discovery pass should touch. */
 export function universeForPricing(db) {
   return activeUniverse(db);
