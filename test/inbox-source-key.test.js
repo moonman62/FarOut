@@ -27,7 +27,13 @@ function makeSource(id, { fetchError = null } = {}) {
       reliability_discount: 0.35,
       expected_move: 0.04,
       cadence: "daily",
-      kinds: ["committee_adjacent_buy"]
+      kinds: ["committee_adjacent_buy"],
+      strength_model: "band_midpoint",
+      half_life: 14,
+      relationship_discount: 0.8,
+      band_cap: 4,
+      band_unknown: 3,
+      band_tiers: [50_000]
     },
     document: { kind: "pdf" },
     async discover() { return { polled: 0, subjects: [], extra: [] }; },

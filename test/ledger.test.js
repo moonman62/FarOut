@@ -216,7 +216,7 @@ test("books take the top ten at the floor, equal weight, without compounding", a
     for (let i = 0; i < 11; i++) {
       const ticker = `T${String(i).padStart(2, "0")}`;
       db.prepare(`INSERT INTO daily_ranks(d, ticker, aix, tier, direction, components_json, rank,
-        methodology_version, created_at) VALUES(?,?,?,?,?,?,?,'aix-2',?)`)
+        methodology_version, created_at) VALUES(?,?,?,?,?,?,?,'aix-3',?)`)
         .run(DAY, ticker, 90 - i, "critical", "bullish", JSON.stringify({ priced: true }), i + 1, NOW.toISOString());
     }
     db.prepare(`UPDATE daily_ranks SET aix = 57 WHERE ticker = 'T10'`).run();
@@ -239,7 +239,7 @@ test("a name whose components are unpriced never enters a book", async () => {
     db.prepare("INSERT INTO ledger_days(d, created_at, rules_version) VALUES(?,?,'ledger-1')").run(DAY, NOW.toISOString());
     for (const [ticker, priced] of [["AAA", true], ["BBB", false]]) {
       db.prepare(`INSERT INTO daily_ranks(d, ticker, aix, tier, direction, components_json, rank,
-        methodology_version, created_at) VALUES(?,?,95,'critical','bullish',?,1,'aix-2',?)`)
+        methodology_version, created_at) VALUES(?,?,95,'critical','bullish',?,1,'aix-3',?)`)
         .run(DAY, ticker, JSON.stringify({ priced }), NOW.toISOString());
     }
     await runLedgerDay(db, { day: DAY, now: NOW });

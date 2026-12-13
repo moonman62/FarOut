@@ -24,7 +24,10 @@ const descriptor = {
   reliability_discount: 0,
   expected_move: 0.03,
   cadence: "daily",
-  kinds: ["open_market_buy"]
+  kinds: ["open_market_buy"],
+  strength_model: "value_role",
+  half_life: 21,
+  relationship_discount: 1
 };
 
 function makeFake({ empty = false, ocr = false } = {}) {

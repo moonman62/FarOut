@@ -1,9 +1,9 @@
 // Every tunable in one place. Bump METHODOLOGY_VERSION when a weight changes.
 import { fileURLToPath } from "node:url";
 
-// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-2 at the DB.
+// Demo desks keep the aix-1 fixture methodology. The live desk selects aix-3 at the DB.
 export const METHODOLOGY_VERSION = "aix-1";
-export const LIVE_METHODOLOGY_VERSION = "aix-2";
+export const LIVE_METHODOLOGY_VERSION = "aix-3";
 
 /** The version a database of `mode` scores under. Never compare scores across versions. */
 export function methodologyFor(mode) {
@@ -163,8 +163,8 @@ export const WEIGHTS = {
 };
 
 /**
- * AIX-2 live constants, exactly ADR-0007. The aix-1 constants above stay untouched so the demo
- * desk keeps scoring its authored rows the same way forever.
+ * AIX-2 live constants, exactly ADR-0007, still the insider half of AIX-3. The aix-1 constants
+ * above stay untouched so the demo desk keeps scoring its authored rows the same way forever.
  *
  * Value tiers are upper-exclusive edges: `< $50k` 1, `$50k–$150k` 2, `$150k–$500k` 3,
  * `$500k–$2M` 4, `> $2M` 5. An unknown value holds `unknownValueBase` (the 1–5 midpoint) rather
@@ -193,8 +193,8 @@ export const AIX2 = {
 
 /**
  * AIX-2 decay and expected moves. Purchases 21d/5%, sales 24d/4%, derived clusters 18d — 5% for a
- * buy cluster, 4% for a sale cluster. Kinds outside this table (demo-only lenses) fall back to their
- * `KINDS` entry.
+ * buy cluster, 4% for a sale cluster. Kinds outside this table take the live descriptor's values,
+ * so a congressional source's half-life is data; demo-only lenses fall back to their `KINDS` entry.
  */
 export const AIX2_KINDS = {
   open_market_buy: { halfLife: 21, expected: 0.05 },
@@ -203,6 +203,61 @@ export const AIX2_KINDS = {
   cluster_sell: { halfLife: 18, expected: 0.04 },
   plan_exit: { halfLife: 24, expected: 0.04 }
 };
+
+/**
+ * AIX-3 adds one kind of its own, the late STOCK Act disclosure, and otherwise inherits AIX-2.
+ * A congressional source's regular kinds are absent from this table on purpose: its descriptor
+ * supplies their half-life and expected move, so no source id has to appear in the scorer.
+ */
+export const AIX3_KINDS = {
+  ...AIX2_KINDS,
+  late_disclosure: { halfLife: 14, expected: 0.03 }
+};
+
+/**
+ * The House band edges the congressional strength model reads, upper-exclusive. A reported band's
+ * midpoint is run through these; the source's descriptor sets the cap and the unknown midpoint.
+ */
+export const HOUSE_BAND_TIERS = Object.freeze([50_000, 150_000, 500_000, 2_000_000]);
+
+/**
+ * Committee jurisdictions by sector, House codes. Only the committees with a sector jurisdiction
+ * count: Energy & Commerce, Financial Services, Armed Services, Agriculture, Ways & Means and the
+ * commerce/infrastructure committee. A sector with no mapping can never be a committee fit.
+ */
+export const SECTOR_COMMITTEES = Object.freeze({
+  "information technology": Object.freeze(["EC00"]),
+  "health care": Object.freeze(["EC00", "WM00"]),
+  financials: Object.freeze(["FS00"]),
+  "consumer discretionary": Object.freeze(["EC00", "WM00"]),
+  "consumer staples": Object.freeze(["AG00", "WM00"]),
+  energy: Object.freeze(["EC00"]),
+  utilities: Object.freeze(["EC00"]),
+  industrials: Object.freeze(["AS00", "PW00"]),
+  "communication services": Object.freeze(["EC00"]),
+  "real estate": Object.freeze(["FS00"]),
+  materials: Object.freeze(["AG00", "PW00"]),
+  // Sub-industry keys the demo fixtures and the committed universe use.
+  semiconductors: Object.freeze(["EC00"]),
+  solar: Object.freeze(["EC00"]),
+  biotechnology: Object.freeze(["EC00", "WM00"]),
+  "electrical equipment": Object.freeze(["EC00", "AS00"]),
+  "engineering & construction": Object.freeze(["AS00", "PW00"]),
+  machinery: Object.freeze(["AS00"]),
+  apparel: Object.freeze(["WM00"]),
+  beverages: Object.freeze(["AG00"]),
+  restaurants: Object.freeze(["WM00"]),
+  fintech: Object.freeze(["FS00"]),
+  banks: Object.freeze(["FS00"]),
+  "interactive media": Object.freeze(["EC00"]),
+  software: Object.freeze(["EC00"]),
+  "oil & gas": Object.freeze(["EC00"])
+});
+
+/** The committee codes with jurisdiction over `sector`, or an empty list when unmapped. */
+export function committeesForSector(sector) {
+  return SECTOR_COMMITTEES[String(sector ?? "").trim().toLowerCase()] ?? [];
+}
 
 export const CORROBORATION_WINDOW_DAYS = 45;
 export const MAX_INDEX_AGE_HALFLIVES = 3;
