@@ -154,6 +154,12 @@ in `price_history_ranges` and reused; a failed chunk is not recorded and is retr
 
 Signals carry `shares`, `price_usd`, `value_usd` and `price_fallback`. The fallback is set when the filing omits `transactionPricePerShare`; the store then uses that day's cached raw close if one exists, otherwise the value stays null for scoring to exclude.
 
+On a scored signal, `components.priced` is the price gate alone and `components.in_index` is every gate together. A priced non-fit congressional row is therefore not unpriced: it counts in the issuer's `non_fit_count`, while `unpriced_count` covers only rows with no usable price.
+
+## Congressional evidence
+
+House rows keep `relationship`, `amount_low`, `amount_high`, `committee_fit`, `notification_date` and the source descriptor's scoring fields. Fit is a snapshot when stored and a join when scored: surfaces read the score's `committee_fit`, never the stored column, so a committee change lands without a re-ingest. A trade and its beyond-45-day `late_disclosure` sibling share the `accession`; the late row is its own signal and the pair groups by that accession.
+
 ## Paper ledger
 
 The ledger is the pre-registered scoreboard from ADR-0006 and runs inside the nightly job, after discovery and after prices. Its rules constant is `LEDGER_RULES_VERSION` (`ledger-1`); changing any rule bumps it and restarts the count. `runLedgerDay` is the one build call and runs in a transaction.

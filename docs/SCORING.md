@@ -72,8 +72,8 @@ opened under.
 - A signal with no usable price at disclosure enters history but not the index until priced. A usable price is the reported transaction price or a cached close the store recorded (with `price_fallback`); a zero price with no resolved close is unpriced. An unpriced signal weighs nothing, is not counted as a corroborating filing, and is reported in `unpriced_count`.
 - Drift compares today's close with the disclosure price after any split since disclosure, so a corporate action cannot fake or erase drift.
 - Amendments recompute the affected signal; the superseded row is retained with `superseded_by`.
-- Congressional rows carry `committee_fit`, `relationship`, `amount_low`, `amount_high`, `notification_date` and the descriptor's scoring fields. Fit is persisted at store time and re-derived at score time, so a committee change lands without a re-ingest.
-- A non-fit, unresolved or unpriced congressional row is in history but weighs nothing; `in_index` is false and the reasons name which gate held it.
+- Congressional rows carry `committee_fit`, `relationship`, `amount_low`, `amount_high`, `notification_date` and the descriptor's scoring fields. Fit is persisted at store time and re-derived at score time, so a committee change lands without a re-ingest; surfaces read the derived fit, never the stored column.
+- `priced` and `in_index` are separate facts. A non-fit, unresolved or unpriced congressional row is in history but weighs nothing; `in_index` is false and the reasons name which gate held it. The issuer score counts `unpriced_count`, `non_fit_count` and `unresolved_count` apart, and only a missing price is called unpriced.
 
 ---
 

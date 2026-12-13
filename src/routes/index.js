@@ -1,5 +1,7 @@
 import { Router } from "../router.js";
 import { sendShell } from "../http.js";
+// Register the built-in sources (and their eligibility rules) before any route scores a row.
+import "../sources/index.js";
 import * as system from "./system.js";
 import * as opportunities from "./opportunities.js";
 import * as issuers from "./issuers.js";

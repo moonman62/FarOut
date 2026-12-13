@@ -108,6 +108,11 @@ function field(term, value) {
 }
 
 function sourceLink(dossier, signal) {
+  // A House accession is a Clerk DocID, not an EDGAR accession: the PDF is the primary document.
+  if (signal.source_kind === "house_stock_act") {
+    return el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" },
+      `${signal.source_ref ?? "PTR"} · ${/ptr-pdfs/.test(signal.source_url) ? "PDF" : "source"}`);
+  }
   const accession = signal.accession;
   const href = accession
     ? `https://www.sec.gov/Archives/edgar/data/${Number(dossier.cik)}/${String(accession).replace(/-/g, "")}/`
@@ -117,10 +122,17 @@ function sourceLink(dossier, signal) {
 }
 
 function evidenceDetail(dossier, signal) {
+  const congressional = signal.components?.strength_model === "band_midpoint";
   return detailBlock(
     el("div", {}, "accession ", sourceLink(dossier, signal)),
     el("div", {}, "source ", el("a", { href: signal.source_url, target: "_blank", rel: "noopener noreferrer" }, signal.source_ref || signal.source_kind),
-      ` · q${Number(signal.provenance_quality).toFixed(2)}`),
+      ` · ${signal.source_id ?? "unknown"} · q${Number(signal.provenance_quality).toFixed(2)}`),
+    congressional
+      ? el("div", { class: "evidence-assertion" },
+          `assertion ${fmt.amountBand(signal.amount_low, signal.amount_high)} · ${signal.relationship ?? "self"} owner · `,
+          signal.committee_fit ? el("span", { class: "fit" }, "committee fit") : el("span", { class: "nonfit" }, "non-fit"),
+          signal.components?.priced === false ? " · unpriced" : "")
+      : null,
     el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)}`),
     signal.actor ? el("div", {}, "actor ", el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null,
     el("blockquote", { class: "excerpt" }, `“${signal.excerpt}”`),
@@ -140,7 +152,11 @@ function evidenceTable(dossier, signals, caption) {
           el("div", { class: "evidence-meta" },
             arrow(signal.direction),
             el("span", {}, "strength ", signal.strength, "/5"),
-            el("span", {}, `${Number(signal.evidence?.lag_days ?? signal.lag_days ?? 0)}d lag`))),
+            el("span", {}, `${Number(signal.evidence?.lag_days ?? signal.lag_days ?? 0)}d lag`),
+            signal.components?.strength_model === "band_midpoint"
+              ? el("span", { class: signal.committee_fit ? "fit" : "nonfit" },
+                  `${signal.source_ref ?? "PTR"} · ${signal.relationship ?? "self"} · assertion ${fmt.amountBand(signal.amount_low, signal.amount_high)} · ${signal.committee_fit ? "committee fit" : "non-fit"}`)
+              : null)),
         el("td", { "data-label": "detail" }, el("div", { class: "evidence-detail" }, signal.detail)),
         el("td", { class: "num", "data-label": "strength" }, `${signal.strength}/5`),
         el("td", { class: "num", "data-label": "lag" }, `${Number(signal.evidence?.lag_days ?? signal.lag_days ?? 0)}d`),

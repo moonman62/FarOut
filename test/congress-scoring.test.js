@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import "../src/sources/index.js";
 import { validateDescriptor } from "../src/sources/contract.js";
 import {
-  committeeFitFor, deriveStrength, kindParams, scoreSignal, statutoryDueDate, timelinessOf
+  committeeFitFor, deriveStrength, kindParams, scoreIssuer, scoreSignal, statutoryDueDate, timelinessOf
 } from "../src/scoring.js";
 import {
   HOUSE_BAND_TIERS, LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION, committeesForSector
@@ -253,6 +253,69 @@ test("a zero-price signal and an unresolved filer both stay out of AIX", () => {
 
   const unresolved = scoreSignal(signal(), actor({ status: "unresolved" }), NOW, 100, opts());
   assert.equal(unresolved.inIndex, false);
+});
+
+test("a priced non-fit row is held by committee fit, not called unpriced", () => {
+  const scored = scoreSignal(signal(), actor({ committees: ["AP00"] }), NOW, 100, opts());
+  assert.equal(scored.priced, true);
+  assert.equal(scored.components.priced, true, "the price is usable");
+  assert.equal(scored.components.committee_fit, false);
+  assert.equal(scored.components.in_index, false);
+  assert.equal(scored.components.eligible_by_rule, false);
+  assert.ok(scored.reasons.some((r) => /committee fit/i.test(r)));
+  assert.ok(!scored.reasons.some((r) => /unpriced/i.test(r)), "a non-fit row is not unpriced");
+});
+
+test("an unpriced fit row says unpriced, not non-fit", () => {
+  const scored = scoreSignal(
+    signal({ price_usd: 0, price_at_disclosure: 0 }), actor(), NOW, 0, opts()
+  );
+  assert.equal(scored.components.priced, false);
+  assert.equal(scored.components.committee_fit, true);
+  assert.equal(scored.components.in_index, false);
+  assert.ok(scored.reasons.some((r) => /unpriced/i.test(r)));
+  assert.ok(!scored.reasons.some((r) => /no committee fit/i.test(r)));
+});
+
+test("an unresolved priced fit row is held by identity, named as such", () => {
+  const scored = scoreSignal(signal(), actor({ status: "unresolved" }), NOW, 100, opts());
+  assert.equal(scored.components.priced, true);
+  assert.equal(scored.components.committee_fit, false);
+  assert.equal(scored.components.identity_resolved, false);
+  assert.equal(scored.components.in_index, false);
+  assert.ok(scored.reasons.some((r) => /unresolved/i.test(r)));
+  assert.ok(!scored.reasons.some((r) => /unpriced/i.test(r)));
+});
+
+test("issuer counts separate unpriced from non-fit", () => {
+  const pricedFit = signal({ id: 1, accession: "A-1", row_key: "A-1|0", amount_low: 50_001, amount_high: 100_000 });
+  const pricedNonFit = signal({
+    id: 2, accession: "A-2", row_key: "A-2|0", amount_low: 15_001, amount_high: 50_000
+  });
+  const unpricedFit = signal({
+    id: 3, accession: "A-3", row_key: "A-3|0", price_usd: 0, price_at_disclosure: 0, amount_low: 15_001, amount_high: 50_000
+  });
+  const actors = new Map([
+    ["a", actor()],
+    ["nonfit", actor({ id: "nonfit", committees: ["AP00"] })]
+  ]);
+  const scored = scoreIssuer(
+    { ticker: "TEST", name: "Test", sector: "Financials" },
+    [pricedFit, { ...pricedNonFit, actor_id: "nonfit" }],
+    NOW, 100, actors, opts()
+  );
+  assert.equal(scored.unpriced_count, 0);
+  assert.equal(scored.non_fit_count, 1);
+  assert.ok(scored.reasons.some((r) => /0 unpriced/.test(r)));
+  assert.ok(scored.reasons.some((r) => /1 non-fit/.test(r)));
+
+  const withUnpriced = scoreIssuer(
+    { ticker: "TEST", name: "Test", sector: "Financials" },
+    [pricedFit, { ...unpricedFit, actor_id: "a" }],
+    NOW, 0, actors, opts()
+  );
+  assert.equal(withUnpriced.unpriced_count, 1);
+  assert.equal(withUnpriced.non_fit_count, 0);
 });
 
 test("aix-1 is untouched and the live version is aix-3", () => {

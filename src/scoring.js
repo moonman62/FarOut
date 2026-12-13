@@ -511,7 +511,15 @@ export function scoreSignal(
 
   const components = {
     strength: round(strength, 2),
-    priced: inIndex,
+    // `priced` is the price gate alone; `in_index` is every gate together. A priced non-fit row is
+    // history, not "unpriced", so the two facts never collapse into one.
+    priced,
+    in_index: inIndex,
+    committee_fit: computedFit,
+    non_fit: !computedFit && Boolean(signal.eligibility_rule),
+    eligible_by_rule: eligibleByRule,
+    identity_resolved: identityResolved,
+    strength_model: signal.strength_model ?? "value_role",
     crowding: round(crowding),
     realized: round(realized),
     drift_ratio: round(driftRatio),
@@ -601,9 +609,12 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
     })
     .filter((s) => s.eligible);
 
-  // AIX-2 gating: unpriced signals reach history's counts and reasons but never the index.
+  // AIX gating: unpriced signals reach history's counts and reasons but never the index; a priced
+  // non-fit row is a separate gate and keeps its own count, so the copy can tell them apart.
   const indexed = live ? scored.filter((s) => s.inIndex) : scored;
-  const unpriced = live ? scored.length - indexed.length : 0;
+  const unpriced = live ? scored.filter((s) => !s.priced).length : 0;
+  const nonFit = live ? scored.filter((s) => s.priced && !s.components.eligible_by_rule).length : 0;
+  const unresolved = live ? scored.filter((s) => s.priced && !s.components.identity_resolved).length : 0;
 
   const bull = indexed.filter((s) => s.signal.direction === "bullish");
   const bear = indexed.filter((s) => s.signal.direction === "bearish");
@@ -684,6 +695,8 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
       clusters: indexed.filter((s) => s.components.cluster).length,
       priced_count: indexed.length,
       unpriced_count: unpriced,
+      non_fit_count: nonFit,
+      unresolved_count: unresolved,
       // Ledger eligibility gates on this: a name with no priced signal is not bookable, whatever
       // its `priced_since` drift says.
       priced: indexed.length > 0
@@ -702,11 +715,13 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
     signal_count: signals.length,
     eligible_count: indexed.length,
     unpriced_count: unpriced,
+    non_fit_count: nonFit,
     lenses: [...new Set(scored.map((s) => s.signal.lens))],
     priced_since: pricedSince,
     components,
     reasons: buildReasons({
-      dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored, live, unpriced, components
+      dominant, actors, crowding: crowdingValue, pricedSince, lensCompleteness, freshness, scored, live,
+      unpriced, nonFit, unresolved, indexed: indexed.length, components
     }),
     methodology_version: version
   };
@@ -718,13 +733,21 @@ function startPrice(dominant) {
 }
 
 function buildReasons({
-  dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored, live = false, unpriced = 0, components = {}
+  dominant, actors, crowding, pricedSince, lensCompleteness, freshness, scored, live = false,
+  unpriced = 0, nonFit = 0, unresolved = 0, indexed = 0, components = {}
 }) {
   const reasons = [];
   if (live) {
-    reasons.push(`${scored.length - unpriced} of ${scored.length} signals priced; ${unpriced} unpriced signal(s) excluded from AIX`);
+    reasons.push(
+      `${scored.length - unpriced} of ${scored.length} signals priced; ` +
+      `${unpriced} unpriced, ${nonFit} non-fit, ${unresolved} unresolved filer(s) held out of AIX`
+    );
     if (!scored.length) reasons.push("no eligible signal in three half-lives");
-    else if (!scored.length - unpriced) reasons.push("no priced signal — AIX stays 0 until a close exists");
+    else if (!indexed) {
+      if (unpriced) reasons.push("no priced signal — AIX stays 0 until a close exists");
+      if (nonFit) reasons.push("no committee fit — a priced non-fit trade stays in history");
+      if (unresolved) reasons.push("no resolved filer — the identity queue holds these trades out of AIX");
+    }
     if (scored.length - unpriced) {
       reasons.push(`weighted derived strength ${components.derived_strength} over ${components.priced_count} priced signal(s)`);
       reasons.push(

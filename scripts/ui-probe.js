@@ -22,9 +22,16 @@ if (!CHROME) {
 }
 
 const ROUTES = [
-  "opportunities", "signals", "actors", "watchlist", "alerts", "filings",
-  "methodology", "api", "about", "issuer/VST", "actor/fund-halcyon", "ledger"
+  "opportunities", "signals", "signals?lens=insiders", "actors", "watchlist", "alerts", "filings",
+  "methodology", "api", "about", "issuer/VST", "actor/fund-halcyon", "actor/pol-raman",
+  "actor/pol-unresolved", "ledger"
 ];
+const EXPECT = {
+  "signals?lens=insiders": ["spouse owner", "committee fit", "non-fit", "late disclosure"],
+  "issuer/VST": ["assertion", "committee fit", "transaction report"],
+  "actor/pol-raman": ["relationship mix", "Financial Services", "CA"],
+  "actor/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"]
+};
 const THEMES = ["day", "night"];
 const WIDTHS = [1440, 390];
 const SHOTS = new URL("../shots/probe/", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -99,17 +106,20 @@ try {
           await page.send("Runtime.evaluate", { expression: `localStorage.setItem('farout.theme','day')` });
         }
         const metrics = await page.send("Runtime.evaluate", {
-          expression: `JSON.stringify({ scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, text: document.body.innerText.slice(0,120) })`,
+          expression: `JSON.stringify({ scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, text: document.body.innerText })`,
           returnByValue: true
         });
         const m = JSON.parse(metrics.result?.value ?? "{}");
-        const slug = route.replace(/[\\/]/g, "-");
+        const slug = route.replace(/[\\/?=&]/g, "-");
         const file = join(SHOTS, `${theme}-${width}-${slug}.png`);
         const shot = await page.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
         try { writeFileSync(file, Buffer.from(shot.data, "base64")); shots.push(file); } catch { /* ignore */ }
 
         if ((m.scrollW ?? 0) > (m.clientW ?? 0) + 1) failures.push(`${theme}/${width}/${route}: overflow ${m.scrollW}>${m.clientW}`);
         if (!m.text?.trim()) failures.push(`${theme}/${width}/${route}: blank page`);
+        for (const phrase of EXPECT[route] ?? []) {
+          if (!m.text.includes(phrase)) failures.push(`${theme}/${width}/${route}: missing "${phrase}"`);
+        }
         if (page.logs.length) failures.push(`${theme}/${width}/${route}: ${page.logs[0]}`);
         page.ws.close();
         await fetch(`http://127.0.0.1:${port}/json/close/${page.target.id}`);

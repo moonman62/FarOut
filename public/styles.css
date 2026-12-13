@@ -339,6 +339,14 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 30px 130px; outline: 0; }
 .wire-row .name a:hover { color: var(--cobalt); }
 .wire-row .role { font: 10.5px var(--mono); color: var(--ash); margin-top: 2px; }
 .wire-row .title { font-size: 13px; color: var(--ink); margin-top: 5px; max-width: 64ch; }
+.wire-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font: 10.5px var(--mono); color: var(--ash); }
+.wire-meta .fit { color: var(--cobalt); }
+.wire-meta .nonfit { color: var(--ash); }
+.wire-meta .late { color: var(--ember); }
+.wire-group { border-left: 1px solid var(--hair); padding-left: 12px; }
+.wire-group .wire-row { padding-left: 0; }
+.wire-row.late-sibling .title { color: var(--ash); }
+.wire-row.late-sibling { padding-top: 4px; }
 .wire-row .ai { text-align: right; font: 700 20px/1 var(--mono); }
 .wire-row .ai small { display: block; font: 9.5px var(--mono); color: var(--ash); font-weight: 400; margin-top: 4px; }
 .prov { grid-column: 2 / -1; padding: 0 0 12px; }
@@ -498,6 +506,17 @@ footer a:hover { color: var(--ink); }
 }
 
 /* Identity queue (ticket 05): unresolved filers stay visible above the inbox. */
+.unresolved-state {
+  display: grid; gap: 6px; padding: 14px 0; margin-top: 14px;
+  border-top: 1px solid var(--ink); border-bottom: 1px solid var(--hair);
+}
+.unresolved-state .kicker { color: var(--ember); }
+.unresolved-state p { margin: 0; max-width: 74ch; font-size: 13px; line-height: 1.6; }
+.unresolved-state .act { justify-self: start; }
+.actor-poster.unresolved h1 { color: var(--ink); }
+.evidence-assertion { font: 11px var(--mono); color: var(--ash); display: flex; flex-wrap: wrap; gap: 4px; }
+.evidence-assertion .fit, .evidence-meta .fit { color: var(--cobalt); }
+.evidence-assertion .nonfit, .evidence-meta .nonfit { color: var(--ash); }
 .queue { display: grid; gap: 10px; margin-bottom: 22px; }
 .queue-label { margin: 0; }
 .queue-row { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid var(--line, #2a2a2a); }

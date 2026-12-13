@@ -1,7 +1,10 @@
-import { actorsWithEvidence, dataMeta, getActor } from "../repo.js";
+import {
+  actorsWithEvidence, allActorsWithEvidence, dataMeta, getActor, relationshipMix, signalsForIssuer
+} from "../repo.js";
 import { resolveActorToMember } from "../identity.js";
 import { posteriorAlpha } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery, readJson } from "../http.js";
+import { withEvidence } from "./signals.js";
 
 export function register(router) {
   router.get("/api/v1/actors", ({ db, res, url }) => {
@@ -18,7 +21,20 @@ export function register(router) {
     const actor = getActor(db, params.id);
     if (!actor) return sendError(res, 404, "actor_not_found", "No such actor.");
     const data = dataMeta(db);
-    sendJson(res, 200, { ...withPosterior(actor, data.demo), ...data });
+    const now = new Date();
+    const actors = new Map(allActorsWithEvidence(db).map((entry) => [entry.id, entry]));
+    const today = now.toISOString().slice(0, 10);
+    const signals = actor.signals.map((signal) => withEvidence(
+      db, signal, actors, now, data.methodology_version,
+      signalsForIssuer(db, signal.ticker, { today })
+    ));
+    sendJson(res, 200, {
+      ...data,
+      ...withPosterior(actor, data.demo),
+      signals,
+      relationship_mix: relationshipMix(db, actor.id),
+      queue_url: actor.status === "unresolved" ? "#/filings" : null
+    });
   });
 
   /** Promote a queued (unresolved) filer onto an official member and re-evaluate its rows. */
