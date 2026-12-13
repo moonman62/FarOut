@@ -35,6 +35,7 @@ const SIGNAL_COLUMNS = {
 // matched to the filing it restates; `deleted_at` dates a tolerated post-acceptance deletion.
 const INBOX_COLUMNS = {
   note: "TEXT",
+  raw_sha256: "TEXT",
   document_url: "TEXT",
   period_of_report: "TEXT",
   original_submission_date: "TEXT",
