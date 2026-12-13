@@ -167,8 +167,8 @@ export const KINDS = {
   short_interest_drop:   { lens: "positioning", halfLife: 10, expected: 0.07, label: "Short covering" },
   options_skew_bearish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bearish skew flip" },
   options_skew_bullish:  { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Bullish skew flip" },
-  unusual_call_volume:   { lens: "positioning", halfLife: 7,  expected: 0.08, label: "Unusual call volume" },
-  unusual_put_volume:    { lens: "positioning", halfLife: 7,  expected: 0.07, label: "Unusual put volume" }
+  unusual_call_volume:   { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual call volume" },
+  unusual_put_volume:    { lens: "positioning", halfLife: 8,  expected: 0.07, label: "Unusual put volume" }
 };
 
 export const DIRECTIONS = ["bullish", "bearish", "neutral"];

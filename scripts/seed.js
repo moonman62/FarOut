@@ -2,7 +2,7 @@
 // Usage: pnpm seed  |  import { seed } from "./scripts/seed.js"
 
 import { openDb, getMeta, setMeta, transaction } from "../src/db.js";
-import { DEMO_DB_PATH, HOUSE_BAND_TIERS, KINDS, LENSES, METHODOLOGY_VERSION } from "../src/config.js";
+import { DEMO_DB_PATH, FINRA_RATIO_TIERS, HOUSE_BAND_TIERS, KINDS, LENSES, METHODOLOGY_VERSION, RATIO_TIERS } from "../src/config.js";
 import { fileURLToPath } from "node:url";
 
 const SEED = 20261210;
@@ -433,13 +433,13 @@ export function seed(db, { now = NOW } = {}) {
           source_url: url,
           source_id: sourceIdFor(source),
           eligibility_rule: positioning ? "corroborated_or_high" : house ? "committee_fit" : null,
-          expected_move: positioning ? (financial ? 0.07 : 0.06) : house ? 0.04 : null,
+          expected_move: positioning ? 0.07 : house ? 0.04 : null,
           lag_kind: positioning ? (financial ? "periodic" : "snapshot") : house ? "disclosure" : null,
           strength_model: positioning ? "ratio_tiers" : house ? "band_midpoint" : null,
           band_cap: house ? 4 : null,
           band_unknown: house ? 3 : null,
           band_tiers: house ? JSON.stringify(HOUSE_BAND_TIERS) : null,
-          ratio_tiers: positioning ? JSON.stringify([1.5, 2, 3, 5]) : null,
+          ratio_tiers: positioning ? JSON.stringify(financial ? FINRA_RATIO_TIERS : RATIO_TIERS) : null,
           relationship_discount: house ? 0.8 : null,
           half_life_days: positioning ? (financial ? 10 : 8) : house ? 14 : null,
           relationship: house ? entry.relationship ?? "self" : null,

@@ -9,6 +9,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { seed } from "../scripts/seed.js";
 import { ingestSignal, signalsForIssuer, upsertIssuerStub } from "../src/repo.js";
+import { getSource } from "../src/sources/index.js";
 import { createApp } from "../src/server.js";
 import { loadOrCreateKey, currentKey } from "../src/auth.js";
 
@@ -250,6 +251,14 @@ test("the seeded positioning rows carry the structural fields", () => {
     assert.ok(rows.some((row) => row.days_to_cover === 999.99 && row.days_to_cover_state === "sentinel"));
     assert.ok(rows.some((row) => row.source_id === "occ-options" && row.days_to_cover == null));
     assert.ok(rows.some((row) => row.source_id === "finra-short" && row.days_to_cover > 0));
+
+    // A demo row copies the same descriptor shape a live row would, including that source's edges.
+    for (const row of rows) {
+      const descriptor = getSource(row.source_id).descriptor;
+      assert.deepEqual(JSON.parse(row.ratio_tiers_json), descriptor.ratio_tiers, `${row.kind} tiers`);
+      assert.equal(row.half_life_days, descriptor.half_life, `${row.kind} half-life`);
+      assert.equal(row.expected_move, descriptor.expected_move, `${row.kind} expected move`);
+    }
   } finally {
     demo.close();
   }

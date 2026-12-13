@@ -8,8 +8,9 @@
 // stays in history but contributes nothing to AIX. Versions never mix in one score.
 
 import {
-  AIX2, AIX2_KINDS, AIX4_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES,
-  TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, POSITIONING_BOOK_AIX, RATIO_TIERS, committeesForSector
+  AIX2, AIX2_KINDS, AIX4_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, FINRA_RATIO_TIERS,
+  MAX_INDEX_AGE_HALFLIVES, TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, POSITIONING_BOOK_AIX,
+  RATIO_TIERS, committeesForSector
 } from "./config.js";
 import { isBookEligible, isEligible } from "./sources/contract.js";
 
@@ -315,7 +316,7 @@ export function deriveStrength(signal, { role = null, peers = [], committeeFit =
   return deriveValueStrength(signal, { role, peers });
 }
 
-/** The row's own threshold edges, clamped to positive ascending numbers, or the fallback. */
+/** The row's own threshold edges, clamped to positive ascending numbers, or its kind's source edges. */
 function ratioTiers(signal) {
   let raw = signal.ratio_tiers;
   if (typeof raw === "string") {
@@ -329,7 +330,11 @@ function ratioTiers(signal) {
     const tiers = raw.map(Number).filter((edge) => Number.isFinite(edge) && edge > 0).sort((a, b) => a - b);
     if (tiers.length) return tiers;
   }
-  return RATIO_TIERS;
+  // A row without its stored edges still scores on the edges its own source publishes; a short
+  // print is a percentage-change multiple, an options print a volume multiple.
+  return signal.kind === "short_interest_surge" || signal.kind === "short_interest_drop"
+    ? FINRA_RATIO_TIERS
+    : RATIO_TIERS;
 }
 
 /**
