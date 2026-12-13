@@ -53,7 +53,8 @@ const asBytes = (value) => (Buffer.isBuffer(value) ? value : Buffer.from(value ?
  *
  * @param {{db: import("node:sqlite").DatabaseSync, source: object, transport?: object|null,
  *          at: string, rawDir?: string|null, runId?: number|null, calibration?: boolean,
- *          calibrationRun?: number|null, dryRun?: boolean, refetchKnown?: boolean}} context
+ *          calibrationRun?: number|null, dryRun?: boolean, refetchKnown?: boolean,
+ *          alerts?: boolean}} context
  * @param {{external_id:string, subject?:string, issuer?:{cik?:string, ticker?:string},
  *          form?:string, accepted_at?:string|null}} candidate
  * @returns {Promise<{outcome:string, accession:string, row_keys?:string[],
@@ -70,7 +71,8 @@ export async function intakeCandidate(context, candidate) {
     calibration = false,
     calibrationRun = null,
     dryRun = false,
-    refetchKnown = false
+    refetchKnown = false,
+    alerts = true
   } = context;
   if (!db) throw new Error("intakeCandidate needs a database.");
   if (!source) throw new Error("intakeCandidate needs a source.");
@@ -141,7 +143,8 @@ export async function intakeCandidate(context, candidate) {
   if (typeof source.price === "function") {
     try {
       const prepared = await source.price(db, {
-        candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl
+        candidate, parsed, at, prices: context.prices ?? null, rawPath, sourceUrl,
+        calibration: context.calibration ?? 0
       });
       priceErrors = prepared?.errors ?? [];
       unpriced = prepared?.unpriced ?? [];
@@ -168,7 +171,9 @@ export async function intakeCandidate(context, candidate) {
       });
       // Alerts are counted from stored rows after supersession has landed, so an amendment replaces
       // its original rather than adding to it. The source reports which ticker/day pairs it touched.
-      if (result.state === "parsed") {
+      // A backfill turns the recount off: calibration rows are prior evidence, and a rerun must not
+      // rewrite or clear an alert a nightly's forward row already stands on.
+      if (result.state === "parsed" && alerts) {
         recordStoreAlerts(db, {
           alertDays: result.alert_days ?? [],
           at,

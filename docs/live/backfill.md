@@ -1,15 +1,18 @@
 # Calibration backfill
 
-A one-off, manual job that walks twelve months of Form 4 history for the resolved universe and the
-same twelve months of House Clerk PTR history, and stores the parsed rows as calibration evidence.
-It exists so strength, half-lives and role priors can be inspected against a year of real filings
-**before go-live**. It creates no ledger pick and no cohort: the forward record must start empty.
+A one-off, manual job that walks twelve months of Form 4 history for the resolved universe, the same
+twelve months of House Clerk PTR history and the same twelve months of FINRA short-interest cycles,
+and stores the parsed rows as calibration evidence. It exists so strength, half-lives and role priors
+can be inspected against a year of real filings **before go-live**. It creates no ledger pick and no
+cohort: the forward record must start empty.
 
 The window is the twelve months before the run, not the nightly seven-day floor. Each source keeps
 its own progress table, so the nightly cursor is untouched and a completed name or page is not
 refetched unless `--restart` is given. The House walk is the annual index of every year the window
 touches, one paced index request per year, then candidate pages within the year; a resumed run starts
-at the unfinished page.
+at the unfinished page. The FINRA walk is every published cycle inside the window, oldest first, one
+cycle per progress row: the immediate predecessor is fetched as a prior seed if it is absent, and a
+resumed run starts at the unfinished cycle.
 
 ## Run
 
@@ -44,6 +47,13 @@ before the store transaction.
 - A House scan is typed `needs_ocr`, a malformed PDF is typed `rejected`, and a filer the official
   list cannot resolve still stores on an unresolved actor with a queue row. None of the three
   aborts the page; all are counted in the run report.
+- A FINRA row is a signal only inside the universe and only against the immediately preceding
+  cycle's raw bytes. A prior whose raw file retention pruned is fetched again before the
+  comparison; if it still cannot be read, the cycle is skipped with the reason and keeps its
+  progress for the next run. A bare cycle is a superseded print every fourteen to seventeen days,
+  so it is compared with, never treated as a standing level. Only a row that clears the cheap
+  change and cover floors is priced, and its publication window is requested ten days before and
+  forty after the print, capped at the run instant.
 - A 403/404 on a re-offered accession is a tolerated post-acceptance deletion: the row leaves the
   index and stays in history.
 - No cohort, pick, position or outcome row is written. The backfill leaves the ledger empty, but
@@ -81,6 +91,12 @@ These are reproduced in the generated operator notes (`data/backfill/notes.md`) 
 - **Price provider.** Yahoo serves at most one year per chart request and is unofficial. Bars older
   than the cache are only as complete as the provider's history; a missing bar is pending, never
   filled.
+- **Short-interest mapping and revision.** FINRA flattens class shares (`BRK.B` becomes `BRKB`), so a
+  row maps to the universe only by its flattened ticker; an unmapped symbol contributes no signal.
+  Positions are left as reported and the split and revision flags are carried, so a later restatement
+  or split is visible rather than silently divided. The first cycle in the window needs its
+  predecessor as a seed, and FINRA's own publication lag means the newest print is already seven
+  business days old.
 
 ## Reading the report
 

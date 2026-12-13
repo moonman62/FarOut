@@ -128,6 +128,7 @@ try {
     } else {
       console.log(`Run ${report.run_id} finished ${report.status}.`);
       console.log(`Issuers done: ${report.issuers_done}/${report.issuers_total} · signals stored: ${report.signals_stored} · rejects: ${report.rejects} · deletions: ${report.deletions}`);
+      console.log(`Priors re-fetched: ${report.priors_refetched} · cycles skipped: ${report.cycles_skipped}`);
       console.log(`Evaluated: ${report.evaluated} · pending: ${report.pending}. Inspect with pnpm backfill:report.`);
       if (report.errors.length) {
         console.error("Issuer errors (the page stays put for the next run):");

@@ -17,9 +17,10 @@ import { readFileSync } from "node:fs";
 import { AIX2, FINRA_API_URL, FINRA_RATIO_TIERS } from "../config.js";
 import { FLOAT_PROXY_LABEL } from "../floats.js";
 import { etDate } from "../market-calendar.js";
-import { dueCycles, validateCycleResult } from "../finra.js";
+import { cyclesInWindow, dueCycles, previousCycle, validateCycleResult } from "../finra.js";
 import { flattenSymbol, parseCycleRows, shortSignal } from "../short-interest.js";
 import { deriveStrength } from "../scoring.js";
+import { ensurePriceHistory } from "../prices.js";
 import {
   activeUniverse, ingestSignal, issuerFloat, latestClose, priorParsedCycle, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
@@ -79,11 +80,32 @@ async function nightly({ transport, cursorFor, now }) {
   };
 }
 
+/** A prior cycle fetched only to make the next comparison possible; it needs no prior of its own. */
+const priorCandidate = (cycle) => ({ ...candidate(cycle), prior_only: true });
+
 /**
- * The calibration walk is a later ticket; the source is absent from the backfill plan until then.
+ * The calibration walk: every cycle published inside the window, oldest first, one subject per
+ * cycle. The oldest-first order is the point — each cycle's immediate predecessor is attached and
+ * made readable before the comparison. The progress table is the resume point: a finished cycle is
+ * a finished subject, and a bad cycle keeps its row so the next run retries exactly it.
  */
-async function backfill() {
-  return emptyPlan();
+async function backfill({ transport, progressFor, window }) {
+  if (typeof transport?.shortInterest !== "function") return emptyPlan();
+  const subjects = [];
+  for (const cycle of cyclesInWindow(window)) {
+    if (progressFor(cycle.settlement_date)?.finished_at) {
+      subjects.push({ subject: cycle.settlement_date, finished: true, groups: [] });
+      continue;
+    }
+    const item = candidate(cycle);
+    const prior = previousCycle(cycle.settlement_date);
+    if (prior) item.prior = priorCandidate(prior);
+    subjects.push({
+      subject: cycle.settlement_date,
+      groups: [{ pageIndex: 0, pagesTotal: 1, candidates: [item] }]
+    });
+  }
+  return { polled: subjects.length, throttled: false, subjects, extra: [] };
 }
 
 export async function discover(context) {
@@ -112,8 +134,7 @@ export function parse(bytes, item) {
   };
 }
 
-/**
- * The universe lookup: an exact uppercase ticker wins, then the flattened form. Exactness matters
+/** The universe lookup: an exact uppercase ticker wins, then the flattened form. Exactness matters
  * because flattening is lossy (`A-B` and `AB` both give `AB`) and a flattened symbol must never act
  * as a prefix.
  */
@@ -127,6 +148,55 @@ function universeLookup(db) {
     if (key && !flat.has(key)) flat.set(key, entry);
   }
   return { exact, flat };
+}
+
+const DAY_MS = 86_400_000;
+const addDays = (day, n) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
+/** A publication print is entered at the next close; the horizon needs forty days of bars after. */
+const PRICE_LEAD_DAYS = 10;
+const PRICE_TAIL_DAYS = 40;
+
+/**
+ * Price the publication window of every universe row a calibration cycle mapped. The store reads
+ * the publication-day close, and the calibration horizon needs a forward path; both come from
+ * explicit history chunks before the store transaction. Nightly pricing is left to its own stage,
+ * so this hook is a no-op unless the candidate is calibration evidence.
+ */
+export async function price(db, { parsed, prices, at, calibration }) {
+  if (!calibration || !parsed?.ok || typeof prices?.getDailyBars !== "function") {
+    return { errors: [], unpriced: [] };
+  }
+  const publication = parsed.document?.publication_date;
+  if (!publication) return { errors: [], unpriced: [] };
+
+  const lookup = universeLookup(db);
+  const tickers = new Set();
+  for (const row of parsed.document.rows ?? []) {
+    const entry = lookup.exact.get(row.symbol) ?? lookup.flat.get(row.symbol);
+    if (!entry) continue;
+    // Price only a row that clears the cheap floors against its own reported previous. A row still
+    // below threshold against the retained prior wastes a provider request, and the store skips it.
+    if (!shortSignal(row, row.previous_short, { floatShares: issuerFloat(db, entry.ticker) })) continue;
+    tickers.add(entry.ticker);
+  }
+
+  const from = addDays(publication, -PRICE_LEAD_DAYS);
+  const cap = String(at).slice(0, 10);
+  const tail = addDays(publication, PRICE_TAIL_DAYS);
+  const to = tail > cap ? cap : tail;
+  const errors = [];
+  for (const ticker of tickers) {
+    try {
+      const report = await ensurePriceHistory(db, ticker, { from, to, transport: prices, now: new Date(at) });
+      if (!report.ok) {
+        errors.push({ ticker, message: `Price history failed for ${report.failed} chunk(s) ${from}..${to}.` });
+      }
+    } catch (err) {
+      errors.push({ ticker, message: err.message });
+    }
+  }
+  return { errors, unpriced: [] };
 }
 
 /** The prior cycle's symbol -> current position, re-read from its retained raw bytes. */
@@ -156,6 +226,17 @@ export function store(db, record) {
   const observedAt = item.accepted_at ?? `${publication}T12:00:00.000Z`;
 
   const prior = priorPositions(db, id, settlement);
+  // A calibration cycle is only evidence when the immediate prior print could actually be read.
+  // The backfill job re-fetches a pruned prior before the store; if it still cannot be read, the
+  // cycle fails and keeps its progress instead of storing a comparison on the wrong denominator.
+  if (record.calibration && !item.prior_only) {
+    if (prior.error) {
+      throw new Error(`The prior cycle ${prior.cycle} could not be read (${prior.error}); cycle ${settlement} was skipped.`);
+    }
+    if (!prior.cycle) {
+      throw new Error(`No prior cycle is retained for ${settlement}; the cycle was skipped.`);
+    }
+  }
   const universe = universeLookup(db);
   const rowKeys = [];
   const alertDays = new Map();
@@ -283,6 +364,7 @@ export const finraSource = Object.freeze({
   discover,
   fetch,
   parse,
+  price,
   store,
   documentUrl,
   actorKey
