@@ -55,6 +55,15 @@ The House source is the first non-EDGAR adapter: the source contract and its acc
 `docs/SOURCES.md`. House discovery is one index request per run, PDFs are paced at 1 req/s and
 encrypted/scanned reports fail typed in the inbox rather than silently.
 
+The short-interest float gate needs a denominator. There is no paid float feed, so the desk uses the
+SEC cover-page share count as a documented proxy — refreshed monthly, cached for 30 days and
+resumable, never a silent zero:
+
+```bash
+pnpm floats --limit 25   # a bounded pass; an interrupted run resumes from the stale list
+pnpm floats              # refresh every active CIK older than 30 days
+```
+
 Before go-live, calibrate role priors and half-lives against twelve months of history. The backfill
 is calibration only: it creates no ledger pick or cohort.
 

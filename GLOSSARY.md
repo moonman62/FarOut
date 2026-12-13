@@ -8,6 +8,7 @@ Terms are normative. Code must use these names.
 | **AIX (Asymmetry Index)** | 0–100 issuer-level score of unexploited informed activity. Formula in `docs/SCORING.md`. Not a price forecast. |
 | **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction, one reported congressional trade row, or one threshold structural print. |
 | **Options observation** | One OCC report for a symbol and session: call and put volume, per-series open interest and the session's spot when a cached bar exists. Stored before any signal classification. |
+| **Float proxy** | The SEC cover-page share count (`dei:EntityCommonStockSharesOutstanding`), cached with a fetched date and refreshed after 30 days. A stand-in for free float, not a true float: unknown stays named, never zero. |
 | **Source mode** | `live` or `demo`; determines which database served a payload. |
 | **Success read** | The 60-trading-day ledger verdict against pre-registered thresholds. |
 | **Unpriced day** | A ledger date with no usable close; outcomes wait rather than guess. |

@@ -208,6 +208,8 @@ test("the 0.5% float floor is a gate, and an unknown float is named rather than 
       currentShortPositionQuantity: 1_200_000, changePreviousNumber: 200_000, changePercent: 20
     })], { floats: { "BRK-B": 20_000_000 } });
     assert.equal(thick.signals.length, 1);
+    assert.match(thick.signals[0].detail, /SEC shares-outstanding float proxy/,
+      "a known denominator is named as the SEC proxy, not a true float");
 
     const unknown = await signalsFor(db, dir, [row({
       currentShortPositionQuantity: 1_200_000, changePreviousNumber: 200_000, changePercent: 20

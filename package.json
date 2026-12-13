@@ -28,6 +28,7 @@
     "universe": "node --disable-warning=ExperimentalWarning scripts/universe.js",
     "universe:dry": "node --disable-warning=ExperimentalWarning scripts/universe.js --dry-run",
     "prices": "node --disable-warning=ExperimentalWarning scripts/prices.js",
+    "floats": "node --disable-warning=ExperimentalWarning scripts/floats.js",
     "ledger": "node --disable-warning=ExperimentalWarning scripts/ledger-read.js",
     "filings:retry": "node --disable-warning=ExperimentalWarning scripts/filings-retry.js",
     "test": "node --disable-warning=ExperimentalWarning --test",

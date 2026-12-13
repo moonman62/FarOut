@@ -200,6 +200,7 @@ export function shortSignal(current, priorShort, { floatShares = null } = {}) {
     change_pct: changePct,
     change_shares: changeShares,
     float_known: floatKnown,
+    float_basis: floatKnown ? "sec_shares_outstanding_proxy" : null,
     float_share: floatKnown ? Math.abs(changeShares) / float : null,
     prior_short: priorShort,
     days_to_cover_state: sentinel ? "sentinel" : zeroAdv ? "no_adv" : "reported"
