@@ -9,6 +9,7 @@ import { existsSync, unlinkSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { seed } from "../scripts/seed.js";
 import { ingestSignal, signalsForIssuer, upsertIssuerStub } from "../src/repo.js";
+import { getSource } from "../src/sources/index.js";
 import { createApp } from "../src/server.js";
 import { loadOrCreateKey, currentKey } from "../src/auth.js";
 
@@ -140,6 +141,24 @@ test("the 999.99 sentinel stays a sentinel, not a number", async () => {
   assert.equal(sentinel.attribution, "SHORT-INTEREST CYCLE-2026-12-02 FINT");
 });
 
+test("zero ADV is its own cover state on the wire and in the brief", async () => {
+  positioning({
+    ticker: "FINT", row_key: "FINT|no-adv", external_id: "FINT|no-adv",
+    publication_date: "2026-12-10", settlement_date: "2026-12-03",
+    title: "Short interest rose 24% for FINT", source_ref: "SHORT-INTEREST CYCLE-2026-12-03 FINT",
+    ratio: 1.2, days_to_cover: 0, days_to_cover_state: "no_adv"
+  });
+  const r = await call("/api/v1/signals?lens=positioning&limit=100");
+  const json = await r.json();
+  const row = json.items.find((item) => item.source_ref === "SHORT-INTEREST CYCLE-2026-12-03 FINT");
+  assert.equal(row.days_to_cover_state, "no_adv");
+
+  const brief = await (await call("/api/v1/issuers/FINT")).json();
+  const provenance = brief.brief.provenance.find((entry) => entry.source_ref === "SHORT-INTEREST CYCLE-2026-12-03 FINT");
+  assert.equal(provenance.days_to_cover_state, "no_adv");
+  assert.ok(brief.brief.facts.some((fact) => /days to cover N\/A \(no average volume\)/.test(fact)));
+});
+
 test("since filters the publication date, never the observed instant", async () => {
   const r = await call("/api/v1/signals?lens=positioning&since=2026-12-01&limit=100");
   assert.equal(r.status, 200);
@@ -226,9 +245,20 @@ test("the seeded positioning rows carry the structural fields", () => {
       assert.match(row.publication_date, /^\d{4}-\d{2}-\d{2}$/);
       assert.match(row.settlement_date, /^\d{4}-\d{2}-\d{2}$/);
       assert.ok(Number.isFinite(row.ratio));
+      assert.ok(["reported", "sentinel", "no_adv", "unavailable"].includes(row.days_to_cover_state),
+        `${row.ticker} carries a documented cover state`);
     }
+    assert.ok(rows.some((row) => row.days_to_cover === 999.99 && row.days_to_cover_state === "sentinel"));
     assert.ok(rows.some((row) => row.source_id === "occ-options" && row.days_to_cover == null));
     assert.ok(rows.some((row) => row.source_id === "finra-short" && row.days_to_cover > 0));
+
+    // A demo row copies the same descriptor shape a live row would, including that source's edges.
+    for (const row of rows) {
+      const descriptor = getSource(row.source_id).descriptor;
+      assert.deepEqual(JSON.parse(row.ratio_tiers_json), descriptor.ratio_tiers, `${row.kind} tiers`);
+      assert.equal(row.half_life_days, descriptor.half_life, `${row.kind} half-life`);
+      assert.equal(row.expected_move, descriptor.expected_move, `${row.kind} expected move`);
+    }
   } finally {
     demo.close();
   }

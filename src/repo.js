@@ -22,7 +22,12 @@ const mapActor = (r) => ({
 
 const byPublicDay = "COALESCE(NULLIF(s.publication_date, ''), substr(s.observed_at, 1, 10))";
 
+// The documented cover states. A stored state wins; an older row without one is derived from the
+// number alone, which can never recover `no_adv` because zero ADV was not stored beside it.
+const COVER_STATES = new Set(["reported", "sentinel", "no_adv", "unavailable"]);
 const daysToCoverState = (row) => {
+  const stored = String(row.days_to_cover_state ?? "");
+  if (COVER_STATES.has(stored)) return stored;
   if (row.days_to_cover == null) return "unavailable";
   if (Number(row.days_to_cover) === 999.99) return "sentinel";
   return "reported";
@@ -410,6 +415,20 @@ export function activeUniverse(db) {
   return db.prepare("SELECT cik, ticker, name FROM universe WHERE delisted_at IS NULL ORDER BY ticker").all();
 }
 
+/** Every alias the last refresh recorded, as `{ symbol, cik }` rows. */
+export function allTickerAliases(db) {
+  return db.prepare("SELECT symbol, cik FROM ticker_aliases").all();
+}
+
+/** Replace the alias table whole: it is a snapshot of one exchange file, never merged across runs. */
+export function replaceTickerAliases(db, rows, at) {
+  db.prepare("DELETE FROM ticker_aliases").run();
+  const insert = db.prepare(
+    "INSERT OR REPLACE INTO ticker_aliases(symbol, cik, ticker, updated_at) VALUES(?,?,?,?)"
+  );
+  for (const row of rows) insert.run(row.symbol, row.cik, row.ticker, at);
+}
+
 /** The latest retained cycle before `accession`, with the raw bytes' path. */
 export function priorParsedCycle(db, sourceId, accession) {
   return db.prepare(`
@@ -423,6 +442,22 @@ export function issuerFloat(db, ticker) {
   const value = db.prepare("SELECT float_shares FROM issuers WHERE ticker = ?")
     .get(String(ticker).toUpperCase())?.float_shares;
   return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * Active universe names whose float proxy is missing or older than the refresh window. A real float
+ * with no date is stale too: the date is the cache's only age. The caller passes the refresh window
+ * and clock, so this stays free of the float module's I/O.
+ */
+export function staleFloatTargets(db, { now = new Date(), refreshDays = 30 } = {}) {
+  const cutoff = new Date(now.getTime() - refreshDays * 86_400_000).toISOString();
+  return db.prepare(`
+    SELECT u.cik, u.ticker, u.name
+    FROM universe u
+    LEFT JOIN issuers i ON i.ticker = u.ticker
+    WHERE u.delisted_at IS NULL
+      AND (i.ticker IS NULL OR i.float_shares <= 0 OR i.float_fetched_at IS NULL OR i.float_fetched_at < ?)
+    ORDER BY u.ticker`).all(cutoff);
 }
 
 /** The only rows a price or discovery pass should touch. */
@@ -512,7 +547,7 @@ export function liveQualifyingSignals(db, ticker, days, minStrength) {
     LEFT JOIN actors a ON a.id = s.actor_id
     LEFT JOIN issuers i ON i.ticker = s.ticker
     WHERE s.ticker = ? AND s.source = 'live'
-      AND substr(COALESCE(s.publication_date, s.observed_at), 1, 10) IN (${marks})
+      AND substr(${byPublicDay}, 1, 10) IN (${marks})
       AND s.strength >= ? AND s.superseded_by IS NULL AND s.withdrawn_at IS NULL
       AND s.calibration = 0
     ORDER BY s.strength DESC, COALESCE(s.value_usd, 0) DESC, s.id`)
@@ -582,11 +617,12 @@ export function ingestSignal(db, signal) {
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
       co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
       amount_high, strength_model, band_cap, band_unknown, band_tiers_json, relationship_discount,
-      half_life_days, publication_date, settlement_date, ratio, days_to_cover, ratio_tiers_json,
+      half_life_days, publication_date, settlement_date, ratio, days_to_cover, days_to_cover_state,
+      ratio_tiers_json,
       notification_date, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
@@ -606,6 +642,7 @@ export function ingestSignal(db, signal) {
       settlement_date = COALESCE(excluded.settlement_date, signals.settlement_date),
       ratio = COALESCE(excluded.ratio, signals.ratio),
       days_to_cover = COALESCE(excluded.days_to_cover, signals.days_to_cover),
+      days_to_cover_state = COALESCE(excluded.days_to_cover_state, signals.days_to_cover_state),
       ratio_tiers_json = COALESCE(excluded.ratio_tiers_json, signals.ratio_tiers_json),
       notification_date = COALESCE(excluded.notification_date, signals.notification_date),
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
@@ -635,8 +672,9 @@ export function ingestSignal(db, signal) {
       signal.committee_fit ? 1 : 0, signal.amount_low ?? null, signal.amount_high ?? null,
       signal.strength_model ?? null, signal.band_cap ?? null, signal.band_unknown ?? null,
       signal.band_tiers ?? null, signal.relationship_discount ?? null,
-      signal.half_life_days ?? null, signal.publication_date ?? null, signal.settlement_date ?? null,
-      signal.ratio ?? null, signal.days_to_cover ?? null, signal.ratio_tiers ?? null,
+      signal.half_life_days ?? null, signal.publication_date ?? "", signal.settlement_date ?? null,
+      signal.ratio ?? null, signal.days_to_cover ?? null, signal.days_to_cover_state ?? null,
+      signal.ratio_tiers ?? null,
       signal.notification_date ?? null,
       signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,

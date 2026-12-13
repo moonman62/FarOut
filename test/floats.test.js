@@ -8,8 +8,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb } from "../src/db.js";
-import { parseSharesOutstanding, refreshFloats, staleFloatTargets } from "../src/floats.js";
-import { upsertIssuerStub } from "../src/repo.js";
+import { parseSharesOutstanding, refreshFloats } from "../src/floats.js";
+import { staleFloatTargets, upsertIssuerStub } from "../src/repo.js";
 
 const NOW = new Date("2026-12-13T12:00:00.000Z");
 

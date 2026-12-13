@@ -20,7 +20,7 @@ test("an older database gains the amendment and withdrawal columns on open", () 
       first.exec(`ALTER TABLE signals DROP COLUMN ${column}`);
     }
     // Ticket 06: the descriptor's scoring shape and the notification date.
-    for (const column of ["strength_model", "band_cap", "band_unknown", "band_tiers_json", "relationship_discount", "half_life_days", "notification_date"]) {
+    for (const column of ["strength_model", "band_cap", "band_unknown", "band_tiers_json", "relationship_discount", "half_life_days", "notification_date", "days_to_cover_state"]) {
       first.exec(`ALTER TABLE signals DROP COLUMN ${column}`);
     }
     first.exec("ALTER TABLE filings_inbox DROP COLUMN period_of_report");
@@ -81,7 +81,7 @@ test("an older database gains the amendment and withdrawal columns on open", () 
       for (const column of [
         "source_id", "provenance_floor", "reliability_discount", "eligibility_rule", "expected_move", "lag_kind",
         "strength_model", "band_cap", "band_unknown", "band_tiers_json", "relationship_discount", "half_life_days",
-        "notification_date"
+        "notification_date", "days_to_cover_state"
       ]) {
         assert.ok(signalColumns.has(column), `${column} is added back`);
       }

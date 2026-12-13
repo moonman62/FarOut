@@ -1,8 +1,9 @@
 // Short-interest cycle mapping and thresholds, pure over parsed rows.
 //
 // FINRA publishes the consolidated cycle as a flattened symbol (`BRKB`), not a ticker and not a CIK.
-// The universe is the only key: a symbol maps through the flattened form of an active universe
-// ticker, so `BRK.B` and `BRKB` are one issuer while a lookalike (`BRKC`) is never a prefix match.
+// The universe is the only key: a symbol maps through an exact universe ticker, the exchange file's
+// alias for the CIK (every ticker it names, canonical and flattened), and then the flattened form,
+// so `BRK.B` and `BRKA` are one issuer while a lookalike (`BRKC`) is never a prefix match.
 //
 // A print is only a signal against the prior retained cycle: the prior cycle's current position is
 // the denominator, and the official signed `changePercent` is the change. Three floors then gate it

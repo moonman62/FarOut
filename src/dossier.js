@@ -6,6 +6,7 @@ import {
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
+import { coverText, ratioText } from "../public/ui.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
@@ -193,7 +194,7 @@ export function buildBrief({ issuer, score, signals, counters, now, meta = { dem
       settlement_date: s.settlement_date ?? null,
       ratio: s.ratio ?? null,
       days_to_cover: s.days_to_cover ?? null,
-      days_to_cover_state: s.days_to_cover_state ?? daysToCoverState(s),
+      days_to_cover_state: s.days_to_cover_state ?? "unavailable",
       attribution: s.source_ref ?? null,
       provenance_quality: s.provenance_quality,
       relationship: s.relationship ?? null,
@@ -239,23 +240,6 @@ function bandText(signal) {
 }
 
 /** A cover state is explicit: OCC never prints the column and the FINRA sentinel is not a number. */
-function daysToCoverState(signal) {
-  if (signal.days_to_cover == null) return "unavailable";
-  if (Number(signal.days_to_cover) === 999.99) return "sentinel";
-  return "reported";
-}
-
-function coverText(signal) {
-  const state = signal.days_to_cover_state ?? daysToCoverState(signal);
-  if (state === "unavailable") return "days to cover unavailable";
-  if (state === "sentinel") return "days to cover N/A (999.99 sentinel)";
-  return `days to cover ${Number(signal.days_to_cover)}`;
-}
-
-const ratioText = (value) => Number.isFinite(Number(value)) && value != null
-  ? `${String(Number(value)).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "")}×`
-  : "ratio unavailable";
-
 function sessionLabel(signal) {
   return signal.source_id === "occ-options" || signal.source_kind === "occ_options"
     ? "report session" : "settlement";
@@ -282,7 +266,7 @@ function positioningEvidence(signal) {
     settlement_date: signal.settlement_date ?? null,
     ratio: signal.ratio ?? null,
     days_to_cover: signal.days_to_cover ?? null,
-    days_to_cover_state: signal.days_to_cover_state ?? daysToCoverState(signal),
+    days_to_cover_state: signal.days_to_cover_state ?? "unavailable",
     attribution: signal.source_ref ?? null,
     source_ref: signal.source_ref ?? null,
     source_url: signal.source_url ?? null

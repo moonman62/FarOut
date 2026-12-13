@@ -4,10 +4,10 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `pnpm floats` fills `issuer.float_shares` from the SEC company concept, paced, resumable, cached with a date.
-- [ ] A missing or malformed concept leaves the gate named-unknown, never zero.
-- [ ] The short-interest gate uses the proxy and names it as a proxy.
-- [ ] A refresh older than 30 days is retried.
-- [ ] Stub upsert stops preserving a zero float when a real value exists.
+- [x] `pnpm floats` fills `issuer.float_shares` from the SEC company concept, paced, resumable, cached with a date.
+- [x] A missing or malformed concept leaves the gate named-unknown, never zero.
+- [x] The short-interest gate uses the proxy and names it as a proxy.
+- [x] A refresh older than 30 days is retried.
+- [x] Stub upsert stops preserving a zero float when a real value exists.

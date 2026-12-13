@@ -2,7 +2,7 @@
 // Usage: pnpm seed  |  import { seed } from "./scripts/seed.js"
 
 import { openDb, getMeta, setMeta, transaction } from "../src/db.js";
-import { DEMO_DB_PATH, HOUSE_BAND_TIERS, KINDS, LENSES, METHODOLOGY_VERSION } from "../src/config.js";
+import { DEMO_DB_PATH, FINRA_RATIO_TIERS, HOUSE_BAND_TIERS, KINDS, LENSES, METHODOLOGY_VERSION, RATIO_TIERS } from "../src/config.js";
 import { fileURLToPath } from "node:url";
 
 const SEED = 20261210;
@@ -433,22 +433,26 @@ export function seed(db, { now = NOW } = {}) {
           source_url: url,
           source_id: sourceIdFor(source),
           eligibility_rule: positioning ? "corroborated_or_high" : house ? "committee_fit" : null,
-          expected_move: positioning ? (financial ? 0.07 : 0.06) : house ? 0.04 : null,
+          expected_move: positioning ? 0.07 : house ? 0.04 : null,
           lag_kind: positioning ? (financial ? "periodic" : "snapshot") : house ? "disclosure" : null,
           strength_model: positioning ? "ratio_tiers" : house ? "band_midpoint" : null,
           band_cap: house ? 4 : null,
           band_unknown: house ? 3 : null,
           band_tiers: house ? JSON.stringify(HOUSE_BAND_TIERS) : null,
-          ratio_tiers: positioning ? JSON.stringify([1.5, 2, 3, 5]) : null,
+          ratio_tiers: positioning ? JSON.stringify(financial ? FINRA_RATIO_TIERS : RATIO_TIERS) : null,
           relationship_discount: house ? 0.8 : null,
           half_life_days: positioning ? (financial ? 10 : 8) : house ? 14 : null,
           relationship: house ? entry.relationship ?? "self" : null,
           amount_low: entry.amount_low ?? null,
           amount_high: entry.amount_high ?? null,
-          publication_date: positioning ? publication : null,
+          publication_date: positioning ? publication : "",
           settlement_date: positioning ? settlement : null,
           ratio: positioning ? entry.ratio ?? 1 : null,
           days_to_cover: positioning && financial ? entry.days_to_cover ?? null : null,
+          days_to_cover_state: positioning
+            ? (!financial ? "unavailable"
+              : entry.days_to_cover === 999.99 ? "sentinel" : "reported")
+            : null,
           accession,
           committee_fit: house ? entry.fit ?? 1 : 0,
           document_type: house ? "PTR" : null,
@@ -467,9 +471,9 @@ export function seed(db, { now = NOW } = {}) {
             source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,cluster_key,status,source,as_of,
             source_id,eligibility_rule,expected_move,lag_kind,strength_model,band_cap,band_unknown,band_tiers_json,
             relationship_discount,half_life_days,relationship,amount_low,amount_high,
-            publication_date,settlement_date,ratio,days_to_cover,ratio_tiers_json,
+            publication_date,settlement_date,ratio,days_to_cover,days_to_cover_state,ratio_tiers_json,
             accession,committee_fit,document_type)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
           signal.external_id, signal.ticker, signal.actor_id, signal.lens, signal.kind, signal.direction, signal.title,
           signal.detail, signal.strength, signal.informed_at, signal.observed_at, signal.source_kind, signal.source_ref,
           signal.source_url, signal.excerpt, signal.provenance_quality, signal.crowding, signal.price_at_disclosure,
@@ -477,7 +481,7 @@ export function seed(db, { now = NOW } = {}) {
           signal.expected_move, signal.lag_kind, signal.strength_model, signal.band_cap, signal.band_unknown,
           signal.band_tiers, signal.relationship_discount, signal.half_life_days, signal.relationship,
           signal.amount_low, signal.amount_high, signal.publication_date, signal.settlement_date,
-          signal.ratio, signal.days_to_cover, signal.ratio_tiers,
+          signal.ratio, signal.days_to_cover, signal.days_to_cover_state, signal.ratio_tiers,
           signal.accession, signal.committee_fit, signal.document_type
         );
         } catch (err) {

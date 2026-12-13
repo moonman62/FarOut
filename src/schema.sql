@@ -109,10 +109,11 @@ CREATE TABLE IF NOT EXISTS signals (
   half_life_days REAL,
   -- Structural positioning facts: the print's publication and settlement dates, the threshold
   -- multiple and the days-to-cover state. No actor is required for any of them.
-  publication_date TEXT,
+  publication_date TEXT NOT NULL DEFAULT '',
   settlement_date TEXT,
   ratio REAL,
   days_to_cover REAL,
+  days_to_cover_state TEXT,
   ratio_tiers_json TEXT,
   notification_date TEXT,
   document_type TEXT,
@@ -341,7 +342,7 @@ CREATE TABLE IF NOT EXISTS occ_observations (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   symbol TEXT NOT NULL,
   report_date TEXT NOT NULL,
-  publication_date TEXT NOT NULL,
+  publication_date TEXT NOT NULL DEFAULT '',
   fetched_at TEXT NOT NULL,
   call_volume INTEGER NOT NULL DEFAULT 0,
   put_volume INTEGER NOT NULL DEFAULT 0,
@@ -520,6 +521,17 @@ CREATE TABLE IF NOT EXISTS universe (
   refreshed_at TEXT NOT NULL,
   delisted_at TEXT
 );
+
+-- Every ticker the SEC exchange file names for a CIK, in canonical and flattened form. FINRA
+-- flattens class shares (`BRKA`), so a universe with only `BRK.B` still resolves the sibling class
+-- to the same issuer. This is the exchange file's own evidence, replaced whole at each refresh.
+CREATE TABLE IF NOT EXISTS ticker_aliases (
+  symbol TEXT PRIMARY KEY,
+  cik TEXT NOT NULL,
+  ticker TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ticker_aliases_cik ON ticker_aliases(cik);
 
 CREATE TABLE IF NOT EXISTS actor_roles (
   actor_cik TEXT NOT NULL,

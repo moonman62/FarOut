@@ -188,6 +188,13 @@ test("a positioning alert requires the book gate, not just a threshold print", (
   );
 });
 
+test("a positioning row without a stored rule still passes through the book gate", () => {
+  const noRule = structural({ eligibility_rule: null });
+  assert.equal(alertEligible(noRule, { peers: [], aix: 40 }), false, "the lens gates, not the rule column");
+  assert.equal(alertEligible(noRule, { peers: [peer()], aix: 40 }), true, "a second lens opens it");
+  assert.equal(alertEligible(noRule, { peers: [], aix: POSITIONING_BOOK_AIX }), true, "the AIX escape opens it");
+});
+
 test("a positioning alert needs a threshold-kind row and a resolved price", () => {
   assert.equal(alertEligible(structural({ strength_model: "value_role" }), { peers: [peer()], aix: 40 }), false);
   assert.equal(alertEligible(structural({ source: "demo" }), { peers: [peer()], aix: 40 }), true);
@@ -323,6 +330,28 @@ test("a null-spot report is volume-only, held from alerting until a close prices
     const repriced = priceSignalsFromCache(db, { at: AT });
     replayAlertsForSignals(db, repriced, { at: AT });
     assert.equal(alerts(db).length, 1, "the close reprices it and the replay alerts it once");
+  } finally {
+    db.close();
+  }
+});
+
+test("a structural row re-prices from its publication day, never its session", () => {
+  const db = liveDb();
+  const publication = "2026-11-23";
+  try {
+    seedHistory(db, history20);
+    store(db, record({ report_date: DAY, publication_date: publication, spot: null, series: [] }));
+    const [signal] = db.prepare("SELECT * FROM signals WHERE lens = 'positioning'").all();
+    assert.equal(signal.price_usd, null);
+
+    db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES(?,?,?,?)").run(signal.ticker, DAY, 91, AT);
+    assert.deepEqual(priceSignalsFromCache(db), [], "a bar on the report session does not price it");
+    assert.equal(db.prepare("SELECT price_usd FROM signals WHERE id = ?").get(signal.id).price_usd, null);
+
+    db.prepare("INSERT INTO price_bars(ticker, d, close, retrieved_at) VALUES(?,?,?,?)")
+      .run(signal.ticker, publication, 99, AT);
+    assert.equal(priceSignalsFromCache(db).length, 1, "the publication-day close prices it");
+    assert.equal(db.prepare("SELECT price_usd FROM signals WHERE id = ?").get(signal.id).price_usd, 99);
   } finally {
     db.close();
   }

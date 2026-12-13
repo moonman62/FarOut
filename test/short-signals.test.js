@@ -239,6 +239,7 @@ test("days-to-cover 2 is the floor, and 999.99 with zero ADV is a stated sentine
     })]);
     assert.equal(noAdv.signals.length, 1);
     assert.equal(noAdv.signals[0].days_to_cover, 999.99, "the sentinel is kept, not clamped");
+    assert.equal(noAdv.signals[0].days_to_cover_state, "sentinel");
     assert.match(noAdv.signals[0].detail, /days to cover N\/A \(999\.99 sentinel \/ zero ADV\)/);
 
     const zeroOnly = await signalsFor(db, dir, [row({
@@ -246,6 +247,7 @@ test("days-to-cover 2 is the floor, and 999.99 with zero ADV is a stated sentine
       averageDailyVolumeQuantity: 0, daysToCoverQuantity: 0
     })]);
     assert.equal(zeroOnly.signals.length, 1, "zero ADV is its own no-cover state");
+    assert.equal(zeroOnly.signals[0].days_to_cover_state, "no_adv", "zero ADV is stored as its own state");
     assert.match(zeroOnly.signals[0].detail, /zero ADV/);
   });
 });

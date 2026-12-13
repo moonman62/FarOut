@@ -113,10 +113,14 @@ async function storeCycle(db, transport, rawDir, { settlement = SETTLEMENT, publ
 }
 
 /** Store the retained prior cycle and the case cycle through intake, returning only case signals. */
-async function runFinraCase(name, file) {
+async function runFinraCase(name, file, { aliases = [] } = {}) {
   const db = liveDb(UNIVERSES[name]);
   const rawDir = mkdtempSync(join(tmpdir(), `farout-fixture-${name}-`));
   for (const entry of UNIVERSES[name]) bar(db, entry.ticker, PUBLICATION);
+  for (const alias of aliases) {
+    db.prepare(`INSERT INTO ticker_aliases(symbol, cik, ticker, updated_at) VALUES(?,?,?,?)`)
+      .run(alias.symbol, alias.cik, alias.ticker, AT);
+  }
   const transport = transportFor(file);
   try {
     const prior = await storeCycle(db, transport, rawDir, {
@@ -283,19 +287,31 @@ test("sentinel: 999.99 days-to-cover with zero ADV is carried and named, not cla
   }
 });
 
-test("class shares: a flattened share maps by ticker and BRK is never a prefix", async () => {
-  const { db, signals, rawDir } = await runFinraCase("class-share", "cycle-class-share.csv");
+test("class shares: an exchange-file alias maps a sibling class to the universe CIK", async () => {
+  const { db, signals, rawDir } = await runFinraCase("class-share", "cycle-class-share.csv", {
+    aliases: [
+      { symbol: "BRKA", cik: BRKB.cik, ticker: "BRK-A" },
+      { symbol: "BRK-A", cik: BRKB.cik, ticker: "BRK-A" },
+      { symbol: "BRKB", cik: BRKB.cik, ticker: "BRK-B" },
+      { symbol: "BRK-B", cik: BRKB.cik, ticker: "BRK-B" }
+    ]
+  });
   try {
-    assert.deepEqual(signals.map((row) => row.ticker), ["BRK-B", "BRK-C"]);
+    assert.deepEqual(signals.map((row) => row.ticker), ["BRK-B", "BRK-B", "BRK-C"]);
+    assert.deepEqual(
+      signals.filter((row) => row.ticker === "BRK-B").map((row) => JSON.parse(row.excerpt).symbol).sort(),
+      ["BRKA", "BRKB"],
+      "both the alias and the exact class row emit on BRK-B"
+    );
     const cik = (ticker) => db.prepare("SELECT cik FROM issuers WHERE ticker = ?").get(ticker).cik;
-    assert.equal(cik("BRK-B"), BRKB.cik, "BRKB lands on the committed BRK-B issuer");
+    assert.equal(cik("BRK-B"), BRKB.cik, "BRKA and BRKB land on the committed BRK-B issuer");
     assert.notEqual(cik("BRK-C"), cik("BRK-B"));
     assert.ok(!signals.some((row) => row.ticker === "BRK-A"), "an unmapped sibling class is quiet");
     assert.ok(!signals.some((row) => row.ticker === "BRK"), "the non-universe BRK row emits nothing");
     assertGate(db, "BRK-B");
     assertGate(db, "BRK-C");
     await driveLedger(db, PUBLICATION, NOW);
-    assert.equal(positioningCohorts(db), 4);
+    assert.equal(positioningCohorts(db), 6, "three priced signals open two cohorts each");
   } finally {
     db.close();
     rmSync(rawDir, { recursive: true, force: true });

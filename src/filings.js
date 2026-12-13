@@ -341,7 +341,7 @@ export function recordDeletedFiling(db, {
     for (const pair of accessionAlertDays(db, trimmed)) {
       refreshWatchedAlert(db, {
         ticker: pair.ticker,
-        day: pair.publication_date ?? etDate(new Date(pair.observed_at)),
+        day: pair.publication_date || etDate(new Date(pair.observed_at)),
         at: fetchedAt,
         runId: ingestRunId
       });

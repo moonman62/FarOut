@@ -9,6 +9,7 @@ Terms are normative. Code must use these names.
 | **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction, one reported congressional trade row, or one threshold structural print. |
 | **Options observation** | One OCC report for a symbol and session: call and put volume, per-series open interest and the session's spot when a cached bar exists. Stored before any signal classification. |
 | **Float proxy** | The SEC cover-page share count (`dei:EntityCommonStockSharesOutstanding`), cached with a fetched date and refreshed after 30 days. A stand-in for free float, not a true float: unknown stays named, never zero. |
+| **Cover state** | How a positioning row's days-to-cover reads: `reported`, `sentinel` (the 999.99 no-ADV print), `no_adv` (zero average volume) or `unavailable` (OCC has no column). Stored beside `days_to_cover`, never inferred from the number alone. |
 | **Source mode** | `live` or `demo`; determines which database served a payload. |
 | **Success read** | The 60-trading-day ledger verdict against pre-registered thresholds. |
 | **Unpriced day** | A ledger date with no usable close; outcomes wait rather than guess. |

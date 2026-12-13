@@ -25,17 +25,15 @@ const descriptor = (over = {}) => ({
   ...over
 });
 
-test("unusual put volume is a positioning kind with its own decay and expected move", () => {
+test("unusual put volume is a positioning kind with the OCC descriptor's decay and expected move", () => {
   const kind = KINDS.unusual_put_volume;
   assert.ok(kind, "the kind is catalogued");
   assert.equal(kind.lens, "positioning");
   assert.ok(kind.halfLife > 0 && kind.halfLife <= 10, "a short positioning half-life");
   assert.ok(kind.expected > 0);
-  assert.notDeepEqual(
-    [kind.halfLife, kind.expected],
-    [KINDS.unusual_call_volume.halfLife, KINDS.unusual_call_volume.expected],
-    "put volume has its own params, not the call kind's"
-  );
+  assert.deepEqual([kind.halfLife, kind.expected], [8, 0.07], "both options sides share the OCC descriptor");
+  assert.equal(KINDS.unusual_call_volume.halfLife, kind.halfLife);
+  assert.equal(KINDS.unusual_call_volume.expected, kind.expected);
   assert.equal(validateDescriptor(descriptor()).kinds[0], "unusual_put_volume");
 });
 

@@ -179,6 +179,16 @@ test("a parsed report carries both volume sides, every series and the open-inter
   assert.equal(document.spot, null, "spot is filled by the price hook, never invented by the parser");
 });
 
+test("a parsed report carries the publication day, falling back to its own fetch instant", async () => {
+  const withCandidate = await parseReport();
+  assert.equal(withCandidate.document.publication_date, "2026-12-14");
+  const noCandidate = await parse(bytesOf(fixtureReport()), { ...candidate(), publication_date: undefined });
+  assert.equal(noCandidate.ok, true);
+  assert.equal(noCandidate.document.publication_date, "2026-12-14", "the fetched_at day is the publication");
+  const empty = await parse(bytesOf({ ...fixtureReport(), fetched_at: null }), { ...candidate(), publication_date: undefined });
+  assert.equal(empty.document.publication_date, "", "no candidate day and no fetch instant leaves it empty");
+});
+
 test("a malformed and a thin symbol are typed and keep the pass alive", async () => {
   const malformed = await parseReport({ ...fixtureReport(), volume: { call: "nope", put: "nope" } });
   assert.equal(malformed.ok, false);

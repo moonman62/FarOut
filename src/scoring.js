@@ -8,8 +8,9 @@
 // stays in history but contributes nothing to AIX. Versions never mix in one score.
 
 import {
-  AIX2, AIX2_KINDS, AIX4_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, MAX_INDEX_AGE_HALFLIVES,
-  TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, POSITIONING_BOOK_AIX, RATIO_TIERS, committeesForSector
+  AIX2, AIX2_KINDS, AIX4_KINDS, KINDS, WEIGHTS, CORROBORATION_WINDOW_DAYS, FINRA_RATIO_TIERS,
+  MAX_INDEX_AGE_HALFLIVES, TIERS, METHODOLOGY_VERSION, LIVE_METHODOLOGY_VERSION, POSITIONING_BOOK_AIX,
+  RATIO_TIERS, committeesForSector
 } from "./config.js";
 import { isBookEligible, isEligible } from "./sources/contract.js";
 
@@ -113,23 +114,28 @@ export function isPriced(signal) {
   return entryPrice(signal) != null;
 }
 
+/** The rule a positioning row falls back to when the store lost its descriptor copy. */
+export const POSITIONING_FALLBACK_RULE = "corroborated_or_high";
+
 /**
  * Whether a stored row can alert. A value-model row keeps the strength-only rule. A band-model
  * (congressional) row also needs a usable price, a resolved filer and the fit derived from the
  * actor's live assignments against the issuer sector.
  *
  * A positioning row is stricter: it is a threshold print, it must be priced, and it must clear the
- * source's separate book gate. `peers` are the issuer's current rows for the second lens and `aix`
- * is the score the gate's high-AIX escape reads; a caller with neither can only refuse.
+ * source's separate book gate. The lens decides that, so a row whose `eligibility_rule` is missing
+ * still faces the positioning gate rather than skipping it. `peers` are the issuer's current rows
+ * for the second lens and `aix` is the score the gate's high-AIX escape reads; a caller with
+ * neither can only refuse.
  */
 export function alertEligible(signal, { peers = [], aix = null } = {}) {
   if (signal.lens === "positioning") {
     if (signal.strength_model !== "ratio_tiers") return false;
     if (!isPriced(signal)) return false;
-    if (!signal.eligibility_rule) return true;
+    const rule = signal.eligibility_rule ?? POSITIONING_FALLBACK_RULE;
     const corroborated = hasSameDirectionSecondLens(signal, peers);
-    if (!isEligible(signal.eligibility_rule, signal)) return false;
-    return isBookEligible(signal.eligibility_rule, { ...signal, corroborated, aix });
+    if (!isEligible(rule, signal)) return false;
+    return isBookEligible(rule, { ...signal, corroborated, aix });
   }
   if (signal.strength_model !== "band_midpoint") return true;
   if (!isPriced(signal)) return false;
@@ -310,7 +316,7 @@ export function deriveStrength(signal, { role = null, peers = [], committeeFit =
   return deriveValueStrength(signal, { role, peers });
 }
 
-/** The row's own threshold edges, clamped to positive ascending numbers, or the fallback. */
+/** The row's own threshold edges, clamped to positive ascending numbers, or its kind's source edges. */
 function ratioTiers(signal) {
   let raw = signal.ratio_tiers;
   if (typeof raw === "string") {
@@ -324,7 +330,11 @@ function ratioTiers(signal) {
     const tiers = raw.map(Number).filter((edge) => Number.isFinite(edge) && edge > 0).sort((a, b) => a - b);
     if (tiers.length) return tiers;
   }
-  return RATIO_TIERS;
+  // A row without its stored edges still scores on the edges its own source publishes; a short
+  // print is a percentage-change multiple, an options print a volume multiple.
+  return signal.kind === "short_interest_surge" || signal.kind === "short_interest_drop"
+    ? FINRA_RATIO_TIERS
+    : RATIO_TIERS;
 }
 
 /**
@@ -794,10 +804,12 @@ export function scoreIssuer(issuer, signals, now, priceNow, actorById, { version
   for (const s of scored) {
     const corroborated = live && hasSameDirectionSecondLens(s.signal, signals);
     s.components.corroborated = corroborated;
+    const rule = s.signal.eligibility_rule
+      ?? (s.signal.lens === "positioning" ? POSITIONING_FALLBACK_RULE : null);
+    // The lens, not the presence of a copied descriptor field, decides whether there is a gate.
     s.components.book_eligible_by_rule = live
-      ? (!s.signal.eligibility_rule
-        || (s.components.eligible_by_rule
-          && isBookEligible(s.signal.eligibility_rule, { ...s.signal, corroborated, aix })))
+      ? (!rule || (s.components.eligible_by_rule
+          && isBookEligible(rule, { ...s.signal, corroborated, aix })))
       : true;
     if (s.priced && s.components.identity_resolved && s.components.book_eligible_by_rule) bookEligible = true;
     if (s.components.eligible_by_rule && !s.components.book_eligible_by_rule) {
