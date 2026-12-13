@@ -715,7 +715,7 @@ export function filingRows(db, { state, ticker, limit = 50, offset = 0 }) {
 }
 
 export function filingStateCounts(db) {
-  const counts = { fetched: 0, parsed: 0, rejected: 0, superseded: 0, deleted: 0 };
+  const counts = { fetched: 0, parsed: 0, needs_ocr: 0, rejected: 0, superseded: 0, deleted: 0 };
   for (const row of db.prepare("SELECT state, COUNT(*) AS n FROM filings_inbox GROUP BY state").all()) {
     if (row.state in counts) counts[row.state] = row.n;
   }

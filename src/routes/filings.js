@@ -3,7 +3,7 @@ import { filingCounts, listFilings } from "../filings.js";
 import { identityQueue, identityQueueCount, identityQueueRow, resolveActorToMember } from "../identity.js";
 import { intParam, parseQuery, readJson, sendJson, sendError } from "../http.js";
 
-export const STATES = ["fetched", "parsed", "rejected", "superseded", "deleted"];
+export const STATES = ["fetched", "parsed", "needs_ocr", "rejected", "superseded", "deleted"];
 
 export function register(router) {
   router.get("/api/v1/filings", ({ db, res, url }) => {

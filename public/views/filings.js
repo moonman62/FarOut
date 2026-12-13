@@ -4,6 +4,7 @@ import { el, mount, empty, liveEmpty, fmt, dataTable, detailBlock, label, toast 
 const STATES = [
   ["", "all states"],
   ["parsed", "parsed"],
+  ["needs_ocr", "needs OCR"],
   ["rejected", "rejected"],
   ["fetched", "fetched"],
   ["superseded", "superseded"],
@@ -17,6 +18,7 @@ const REASONS = {
 };
 
 const STATE_LABELS = {
+  needs_ocr: "needs OCR",
   absent_xml: "no raw XML",
   malformed_xml: "malformed XML",
   not_form4: "not a Form 4",
@@ -101,11 +103,11 @@ export async function renderFilings(ctx) {
     const data = await api.filings(state);
     ctx.setCount(`${data.items.length} filings`);
     mount(counts, select,
-      el("span", { class: "sub" }, `${data.counts.parsed} parsed · ${data.counts.rejected} rejected · ${data.counts.superseded} superseded · ${data.counts.deleted} deleted · ${data.counts.fetched} pending · ${data.queue_count} queued`));
+      el("span", { class: "sub" }, `${data.counts.parsed} parsed · ${data.counts.needs_ocr} need OCR · ${data.counts.rejected} rejected · ${data.counts.superseded} superseded · ${data.counts.deleted} deleted · ${data.counts.fetched} pending · ${data.queue_count} queued`));
     mount(list);
     if (!data.items.length) {
-      const emptyAll = data.counts.parsed + data.counts.rejected + data.counts.superseded
-        + data.counts.deleted + data.counts.fetched === 0;
+      const emptyAll = data.counts.parsed + data.counts.needs_ocr + data.counts.rejected
+        + data.counts.superseded + data.counts.deleted + data.counts.fetched === 0;
       return mount(list, emptyAll && ctx.meta.empty
         ? liveEmpty(ctx.meta, "No filings fetched yet")
         : empty("No filings in this state", "Clear the filter or run an ingest pass."));
@@ -138,7 +140,9 @@ export async function renderFilings(ctx) {
 /** Detail behind the row: rejection reason, notes and accession relationships. */
 function filingDetail(item) {
   const parts = [];
-  if (item.state === "rejected") parts.push(el("div", {}, item.reject_reason ?? "rejected"));
+  if (item.state === "rejected" || item.state === "needs_ocr") {
+    parts.push(el("div", {}, item.reject_reason ?? (item.state === "needs_ocr" ? "needs OCR" : "rejected")));
+  }
   else if (item.note) parts.push(el("div", {}, item.note));
   if (item.amendment_of) {
     parts.push(el("div", {}, "amends ", accessionLink(item, item.amendment_of),

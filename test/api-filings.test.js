@@ -107,6 +107,37 @@ test("the filings inbox lists parsed and rejected filings with reasons and prove
   }
 });
 
+test("needs_ocr is a real inbox filter, count and UI option", async () => {
+  const db = openDb(":memory:", { mode: "live" });
+  const { server, base } = await serve(db);
+  try {
+    storeFiling(db, {
+      accession: "0001104659-26-120009",
+      cik: "0001898718",
+      ticker: "GMRS",
+      formType: "4",
+      filedAt: "2026-09-15T20:00:00.000Z",
+      fetchedAt: "2026-12-10T18:00:00.000Z",
+      rawXml: saleXml
+    });
+    db.prepare("UPDATE filings_inbox SET state = 'needs_ocr', reject_reason = 'needs_ocr: scan'").run();
+
+    const all = await call(base, "/api/v1/filings");
+    assert.equal(all.json.counts.needs_ocr, 1);
+
+    const filtered = await call(base, "/api/v1/filings?state=needs_ocr");
+    assert.deepEqual(filtered.json.items.map((item) => item.accession), ["0001104659-26-120009"]);
+
+    const view = await (await fetch(`${base}/views/filings.js`)).text();
+    assert.match(view, /needs_ocr/, "the inbox filter offers the state");
+    assert.match(view, /counts\.needs_ocr/, "the counts line names the state");
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
+});
+
 test("the inbox shows an amendment and both accessions, with the original marked superseded", async () => {
   const db = amended();
   const { server, base } = await serve(db);
