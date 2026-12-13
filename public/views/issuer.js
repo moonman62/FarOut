@@ -4,7 +4,7 @@ import {
   label, empty, toast, copy, positioningMeta
 } from "../ui.js";
 
-const LENS_LABELS = { insiders: "informed holders", disclosures: "disclosure texture", positioning: "positioning" };
+const LENS_LABELS = { insiders: "informed holders", disclosures: "disclosure texture", positioning: "positioning", futures: "physical supply" };
 
 export async function renderIssuer(ctx) {
   const ticker = ctx.params.ticker.toUpperCase();
@@ -21,6 +21,7 @@ export async function renderIssuer(ctx) {
   const fiveDay = dossier.price / dossier.price_5d_ago - 1;
   const brief = dossier.brief;
   const top = dossier.signals[0] ?? null;
+  const contract = dossier.contract ?? null;
   const owner = top?.actor?.name ?? "market";
   const role = top?.actor?.role ?? "structural";
   ctx.setCount(`${dossier.signals.length} signals`);
@@ -42,9 +43,10 @@ export async function renderIssuer(ctx) {
 
   const poster = el("article", { class: "poster" },
     el("div", { class: "kicker" },
-      el("span", { class: "tick" }, dossier.ticker), ` / ${dossier.sector} / `,
-      top?.actor ? el("a", { href: `#/actor/${encodeURIComponent(top.actor.id)}` }, owner) : owner,
-      ` / ${role}`),
+      el("span", { class: "tick" }, dossier.ticker),
+      contract ? " / COMEX / delivery month" : ` / ${dossier.sector} / `,
+      contract ? null : (top?.actor ? el("a", { href: `#/actor/${encodeURIComponent(top.actor.id)}` }, owner) : owner),
+      contract ? null : ` / ${role}`),
     el("div", { class: "poster-grid" },
       el("div", {},
         el("h1", {}, dossier.name),
@@ -57,21 +59,33 @@ export async function renderIssuer(ctx) {
           String(s.aix), el("small", {}, "AIX")))),
     axis(lag, 14, true));
 
-  const fields = el("dl", { class: "fields" },
-    field("sector", dossier.sector),
-    field("industry", dossier.industry),
-    field("cik", dossier.cik),
-    field("price", fmt.price(dossier.price)),
-    field("5d", el("span", { class: fiveDay >= 0 ? "up" : "down" }, `${fmt.pct(fiveDay)}`)),
-    field("avg volume", fmt.money(dossier.avg_volume)),
-    field("market cap", fmt.money(dossier.market_cap)),
-    field("confidence", `${Math.round(s.confidence * 100)}%`),
-    field("consensus gap", s.consensus_gap),
-    field("conviction", Number(s.components?.conviction ?? 0).toFixed(2)),
-    field("edge left", `${Math.round((s.components?.edge ?? 0) * 100)}%`),
-    field("crowding", `${Math.round((s.components?.crowding ?? 0) * 100)}%`),
-    field("corroboration", `${s.components?.corroborating_actors ?? 0} actors`),
-    field("version", s.methodology_version));
+  const fields = contract
+    ? el("dl", { class: "fields" },
+        field("delivery month", `${contract.root} ${contract.month}`),
+        field("first notice day", contract.first_notice_day ?? "unknown"),
+        field("registered cover", coverValue(contract)),
+        field("registered", contract.registered == null ? "no report" : fmt.qty(contract.registered)),
+        field("withdrawn", contract.withdrawn == null ? "no report" : fmt.qty(contract.withdrawn)),
+        field("paper interest", contract.open_interest == null ? "unavailable" : fmt.qty(contract.open_interest)),
+        field("confidence", `${Math.round(s.confidence * 100)}%`),
+        field("consensus gap", s.consensus_gap),
+        field("conviction", Number(s.components?.conviction ?? 0).toFixed(2)),
+        field("version", s.methodology_version))
+    : el("dl", { class: "fields" },
+        field("sector", dossier.sector),
+        field("industry", dossier.industry),
+        field("cik", dossier.cik),
+        field("price", fmt.price(dossier.price)),
+        field("5d", el("span", { class: fiveDay >= 0 ? "up" : "down" }, `${fmt.pct(fiveDay)}`)),
+        field("avg volume", fmt.money(dossier.avg_volume)),
+        field("market cap", fmt.money(dossier.market_cap)),
+        field("confidence", `${Math.round(s.confidence * 100)}%`),
+        field("consensus gap", s.consensus_gap),
+        field("conviction", Number(s.components?.conviction ?? 0).toFixed(2)),
+        field("edge left", `${Math.round((s.components?.edge ?? 0) * 100)}%`),
+        field("crowding", `${Math.round((s.components?.crowding ?? 0) * 100)}%`),
+        field("corroboration", `${s.components?.corroborating_actors ?? 0} actors`),
+        field("version", s.methodology_version));
 
   const actions = el("div", { class: "actions", "aria-label": "Dossier actions" },
     watchBtn,
@@ -84,6 +98,8 @@ export async function renderIssuer(ctx) {
     dossier.signals.length
       ? evidenceTable(dossier, dossier.signals, "Evidence")
       : empty("No evidence", "No signals survived the index window."));
+
+  const physical = contract ? physicalSection(contract) : null;
 
   const counters = el("section", { "aria-label": "Counters" },
     label(`counters · ${dossier.counters.length}`),
@@ -99,12 +115,54 @@ export async function renderIssuer(ctx) {
     noteForm(dossier, ctx));
 
   return el("article", {},
-    poster, fields, actions, evidence, counters, notes,
+    poster, fields, actions, physical, evidence, counters, notes,
     ctx.meta.demo ? el("p", { class: "sub" }, "Demo fixtures. Actor alpha is seeded history. Cross-check the source before risking capital.") : null);
 }
 
 function field(term, value) {
   return el("div", { class: "field" }, el("dt", {}, term), el("dd", {}, value));
+}
+
+/** Cover in days, or the named state when the report carries no paper interest to divide by. */
+function coverValue(contract) {
+  if (contract.cover_state !== "reported" || contract.cover_days == null) {
+    return el("span", { class: "sub" }, "unavailable");
+  }
+  const days = contract.cover_days;
+  return el("span", { class: days < 3 ? "down" : null }, `${days.toFixed(2)} days`);
+}
+
+/**
+ * The physical tape: what is registered and what left, then what was served. Series are oldest
+ * first. Numerals sit right, the way a paper delivery report sets them.
+ */
+function physicalSection(contract) {
+  const seriesHead = tableHead(["session", { label: "registered", class: "num" }, { label: "withdrawn", class: "num" }]);
+  const seriesBody = el("tbody");
+  for (const row of contract.series) {
+    seriesBody.append(el("tr", {},
+      el("td", { class: "num" }, row.d),
+      el("td", { class: "num" }, fmt.qty(row.registered)),
+      el("td", { class: "num" }, fmt.qty(row.withdrawn ?? 0))));
+  }
+
+  const noticeBody = el("tbody");
+  for (const row of contract.notices) {
+    noticeBody.append(el("tr", {},
+      el("td", { class: "num" }, row.d),
+      el("td", { class: "num" }, fmt.qty(row.notices)),
+      el("td", { class: "num" }, fmt.qty(row.stopped))));
+  }
+
+  return el("section", { "aria-label": "Physical" },
+    label(`registered stock · ${contract.series.length}`),
+    contract.series.length
+      ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, seriesHead, seriesBody))
+      : empty("No registered stock", "Nothing has been reported for this contract yet."),
+    label(`delivery notices · ${contract.notices.length}`),
+    contract.notices.length
+      ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, tableHead(["session", { label: "notices", class: "num" }, { label: "stopped", class: "num" }]), noticeBody))
+      : empty("No notices", "No delivery notices have been filed for this contract."));
 }
 
 function sourceLink(dossier, signal) {

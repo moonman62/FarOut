@@ -24,14 +24,16 @@ if (!CHROME) {
 const ROUTES = [
   "opportunities", "signals", "signals?lens=insiders", "signals?lens=positioning", "actors", "watchlist", "alerts", "filings",
   "methodology", "api", "about", "issuer/VST", "issuer/WAL", "actor/fund-halcyon", "actor/pol-raman",
-  "actor/pol-unresolved", "ledger"
+  "actor/pol-unresolved", "ledger", "issuer/SIF27", "issuer/GCF27"
 ];
 const EXPECT = {
   "signals?lens=insiders": ["spouse owner", "committee fit", "non-fit", "late disclosure"],
   "signals?lens=positioning": ["source health", "FINRA consolidated short interest", "OCC options positioning", "published", "report session", "days to cover"],
   "issuer/VST": ["assertion", "committee fit", "transaction report", "published", "report session", "days to cover"],
   "actor/pol-raman": ["relationship mix", "Financial Services", "CA"],
-  "actor/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"]
+  "actor/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"],
+  "issuer/SIF27": ["first notice day", "registered cover", "unavailable", "delivery notices", "unmatched"],
+  "issuer/GCF27": ["first notice day", "No notices", "registered stock"]
 };
 const THEMES = ["day", "night"];
 const WIDTHS = [1440, 390];

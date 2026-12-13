@@ -3,10 +3,12 @@
 import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
   actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
-  latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer
+  latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer,
+  contractOpenInterest, noticeSeries, registeredSeries
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 import { coverText, ratioText } from "../public/ui.js";
+import { registeredCover } from "./physicals.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 
@@ -37,6 +39,29 @@ function enrich(signal, actorById, issuer, now, { version, peers }) {
       eligible: scored.eligible
     },
     actor_reliability: actor ? actor.alpha : null
+  };
+}
+
+/**
+ * The physical facts behind a contract. Series run oldest first so a table reads like a tape; the
+ * cover carries its own state because the reports do not supply paper interest.
+ */
+function contractFacts(db, issuer) {
+  const openInterest = contractOpenInterest(db, issuer.ticker);
+  const series = registeredSeries(db, issuer.ticker, { days: 30 });
+  const latest = series[0] ?? null;
+  const cover = latest ? registeredCover(latest.registered, openInterest) : { days: null, state: "unavailable" };
+  return {
+    root: issuer.contract_root,
+    month: issuer.contract_month,
+    first_notice_day: issuer.contract_first_notice_day ?? null,
+    registered: latest?.registered ?? null,
+    withdrawn: latest?.withdrawn ?? null,
+    open_interest: openInterest,
+    cover_days: cover.days,
+    cover_state: cover.state,
+    series: [...series].reverse(),
+    notices: [...noticeSeries(db, issuer.ticker, { days: 30 })].reverse()
   };
 }
 
@@ -90,8 +115,10 @@ export function buildDossier(db, ticker, now = new Date()) {
     lens_counts: {
       insiders: signals.filter((s) => s.lens === "insiders").length,
       disclosures: signals.filter((s) => s.lens === "disclosures").length,
-      positioning: signals.filter((s) => s.lens === "positioning").length
+      positioning: signals.filter((s) => s.lens === "positioning").length,
+      futures: signals.filter((s) => s.lens === "futures").length
     },
+    contract: issuer.subject_class === "contract" ? contractFacts(db, issuer) : null,
     median_lag_days: median(signals.map((s) => s.evidence.lag_days)),
     primary_sources: signals.filter((s) => s.provenance_quality >= 0.85).length,
     positioning: signals.filter((s) => s.lens === "positioning").map((s) => positioningEvidence(s)),
