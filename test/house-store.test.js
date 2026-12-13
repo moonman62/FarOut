@@ -1,6 +1,6 @@
-// The House store: rows become signals with the source contract copied on, an amendment supersedes
+﻿// The House store: rows become signals with the source contract copied on, an amendment supersedes
 // its original through a source-scoped chain, and a rerun stores nothing twice. The intake seam is
-// the public boundary under test — the store is never called directly in the job cases.
+// the public boundary under test â€” the store is never called directly in the job cases.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -59,7 +59,7 @@ function candidate(docId, over = {}) {
     doc_id: docId,
     year: YEAR,
     form: "P",
-    acceptedAt: `${over.filingDate ?? "2026-12-10"}T00:00:00.000Z`,
+    accepted_at: `${over.filingDate ?? "2026-12-10"}T00:00:00.000Z`,
     filing_date: over.filingDate ?? "2026-12-10",
     state_dst: over.state_dst ?? "AR02",
     member,
@@ -86,6 +86,11 @@ const ingest = (db, transport, item, over = {}) => intakeCandidate({
 
 const signals = (db, sourceId = SOURCE) =>
   db.prepare("SELECT * FROM signals WHERE source_id = ? ORDER BY id").all(sourceId);
+
+test("the House source keeps no SQL; repo owns every statement", () => {
+  const source = readFileSync(new URL("../src/sources/house-ptr.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /db\.prepare\(/);
+});
 
 /* --------------------------------------------------------------- the store */
 
@@ -460,4 +465,5 @@ test("run counts flow through the shared classifier: parsed, needs_ocr and rejec
     db.close();
   }
 });
+
 

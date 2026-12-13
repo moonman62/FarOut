@@ -1,4 +1,4 @@
-// The committed House fixture set: every parser state and every eligibility branch, all offline.
+﻿// The committed House fixture set: every parser state and every eligibility branch, all offline.
 // Each case owns its price bar, so fit, non-fit, late, identity and band behaviour are observable
 // through the intake seam without a network call or a hand-edited PDF.
 
@@ -46,7 +46,7 @@ function candidate(item) {
   return {
     source_id: SOURCE, external_id: item.docId, subject: `2026-${item.docId[0]}`,
     doc_id: item.docId, year: "2026", form: "P",
-    acceptedAt: `${item.filing_date}T22:00:00.000Z`, filing_date: item.filing_date,
+    accepted_at: `${item.filing_date}T22:00:00.000Z`, filing_date: item.filing_date,
     state_dst: item.filer.state_district, filer: item.filer
   };
 }
@@ -132,3 +132,4 @@ for (const item of CASES) {
     }
   });
 }
+

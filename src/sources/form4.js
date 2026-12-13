@@ -1,4 +1,4 @@
-// The SEC EDGAR Form 4 source. It is the first adapter behind the source contract: discovery is a
+﻿// The SEC EDGAR Form 4 source. It is the first adapter behind the source contract: discovery is a
 // bounded submissions poll plus the daily company-index safety net, the document is raw XML, and
 // the parser is the existing structural Form 4 validator. Nothing here is known to the jobs.
 
@@ -41,8 +41,8 @@ function candidate(member, row) {
     cik: member.cik,
     accession: row.accession,
     form: row.form,
-    acceptedAt: row.acceptedAt ?? null,
-    reportDate: row.reportDate ?? null
+    accepted_at: row.acceptedAt ?? null,
+    report_date: row.reportDate ?? null
   };
 }
 
@@ -167,7 +167,7 @@ export async function fetch(transport, candidate_) {
 export function parse(bytes, item, context = {}) {
   return parseForm4(bytes.toString("utf8"), {
     accession: item.external_id,
-    acceptanceAt: item.acceptedAt,
+    acceptanceAt: item.accepted_at,
     issuerCik: item.issuer?.cik,
     ticker: item.issuer?.ticker,
     rawPath: context.rawPath ?? null,
@@ -183,7 +183,7 @@ export function store(db, record) {
     cik: item.issuer?.cik,
     ticker: item.issuer?.ticker,
     formType: item.form,
-    filedAt: item.acceptedAt,
+    filedAt: item.accepted_at,
     fetchedAt: filing.fetchedAt,
     rawXml: record.bytes.toString("utf8"),
     rawPath: record.rawPath,
@@ -214,7 +214,7 @@ export function candidateFrom(context, row) {
     cik: context.issuer?.cik ?? null,
     accession: row.accession,
     form: row.form,
-    acceptedAt: row.acceptedAt ?? null
+    accepted_at: row.accepted_at ?? row.acceptedAt ?? null
   };
 }
 
@@ -229,3 +229,7 @@ export const form4Source = Object.freeze({
   actorKey,
   candidateFrom
 });
+
+
+
+

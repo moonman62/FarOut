@@ -4,7 +4,7 @@
 // this adapter already fetches the document bytes, so the nightly job is never half-wired.
 //
 // DocIDs are numeric and monotonic only inside a class prefix and a year, and they are the only
-// ordering signal the index offers — so the cursor is the last DocID seen, keyed to the year and
+// ordering signal the index offers â€” so the cursor is the last DocID seen, keyed to the year and
 // the DocID class as its subject. An empty, truncated or malformed index throws before any cursor
 // moves, keeping the night closed.
 
@@ -18,8 +18,9 @@ import { ensureFilerActor, matchMember } from "../identity.js";
 import { AIX2, HOUSE_BACKFILL_PAGE_SIZE, HOUSE_BAND_TIERS } from "../config.js";
 import { committeeFitFor, deriveStrength, timelinessOf } from "../scoring.js";
 import {
-  allMemberRows, clearUnpricedDay, houseAmendmentCandidates, inboxRow, ingestSignal, rawClose,
-  recordUnpricedDay, restoreAccession, setInboxTicker, supersedeAccession, upsertInboxRow, upsertIssuerStub
+  allMemberRows, clearUnpricedDay, houseAmendmentCandidates, inboxRow, ingestSignal, issuerSector,
+  memberCommitteeCodes, rawClose, recordUnpricedDay, restoreAccession, setInboxSupersededBy,
+  setInboxTicker, settleSignalClose, supersedeAccession, upsertInboxRow, upsertIssuerStub
 } from "../repo.js";
 import { readZipEntry } from "../zip.js";
 import { registerEligibilityRule, sourceFields } from "./contract.js";
@@ -31,7 +32,7 @@ export const descriptor = {
   id: "house-ptr",
   label: "House Clerk PTR",
   lens: "insiders",
-  // An official, signed filing — but self-reported, range-bounded and meaningless without identity.
+  // An official, signed filing â€” but self-reported, range-bounded and meaningless without identity.
   provenance_floor: 0.75,
   lag_kind: "disclosure",
   eligibility_rule: "committee_fit",
@@ -52,8 +53,8 @@ export const descriptor = {
 const yearOf = (now) => etDate(now).slice(0, 4);
 
 /** A candidate's identity starts at the DocID; a parsed row adds its index to the same prefix. */
-export function candidateKey(candidate, rowIndex) {
-  return `${candidate.external_id}|${rowIndex}`;
+export function candidateKey(candidate, row_index) {
+  return `${candidate.external_id}|${row_index}`;
 }
 
 function candidate(row, member, year) {
@@ -66,7 +67,7 @@ function candidate(row, member, year) {
     doc_id: row.docId,
     year,
     form: "P",
-    acceptedAt: row.filingDate ? `${row.filingDate}T00:00:00.000Z` : null,
+    accepted_at: row.filingDate ? `${row.filingDate}T00:00:00.000Z` : null,
     filing_date: row.filingDate,
     state_dst: row.stateDst,
     filer: {
@@ -218,10 +219,7 @@ export async function price(db, { parsed, prices, at }) {
     const close = rawClose(db, row.ticker, row.trade_date);
     if (close != null && close > 0) {
       // The bar also settles any older unpriced row on the same ticker/day, calibration included.
-      db.prepare(`UPDATE signals SET price_usd = ?, price_at_disclosure = ?, price_fallback = 1
-        WHERE ticker = ? AND COALESCE(informed_at, substr(observed_at, 1, 10)) = ?
-          AND (price_usd IS NULL OR price_usd <= 0)`)
-        .run(close, close, String(row.ticker).toUpperCase(), row.trade_date);
+      settleSignalClose(db, { ticker: row.ticker, d: row.trade_date, close });
       clearUnpricedDay(db, row.ticker, row.trade_date);
       continue;
     }
@@ -304,7 +302,7 @@ async function backfill({ db, transport, progressFor, window, now }) {
 
 /** The filing year, which a retried row no longer carries: the subject is `{year}-{class}`. */
 function documentYear(item) {
-  return item.year ?? /^\d{4}/.exec(String(item.subject ?? item.acceptedAt ?? ""))?.[0] ?? null;
+  return item.year ?? /^\d{4}/.exec(String(item.subject ?? item.accepted_at ?? ""))?.[0] ?? null;
 }
 
 export async function fetch(transport, item) {
@@ -327,11 +325,16 @@ export async function parse(bytes, item, context = {}) {
     const code = err?.code === "encrypted_pdf" ? "encrypted_pdf" : "malformed_pdf";
     return rejection(code, err?.message ?? "The PTR PDF could not be read.");
   }
-  return parsePtrPages(extracted.pages, { docId: String(item.external_id) });
+  const result = parsePtrPages(extracted.pages, { docId: String(item.external_id) });
+  // The source's one row-identity helper, rather than a second format string in the parser.
+  if (result.ok) {
+    for (const row of result.document.rows) row.external_id = candidateKey(item, row.row_index);
+  }
+  return result;
 }
 
 /**
- * The printed filer is the identity input, always re-resolved against the stored official list —
+ * The printed filer is the identity input, always re-resolved against the stored official list â€”
  * a candidate's `member` is only discovery's earlier guess. A retry keeps the index filer fields
  * so it can still resolve after the candidate loses its member.
  */
@@ -373,7 +376,7 @@ function applyAmendment(db, { item, document, rows, at, sourceId, actorId }) {
   // Only the head of each chain is re-pointed, so an older amendment keeps its own pointer and the
   // chain stays a single acyclic line ending at the newest document.
   const heads = candidates.filter((candidate) => !candidate.superseded_by);
-  const winner = [...heads, { accession: item.external_id, filed_at: item.acceptedAt ?? null }]
+  const winner = [...heads, { accession: item.external_id, filed_at: item.accepted_at ?? null }]
     .sort(order).at(-1);
 
   let original = null;
@@ -410,7 +413,7 @@ export function store(db, record) {
     cik: null,
     subject: item.subject ?? null,
     formType: item.form,
-    filedAt: item.acceptedAt ?? null,
+    filedAt: item.accepted_at ?? null,
     fetchedAt: at,
     rawPath: record.rawPath ?? null,
     rawSha256: record.rawSha256 ?? null,
@@ -461,11 +464,8 @@ export function store(db, record) {
     note,
     amendmentOf: sup?.original ?? null
   });
-  if (superseder) {
-    // This amendment arrived after a newer one and loses the chain.
-    db.prepare("UPDATE filings_inbox SET superseded_by = ? WHERE source_id = ? AND accession = ?")
-      .run(superseder, id, String(item.external_id));
-  }
+  // This amendment arrived after a newer one and loses the chain.
+  if (superseder) setInboxSupersededBy(db, String(item.external_id), superseder, id);
 
   const filedName = document.filer?.name ?? filer?.name ?? "A House filer";
   const kindOf = new Map([["bullish", "purchase"], ["bearish", "sale"], ["neutral", "acquisition"]]);
@@ -474,11 +474,8 @@ export function store(db, record) {
   // The live assignments of the member actor, joined to the issuer's sector at store time. Scoring
   // re-derives this from the live tables, so a committee change is picked up without a re-store.
   const committees = identity.status === "resolved" && identity.member
-    ? db.prepare("SELECT comcode FROM member_committees WHERE bioguide_id = ?")
-      .all(identity.member.bioguide_id).map((entry) => entry.comcode)
+    ? memberCommitteeCodes(db, identity.member.bioguide_id)
     : [];
-  const sectorOf = (ticker) =>
-    db.prepare("SELECT sector FROM issuers WHERE ticker = ?").get(ticker)?.sector ?? null;
 
   const rowKeys = [];
   const alertDays = new Map();
@@ -486,9 +483,9 @@ export function store(db, record) {
     const company = companyOf(row.asset) || row.ticker;
     const phrase = `${relationshipOf.get(row.relationship) ?? ""}${kindOf.get(row.direction) ?? "transaction"}`;
     const article = /^[aeiou]/i.test(phrase) ? "an" : "a";
-    const observedAt = item.acceptedAt ?? `${item.filing_date}T00:00:00.000Z`;
+    const observedAt = item.accepted_at ?? `${item.filing_date}T00:00:00.000Z`;
     upsertIssuerStub(db, { ticker: row.ticker, name: company, cik: `house-ptr:${row.ticker}` });
-    const fit = committeeFitFor({ status: identity.status, committees }, sectorOf(row.ticker)) ? 1 : 0;
+    const fit = committeeFitFor({ status: identity.status, committees }, issuerSector(db, row.ticker)) ? 1 : 0;
     const timing = timelinessOf({
       informed_at: row.trade_date,
       notification_date: row.notification_date,
@@ -595,4 +592,5 @@ export const houseSource = Object.freeze({
   actorKey,
   candidateKey
 });
+
 

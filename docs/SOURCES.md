@@ -126,6 +126,8 @@ at score time rather than silently failing open.
 - The descriptor's `document.kind` fixes the raw extension; `intake` owns the file name, its SHA-256
   and the store/deletion transaction.
 - Every candidate carries a stable `external_id`; the inbox is unique per `(source_id, external_id)`.
+- Candidate keys are snake_case (`external_id`, `subject`, `accepted_at`, `report_date`, …), as with
+  every JSON/DB key; `candidateKey()` derives the per-row key from the candidate id and row index.
 - A cursor is keyed `(source_id, subject)` by the caller. A subject need not be a CIK and may encode
   a source class, so one class cannot hide another.
 - An empty, truncated or malformed metadata read must fail discovery closed. A cursor never advances

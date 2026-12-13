@@ -117,7 +117,7 @@ function liveDb() {
 }
 
 const cursorAt = (db, docId, subject = `${YEAR}-${docId[0]}`) => advanceSourceCursor(db, SOURCE, subject, {
-  externalId: docId, acceptedAt: "2026-12-09T00:00:00.000Z", at: AT
+  externalId: docId, accepted_at: "2026-12-09T00:00:00.000Z", at: AT
 });
 
 const context = (db, transport, over = {}) => ({
@@ -199,7 +199,8 @@ test("a candidate carries the DocID-encoded external identity and the filer", as
     assert.equal(candidate.doc_id, "20036867");
     assert.deepEqual(candidate.filer, { last: "Pelosi", first: "Nancy", state: "CA", district: "11" });
     assert.equal(candidate.filing_date, "2026-12-10");
-    assert.equal(candidate.acceptedAt, "2026-12-10T00:00:00.000Z");
+    assert.equal(candidate.accepted_at, "2026-12-10T00:00:00.000Z");
+    assert.ok(!("acceptedAt" in candidate), "candidate keys are snake_case");
     assert.equal(candidate.form, "P");
     assert.equal(getSource(SOURCE).candidateKey(candidate, 3), "20036867|3", "row keys start at the DocID");
   } finally {
@@ -429,4 +430,5 @@ test("a stored rejected PTR retries to its own year and document URL", async () 
     db.close();
   }
 });
+
 

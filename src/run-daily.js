@@ -1,8 +1,8 @@
-// The nightly ingest job: cheap exit, bounded discovery, one store per accession, run record.
+﻿// The nightly ingest job: cheap exit, bounded discovery, one store per accession, run record.
 //
 // `runDaily(db, { transport, now })` is the one seam the job suite drives. It is single-flight,
 // exits before any transport call on a weekend or exchange holiday, advances a per-issuer cursor
-// only after a filing is stored or rejected, and never wraps the whole run in one transaction —
+// only after a filing is stored or rejected, and never wraps the whole run in one transaction â€”
 // the intake seam owns the store and its deletion, the caller advances the cursor after the outcome.
 
 import {
@@ -189,14 +189,14 @@ export async function runDaily(db, {
     if (entry.kind === "dry") {
       report.would_fetch.push({
         cik: candidate.issuer?.cik ?? null, ticker: candidate.issuer?.ticker ?? null,
-        accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.acceptedAt ?? null
+        accession: candidate.external_id, form: candidate.form ?? null, accepted_at: candidate.accepted_at ?? null
       });
     }
     // A skipped parsed candidate is fetched again only when discovery offers it (a rewound cursor
     // or the backfill), so a post-acceptance deletion is detectable; the row key keeps it idempotent.
     if (entry.advance && !dryRun && candidate.subject) {
       transaction(db, () => advanceSourceCursor(db, source.descriptor.id, candidate.subject, {
-        externalId: candidate.external_id, acceptedAt: candidate.acceptedAt ?? null, at
+        externalId: candidate.external_id, accepted_at: candidate.accepted_at ?? null, at
       }));
     }
     if (entry.kind === "error") {
@@ -396,3 +396,6 @@ export async function runDaily(db, {
     asOf: Boolean(report.ledger && report.ledger.priced > 0)
   });
 }
+
+
+

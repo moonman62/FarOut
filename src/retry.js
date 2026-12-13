@@ -1,4 +1,4 @@
-// Re-open one rejected filing and refetch it through the intake seam.
+﻿// Re-open one rejected filing and refetch it through the intake seam.
 //
 // The retry is the third caller of `intakeAccession`: it reopens the inbox row, rewinds nothing
 // itself beyond `retryRejectedFiling`, and lets intake own the fetch, the raw document and the
@@ -79,22 +79,25 @@ export async function retryFiling(db, accession, {
   };
   // The source adapts its own row shape; the generic candidate is CIK-free and subject-keyed.
   const candidate = source.candidateFrom
-    ? source.candidateFrom(context, { accession: row.accession, form: row.form_type, acceptedAt: row.filed_at })
+    ? source.candidateFrom(context, { accession: row.accession, form: row.form_type, accepted_at: row.filed_at })
     : {
       source_id: sourceIdOfRow,
       external_id: row.accession,
       subject: subject ?? null,
       form: row.form_type,
-      acceptedAt: row.filed_at
+      accepted_at: row.filed_at
     };
   const result = await intakeAccession(context, candidate);
 
   if (classifyOutcome(result).advance && subject) {
     // The inbox stores a filing date; the cursor compares instants, so stamp the day's start.
-    const acceptedAt = row.filed_at ? `${String(row.filed_at).slice(0, 10)}T00:00:00.000Z` : at;
+    const accepted_at = row.filed_at ? `${String(row.filed_at).slice(0, 10)}T00:00:00.000Z` : at;
     transaction(db, () => advanceSourceCursor(db, sourceIdOfRow, subject, {
-      externalId: row.accession, acceptedAt, at
+      externalId: row.accession, accepted_at, at
     }));
   }
   return { ...result, reopened: row };
 }
+
+
+

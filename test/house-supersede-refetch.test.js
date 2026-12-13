@@ -1,4 +1,4 @@
-import { test } from "node:test";
+﻿import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openDb } from "../src/db.js";
@@ -16,7 +16,7 @@ const PDF = {
 function candidate(docId) {
   return {
     source_id: SOURCE, external_id: docId, subject: `${YEAR}-${docId[0]}`, doc_id: docId, year: YEAR,
-    form: "P", acceptedAt: "2026-01-07T00:00:00.000Z", filing_date: "2026-01-07", state_dst: "NC07"
+    form: "P", accepted_at: "2026-01-07T00:00:00.000Z", filing_date: "2026-01-07", state_dst: "NC07"
   };
 }
 
@@ -65,3 +65,4 @@ test("refetching a superseded original does not un-supersede it", async () => {
     db.close();
   }
 });
+

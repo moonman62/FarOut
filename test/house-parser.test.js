@@ -34,7 +34,7 @@ function candidate(docId, over = {}) {
     doc_id: docId,
     year: "2026",
     form: "P",
-    acceptedAt: "2026-12-10T00:00:00.000Z",
+    accepted_at: "2026-12-10T00:00:00.000Z",
     filing_date: "2026-12-10",
     state_dst: "AR02",
     member: { bioguide_id: "H001072", name: "James French Hill", state: "AR", district: "02" },
@@ -243,4 +243,5 @@ test("a quoted nickname does not displace the surname", async () => {
   assert.equal(result.document.filer.first, 'Charles J. "Chuck"');
   assert.equal(result.document.filer.suffix, null);
 });
+
 
