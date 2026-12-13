@@ -10,8 +10,14 @@
 
 import { etDate } from "../market-calendar.js";
 import { houseDocumentUrl, memberKey, parseHouseIndex } from "../house.js";
+import { parsePtrPages } from "../house-ptr.js";
+import { extractPdfText } from "../document-text.js";
 import { ensureMembers } from "../members.js";
-import { upsertInboxRow } from "../repo.js";
+import { AIX2 } from "../config.js";
+import {
+  houseAmendmentCandidates, ingestSignal, memberRows, restoreAccession, setInboxTicker,
+  supersedeAccession, upsertActor, upsertInboxRow, upsertIssuerStub
+} from "../repo.js";
 import { readZipEntry } from "../zip.js";
 import { registerEligibilityRule } from "./contract.js";
 
@@ -122,41 +128,209 @@ export async function fetch(transport, item) {
   return transport.fetchDocument(documentYear(item), item.doc_id ?? item.external_id);
 }
 
+const rejection = (code, message) => ({ ok: false, rejection: { code, message } });
+
 /**
- * The parser lands in the next ticket. Until then a fetched document is an honest, retryable
- * rejection carrying its reason, never a silent empty report; the raw PDF is already retained.
+ * Extract the PDF through the document-text seam, then parse its rows. The seam is injectable so a
+ * test can drive the parser with recorded items without the extractor; deployed, the real legacy
+ * pdfjs extractor is used with the empty password the Clerk's electronic forms need.
  */
-export function parse(bytes) {
-  if (!bytes?.length) {
-    return { ok: false, rejection: { code: "empty_document", message: "The PTR PDF response was empty." } };
+export async function parse(bytes, item, context = {}) {
+  if (!bytes?.length) return rejection("empty_document", "The PTR PDF response was empty.");
+  let extracted;
+  try {
+    extracted = await (context.extractText ?? extractPdfText)(bytes, { password: "" });
+  } catch (err) {
+    const code = err?.code === "encrypted_pdf" ? "encrypted_pdf" : "malformed_pdf";
+    return rejection(code, err?.message ?? "The PTR PDF could not be read.");
   }
-  return {
-    ok: false,
-    rejection: {
-      code: "parse_pending",
-      message: "The House PTR parser lands in ticket 04; the raw PDF is retained for it."
-    }
-  };
+  return parsePtrPages(extracted.pages, { docId: String(item.external_id) });
 }
 
+// The later identity ticket queues an unmatched filer; here the index member wins, and a retry
+// (which loses the candidate member) is resolved exactly against the stored member list.
+function resolveMember(db, item, document) {
+  if (item.member) return item.member;
+  const filer = document.filer;
+  if (!filer?.last || !filer.state_district) return null;
+  const wanted = memberKey({ lastName: filer.last, firstName: filer.first, stateDistrict: filer.state_district });
+  return memberRows(db).find((member) => memberKey({
+    lastName: member.last_name, firstName: member.first_name, stateDistrict: member.state_district
+  }) === wanted) ?? null;
+}
+
+function companyOf(asset) {
+  return asset.replace(/\([^)]*\)/g, "").replace(/\[[A-Z]{1,2}\]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Supersede the original a FILINGS `Amended` row restates. House PDFs carry no original Filing ID,
+ * so candidates are the same filer's earlier rows with the same asset, trade date and direction; the
+ * newest document wins and every older one in the chain points at it. The chain is source-scoped.
+ */
+function applyAmendment(db, { item, document, rows, at, sourceId, actorId }) {
+  const candidates = houseAmendmentCandidates(db, {
+    sourceId,
+    actorId,
+    rows,
+    excludeAccession: item.external_id
+  });
+  if (!candidates.length) return null;
+
+  const order = (left, right) => (Date.parse(left.filed_at ?? "") || 0) - (Date.parse(right.filed_at ?? "") || 0)
+    || left.accession.localeCompare(right.accession);
+  // Only the head of each chain is re-pointed, so an older amendment keeps its own pointer and the
+  // chain stays a single acyclic line ending at the newest document.
+  const heads = candidates.filter((candidate) => !candidate.superseded_by);
+  const winner = [...heads, { accession: item.external_id, filed_at: item.acceptedAt ?? null }]
+    .sort(order).at(-1);
+
+  let original = null;
+  for (const candidate of candidates) original ??= candidate.accession;
+  for (const head of heads) {
+    if (head.accession === winner.accession) {
+      restoreAccession(db, head.accession, sourceId);
+      continue;
+    }
+    supersedeAccession(db, {
+      accession: head.accession,
+      supersededBy: winner.accession,
+      note: `Superseded by PTR/A ${winner.accession} (${document.rows.length} restated row(s)).`,
+      at,
+      sourceId
+    });
+  }
+  return { original, superseder: winner.accession === item.external_id ? null : winner.accession };
+}
+
+/**
+ * Store one parsed PTR: its inbox row, then one signal per transaction row. The amendment chain is
+ * applied before rows land so an amendment replaces rather than adds. Rejected and needs_ocr
+ * documents keep their inbox evidence and no rows.
+ */
 export function store(db, record) {
   const item = record.candidate;
-  const { id, provenance_floor } = record.source;
-  const rejection = record.parsed?.rejection ?? { code: "parse_pending", message: "The House PTR parser lands in ticket 04." };
-  upsertInboxRow(db, {
+  const { id, provenance_floor, lens } = record.source;
+  const at = record.fetchedAt;
+  const parsed = record.parsed;
+
+  const base = {
     accession: item.external_id,
     cik: null,
-    subject: item.subject,
+    subject: item.subject ?? null,
     formType: item.form,
-    filedAt: item.acceptedAt,
-    fetchedAt: record.fetchedAt,
-    rawPath: record.rawPath,
-    rawSha256: record.rawSha256,
-    sourceUrl: record.sourceUrl,
+    filedAt: item.acceptedAt ?? null,
+    fetchedAt: at,
+    rawPath: record.rawPath ?? null,
+    rawSha256: record.rawSha256 ?? null,
+    sourceUrl: record.sourceUrl ?? documentUrl(item),
     sourceId: id,
     provenanceFloor: provenance_floor
-  }, "rejected", { rejectReason: `${rejection.code}: ${rejection.message}` });
-  return { state: "rejected", rejection, row_keys: [] };
+  };
+
+  if (!parsed?.ok) {
+    const state = parsed?.needsOcr ? "needs_ocr" : "rejected";
+    const why = parsed?.rejection ?? { code: "malformed_pdf", message: "The PTR PDF could not be parsed." };
+    upsertInboxRow(db, base, state, { rejectReason: `${why.code}: ${why.message}` });
+    return { state, rejection: why, row_keys: [] };
+  }
+
+  const document = parsed.document;
+  const member = resolveMember(db, item, document);
+  const actorId = member ? actorKey(member) : null;
+  if (actorId) {
+    upsertActor(db, {
+      id: actorId, name: member.name, role: "Representative", org: "House", kind: "politician"
+    });
+  }
+
+  // Only rows whose asset resolves to a ticker can enter the issuer index; the rest stay in the
+  // raw text and the inbox note.
+  const rows = document.rows.filter((row) => {
+    if (row.ticker) return true;
+    parsed.document.warnings.push({
+      code: "row_without_ticker",
+      message: `Row ${row.row_index} (${row.asset}) has no ticker and was not indexed.`
+    });
+    return false;
+  });
+
+  const sup = document.amended
+    ? applyAmendment(db, { item, document, rows, at, sourceId: id, actorId })
+    : null;
+  const superseder = sup?.superseder ?? null;
+  const inboxState = superseder ? "superseded" : "parsed";
+  const note = parsed.document.warnings.map((warning) => warning.message).join(" ") || null;
+
+  upsertInboxRow(db, base, inboxState, {
+    rejectReason: null,
+    note,
+    amendmentOf: sup?.original ?? null
+  });
+  if (superseder) {
+    // This amendment arrived after a newer one and loses the chain.
+    db.prepare("UPDATE filings_inbox SET superseded_by = ? WHERE source_id = ? AND accession = ?")
+      .run(superseder, id, String(item.external_id));
+  }
+
+  const filedName = document.filer?.name ?? member?.name ?? "A House filer";
+  const kindOf = new Map([["bullish", "purchase"], ["bearish", "sale"], ["neutral", "acquisition"]]);
+  const relationshipOf = new Map([["self", ""], ["spouse", "spouse "], ["dependent", "dependent-child "], ["joint", "joint "]]);
+
+  const rowKeys = [];
+  for (const row of rows) {
+    const company = companyOf(row.asset) || row.ticker;
+    const phrase = `${relationshipOf.get(row.relationship) ?? ""}${kindOf.get(row.direction) ?? "transaction"}`;
+    const article = /^[aeiou]/i.test(phrase) ? "an" : "a";
+    const signal = {
+      external_id: row.external_id,
+      row_key: row.external_id,
+      ticker: row.ticker,
+      actor_id: actorId,
+      lens,
+      kind: row.kind,
+      direction: row.direction,
+      title: `${filedName} reports ${article} ${phrase} of ${company}`,
+      detail: `${row.amount_text || "amount not printed"}; ${row.relationship} owner; traded ${row.trade_date}; filed ${item.filing_date ?? "unknown"}; FILINGS ${document.filings || "unread"}.`,
+      strength: 1, // Ticket 06 replaces this with the band-midpoint score.
+      informed_at: row.trade_date,
+      observed_at: item.acceptedAt ?? `${item.filing_date}T00:00:00.000Z`,
+      source_kind: "house_stock_act",
+      source_ref: `${document.amended ? "PTR/A" : "PTR"} ${item.external_id}`,
+      source_url: base.sourceUrl,
+      source_id: id,
+      provenance_floor,
+      reliability_discount: record.source.reliability_discount,
+      eligibility_rule: record.source.eligibility_rule,
+      expected_move: record.source.expected_move,
+      lag_kind: record.source.lag_kind,
+      excerpt: row.raw_text.slice(0, 400),
+      provenance_quality: provenance_floor,
+      crowding: AIX2.crowdingBase,
+      price_at_disclosure: 0,
+      superseded_by: superseder,
+      withdrawn_at: null,
+      accession: String(item.external_id),
+      row_index: row.row_index,
+      asset: row.asset,
+      relationship: row.relationship,
+      committee_fit: 0, // Ticket 06 derives fit from committees.
+      amount_low: row.amount_low,
+      amount_high: row.amount_high,
+      document_type: document.amended ? "PTR/A" : "PTR",
+      plan_flag: 0,
+      raw_path: record.rawPath ?? null,
+      calibration: record.calibration ? 1 : 0,
+      calibration_run: record.calibrationRun ?? null,
+      ingest_run_id: record.ingestRunId ?? null
+    };
+    upsertIssuerStub(db, { ticker: row.ticker, name: company, cik: `house-ptr:${row.ticker}` });
+    ingestSignal(db, signal);
+    rowKeys.push(row.external_id);
+  }
+
+  setInboxTicker(db, String(item.external_id), rows[0]?.ticker ?? null, id);
+  return { state: inboxState, rejection: null, row_keys: rowKeys, amendment_of: sup?.original ?? null };
 }
 
 export function documentUrl(item) {
@@ -178,3 +352,4 @@ export const houseSource = Object.freeze({
   actorKey,
   candidateKey
 });
+

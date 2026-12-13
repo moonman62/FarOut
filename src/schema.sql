@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS signals (
   accession TEXT,
   "table" TEXT,
   row_index INTEGER,
+  -- House PTR row evidence: the printed asset, owner relationship, reported band and the committee
+  -- placeholder until the congressional scorer lands.
+  asset TEXT,
+  relationship TEXT,
+  committee_fit INTEGER NOT NULL DEFAULT 0 CHECK (committee_fit IN (0,1)),
+  amount_low REAL,
+  amount_high REAL,
   document_type TEXT,
   plan_flag INTEGER NOT NULL DEFAULT 0,
   timeliness TEXT,

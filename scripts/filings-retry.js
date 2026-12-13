@@ -36,9 +36,10 @@ try {
   }
 
   if (!transports) {
-    const { retryRejectedFiling } = await import("../src/repo.js");
+    const { inboxRow, retryRejectedFiling } = await import("../src/repo.js");
+    const known = inboxRow(db, accession);
     const reopened = retryRejectedFiling(db, accession, {
-      at, note: `Reopened for retry at ${at} after an operator fix.`
+      at, sourceId: known?.source_id ?? null, note: `Reopened for retry at ${at} after an operator fix.`
     });
     if (!reopened) {
       console.error(`Accession ${accession} is not rejected or unknown.`);

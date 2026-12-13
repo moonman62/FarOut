@@ -484,16 +484,20 @@ export function ingestSignal(db, signal) {
       informed_at, observed_at, source_kind, source_ref, source_url, source_id, provenance_floor,
       reliability_discount, eligibility_rule, expected_move, lag_kind, excerpt, provenance_quality,
       crowding, price_at_disclosure, cluster_key, source, as_of, superseded_by, withdrawn_at, row_key,
-      co_owner_json, accession, "table", row_index, document_type, plan_flag, timeliness, raw_path,
+      co_owner_json, accession, "table", row_index, asset, relationship, committee_fit, amount_low,
+      amount_high, document_type, plan_flag, timeliness, raw_path,
       shares, price_usd, value_usd, price_fallback, calibration, calibration_run, actor_role,
       ingest_run_id, raw_pruned_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(source_id, external_id) DO UPDATE SET
       title = excluded.title, detail = excluded.detail, strength = excluded.strength,
       crowding = excluded.crowding, price_at_disclosure = excluded.price_at_disclosure,
       shares = excluded.shares, price_usd = excluded.price_usd,
       value_usd = excluded.value_usd, price_fallback = excluded.price_fallback,
       superseded_by = excluded.superseded_by, withdrawn_at = excluded.withdrawn_at,
+      row_index = excluded.row_index, asset = excluded.asset,
+      relationship = excluded.relationship, committee_fit = excluded.committee_fit,
+      amount_low = excluded.amount_low, amount_high = excluded.amount_high,
       raw_path = COALESCE(excluded.raw_path, signals.raw_path),
       raw_pruned_at = CASE WHEN excluded.raw_path IS NOT NULL THEN NULL ELSE signals.raw_pruned_at END,
       ingest_run_id = COALESCE(excluded.ingest_run_id, signals.ingest_run_id),
@@ -517,7 +521,9 @@ export function ingestSignal(db, signal) {
       signal.source ?? "live", signal.as_of ?? null, signal.superseded_by ?? null,
       signal.withdrawn_at ?? null, signal.row_key ?? null,
       signal.co_owner_json ?? "[]", signal.accession ?? null, signal.table ?? null,
-      signal.row_index ?? null, signal.document_type ?? null, signal.plan_flag ? 1 : 0,
+      signal.row_index ?? null, signal.asset ?? null, signal.relationship ?? null,
+      signal.committee_fit ? 1 : 0, signal.amount_low ?? null, signal.amount_high ?? null,
+      signal.document_type ?? null, signal.plan_flag ? 1 : 0,
       signal.timeliness ?? null, signal.raw_path ?? null, signal.shares ?? null,
       signal.price_usd ?? null, signal.value_usd ?? null, signal.price_fallback ? 1 : 0,
       signal.calibration ? 1 : 0, signal.calibration_run ?? null, signal.actor_role ?? null,
@@ -545,12 +551,12 @@ export function upsertIssuerStub(db, { ticker, name, cik }) {
     .run(ticker, name || ticker, cik, cik);
 }
 
-export function upsertActor(db, { id, name, role, org }) {
+export function upsertActor(db, { id, name, role, org, kind = "insider" }) {
   db.prepare(`
     INSERT INTO actors(id, name, kind, role, org, alpha, hit_rate, sample_size, bio)
-    VALUES(?, ?, 'insider', ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live Form 4.')
+    VALUES(?, ?, ?, ?, ?, 0.5, 0.5, 0, 'Reporting owner from a live filing.')
     ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, org = excluded.org`)
-    .run(id, name, role, org ?? null);
+    .run(id, name, kind, role, org ?? null);
 }
 
 export function upsertActorRole(db, { actorCik, issuerCik, role, at }) {
@@ -733,6 +739,23 @@ export function amendmentCandidates(db, { cik, periodOfReport, originalSubmissio
     ORDER BY f.filed_at, f.accession`).all(String(cik), excludeAccession, periodOfReport, date, date);
 }
 
+/**
+ * Prior House accessions whose rows are restated by an incoming amendment. House PDFs carry no
+ * original Filing ID, so the match is the filer plus an overlapping (asset, trade date, direction)
+ * row; a superseded accession stays a candidate so a second amendment extends the chain.
+ */
+export function houseAmendmentCandidates(db, { sourceId, actorId, rows, excludeAccession }) {
+  if (!sourceId || !actorId || !rows?.length) return [];
+  const tuples = rows.map(() => "(s.asset = ? AND s.informed_at = ? AND s.direction = ?)").join(" OR ");
+  const params = rows.flatMap((row) => [row.asset, row.trade_date, row.direction]);
+  return db.prepare(`
+    SELECT DISTINCT f.accession, f.filed_at, f.superseded_by FROM signals s
+    JOIN filings_inbox f ON f.source_id = s.source_id AND f.accession = s.accession
+    WHERE s.source_id = ? AND s.actor_id = ? AND f.accession <> ?
+      AND f.state IN ('parsed','superseded') AND (${tuples})
+    ORDER BY f.filed_at, f.accession`).all(sourceId, actorId, excludeAccession, ...params);
+}
+
 /** The reporting-owner CIK set recorded on an accession's rows; the lead actor ids are padded. */
 export function accessionOwnerCiks(db, accession) {
   const owners = new Set();
@@ -753,8 +776,10 @@ export function accessionRowContent(db, accession) {
  * superseder. A document that was deleted stays `deleted`; only a `superseded` state is restored.
  */
 export function restoreAccession(db, accession, sourceId = null) {
-  db.prepare("UPDATE signals SET superseded_by = NULL WHERE accession = ? AND superseded_by IS NOT NULL")
-    .run(accession);
+  const signalWhere = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const signalParams = sourceId ? [sourceId, accession] : [accession];
+  db.prepare(`UPDATE signals SET superseded_by = NULL
+    WHERE ${signalWhere} AND superseded_by IS NOT NULL`).run(...signalParams);
   const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
   const params = sourceId ? [sourceId, accession] : [accession];
   db.prepare(`UPDATE filings_inbox SET superseded_by = NULL,
@@ -770,10 +795,11 @@ export function setInboxSupersededBy(db, accession, supersededBy, sourceId = nul
 }
 
 export function supersedeAccession(db, { accession, supersededBy, note, at, sourceId = null }) {
+  const signalWhere = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const signalParams = sourceId ? [supersededBy, sourceId, accession, supersededBy] : [supersededBy, accession, supersededBy];
   const changed = db.prepare(`
     UPDATE signals SET superseded_by = ?, withdrawn_at = NULL
-    WHERE accession = ? AND COALESCE(superseded_by, '') <> ?`)
-    .run(supersededBy, accession, supersededBy).changes;
+    WHERE ${signalWhere} AND COALESCE(superseded_by, '') <> ?`).run(...signalParams).changes;
   const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
   const params = sourceId ? [supersededBy, note ?? null, sourceId, accession] : [supersededBy, note ?? null, accession];
   db.prepare(`
@@ -785,9 +811,11 @@ export function supersedeAccession(db, { accession, supersededBy, note, at, sour
 
 /** A tolerated post-acceptance deletion: the accession stays visible, its rows leave the index. */
 export function markAccessionDeleted(db, { accession, note, at, sourceId = null }) {
+  const signalWhere = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
+  const signalParams = sourceId ? [at, sourceId, accession] : [at, accession];
   const withdrawn = db.prepare(`
     UPDATE signals SET withdrawn_at = ?
-    WHERE accession = ? AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(at, accession).changes;
+    WHERE ${signalWhere} AND superseded_by IS NULL AND withdrawn_at IS NULL`).run(...signalParams).changes;
   const where = sourceId ? "source_id = ? AND accession = ?" : "accession = ?";
   const params = sourceId ? [note, at, sourceId, accession] : [note, at, accession];
   db.prepare(`
@@ -1605,4 +1633,5 @@ export function ledgerCohortRows(db, { state = "all", horizon = null, limit = 10
   return db.prepare(`SELECT c.* FROM cohorts c
     ${where} ORDER BY c.observed_at DESC, c.horizon_days, c.id LIMIT ?`).all(...params, clamp(limit, 1, 200));
 }
+
 

@@ -311,7 +311,7 @@ test("a nightly run fetches and stores a House document with no CIK, then advanc
     assert.equal(inbox.subject, "2026-2");
     assert.equal(inbox.source_id, SOURCE);
     assert.equal(inbox.state, "rejected");
-    assert.match(inbox.reject_reason, /parse_pending/);
+    assert.match(inbox.reject_reason, /malformed_pdf/);
     assert.equal(inbox.document_url, `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/${YEAR}/20036867.pdf`);
     assert.equal(sourceCursor(db, SOURCE, "2026-2").last_accession, "20036867");
   } finally {
@@ -343,7 +343,7 @@ test("a dry run reports candidate counts and fetches no PDF", async () => {
   }
 });
 
-test("a stored parse_pending PTR retries to its own year and document URL", async () => {
+test("a stored rejected PTR retries to its own year and document URL", async () => {
   const db = liveDb();
   const transport = fakeHouse({
     zip: indexZip([row({ last: "Pelosi", first: "Nancy", stateDst: "CA11", docId: "20036867" })])
@@ -367,9 +367,10 @@ test("a stored parse_pending PTR retries to its own year and document URL", asyn
     assert.deepEqual(calls, [[YEAR, "20036867"]], "the retry recovers the year from the cursor subject");
     const inbox = db.prepare("SELECT * FROM filings_inbox").get();
     assert.equal(inbox.state, "rejected");
-    assert.match(inbox.reject_reason, /parse_pending/);
+    assert.match(inbox.reject_reason, /malformed_pdf/);
     assert.equal(inbox.document_url, `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/${YEAR}/20036867.pdf`);
   } finally {
     db.close();
   }
 });
+
