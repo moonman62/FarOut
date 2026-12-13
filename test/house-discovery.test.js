@@ -10,6 +10,7 @@ import { crc32, deflateRawSync } from "node:zlib";
 import { openDb } from "../src/db.js";
 import { runDaily } from "../src/run-daily.js";
 import { advanceSourceCursor, sourceCursor } from "../src/repo.js";
+import { retryFiling } from "../src/retry.js";
 import { getSource, listSources } from "../src/sources/index.js";
 import { isEligible, eligibilityRuleNames } from "../src/sources/contract.js";
 
@@ -337,6 +338,37 @@ test("a dry run reports candidate counts and fetches no PDF", async () => {
     assert.deepEqual(transport.calls.documents, [], "a dry run makes no document request");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM filings_inbox").get().n, 0);
     assert.equal(sourceCursor(db, SOURCE, "2026-2"), null, "a dry run advances no cursor");
+  } finally {
+    db.close();
+  }
+});
+
+test("a stored parse_pending PTR retries to its own year and document URL", async () => {
+  const db = liveDb();
+  const transport = fakeHouse({
+    zip: indexZip([row({ last: "Pelosi", first: "Nancy", stateDst: "CA11", docId: "20036867" })])
+  });
+  try {
+    const report = await runDaily(db, {
+      transport: {}, transports: { [SOURCE]: transport }, sources: [getSource(SOURCE)],
+      now: OPEN, rawDir: null, trigger: "manual"
+    });
+    assert.equal(report.status, "ok", JSON.stringify(report.errors));
+
+    const calls = [];
+    const retryTransport = {
+      async fetchDocument(year, docId) {
+        calls.push([year, docId]);
+        return { bytes: Buffer.from("%PDF-1.4"), name: `${docId}.pdf`, url: null };
+      }
+    };
+    const result = await retryFiling(db, "20036867", { transports: { [SOURCE]: retryTransport }, at: AT, rawDir: null });
+    assert.equal(result.outcome, "rejected");
+    assert.deepEqual(calls, [[YEAR, "20036867"]], "the retry recovers the year from the cursor subject");
+    const inbox = db.prepare("SELECT * FROM filings_inbox").get();
+    assert.equal(inbox.state, "rejected");
+    assert.match(inbox.reject_reason, /parse_pending/);
+    assert.equal(inbox.document_url, `https://disclosures-clerk.house.gov/public_disc/ptr-pdfs/${YEAR}/20036867.pdf`);
   } finally {
     db.close();
   }

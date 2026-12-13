@@ -113,8 +113,13 @@ export async function discover(context) {
   return context.mode === "backfill" ? emptyPlan() : nightly(context);
 }
 
+/** The filing year, which a retried row no longer carries: the subject is `{year}-{class}`. */
+function documentYear(item) {
+  return item.year ?? /^\d{4}/.exec(String(item.subject ?? item.acceptedAt ?? ""))?.[0] ?? null;
+}
+
 export async function fetch(transport, item) {
-  return transport.fetchDocument(item.year, item.doc_id ?? item.external_id);
+  return transport.fetchDocument(documentYear(item), item.doc_id ?? item.external_id);
 }
 
 /**
@@ -155,7 +160,7 @@ export function store(db, record) {
 }
 
 export function documentUrl(item) {
-  return houseDocumentUrl(item.year, item.doc_id ?? item.external_id);
+  return houseDocumentUrl(documentYear(item), item.doc_id ?? item.external_id);
 }
 
 export function actorKey(actor) {
