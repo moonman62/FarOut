@@ -6,7 +6,7 @@ Terms are normative. Code must use these names.
 |---|---|
 | **Asymmetry** | A state where one party plausibly knows more than the market, or acted on information before it became consensus. |
 | **AIX (Asymmetry Index)** | 0–100 issuer-level score of unexploited informed activity. Formula in `docs/SCORING.md`. Not a price forecast. |
-| **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer and optionally an actor. Live: one non-derivative Form 4 transaction, one reported congressional trade row, or one threshold structural print. |
+| **Signal** | One sourced observation of informed activity or disclosure change, tied to an issuer or a **contract subject**, and optionally an actor. Live: one non-derivative Form 4 transaction, one reported congressional trade row, one threshold structural print, or one threshold physical print. |
 | **Options observation** | One OCC report for a symbol and session: call and put volume, per-series open interest and the session's spot when a cached bar exists. Stored before any signal classification. |
 | **Float proxy** | The SEC cover-page share count (`dei:EntityCommonStockSharesOutstanding`), cached with a fetched date and refreshed after 30 days. A stand-in for free float, not a true float: unknown stays named, never zero. |
 | **Cover state** | How a positioning row's days-to-cover reads: `reported`, `sentinel` (the 999.99 no-ADV print), `no_adv` (zero average volume) or `unavailable` (OCC has no column). Stored beside `days_to_cover`, never inferred from the number alone. |
@@ -22,7 +22,14 @@ Terms are normative. Code must use these names.
 | **Joint filing** | One accession naming up to ten reporting owners; one shared event, lead owner on the signal, all owners retained. |
 | **Row key** | The source-scoped row identity: `(source_id, accession, table, row_index)` for EDGAR, `(source_id, external_id)` for a House row. Never the accession alone. |
 | **As-of** | The timestamp at which a payload's prices and scores were true. Shown on every live response. |
-| **Lens** | Signal family: `insiders`, `disclosures`, `positioning`. |
+| **Lens** | Signal family: `insiders`, `disclosures`, `positioning`, `futures`. |
+| **Contract subject** | A futures contract named by exchange root and delivery month, `GC Z26`; what a futures signal hangs off instead of an issuer. Never a ticker. _Avoid_: future ticker, symbol. |
+| **Registered stock** | Deliverable tonnage or lots under warrant at one exchange on one date — the physical supply behind a contract. |
+| **Paper interest** | Open contracts stacked against that supply. Registered stock is read as a ratio to it, never as a bare count. _Avoid_: OI, volume. |
+| **Registered cover** | Registered stock divided by paper interest, in days of what would settle. Small cover means the paper outruns the metal. |
+| **Delivery notice** | A filed intent to deliver against one lot, and the **stop** that accepts it. Mechanism, not a trade. |
+| **Stop** | The receiving side of a notice. Notices that stay unmatched are shorts still hunting metal. |
+| **First notice day** | The first date a notice may be filed. Physical signs before it are anticipatory; from it, realised. |
 | **Direction** | `bullish`, `bearish` or `neutral` reading of a signal. |
 | **Strength** | 1–5 materiality of a signal before reliability weighting. |
 | **Provenance quality** | 0–1 trust in the source artifact class (primary filing > exchange feed > aggregator > social). |
