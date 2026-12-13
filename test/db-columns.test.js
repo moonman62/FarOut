@@ -62,6 +62,8 @@ test("an older database gains the amendment and withdrawal columns on open", () 
       first.exec(`ALTER TABLE actors DROP COLUMN ${column}`);
     }
     first.exec("ALTER TABLE members DROP COLUMN committees");
+    // Ticket 10: the float-proxy fetch date.
+    first.exec("ALTER TABLE issuers DROP COLUMN float_fetched_at");
     first.close();
 
     const db = openDb(path, { mode: "live" });
@@ -71,6 +73,7 @@ test("an older database gains the amendment and withdrawal columns on open", () 
       const alertColumns = new Set(db.prepare("PRAGMA table_info(alerts)").all().map((row) => row.name));
       const actorColumns = new Set(db.prepare("PRAGMA table_info(actors)").all().map((row) => row.name));
       const memberColumns = new Set(db.prepare("PRAGMA table_info(members)").all().map((row) => row.name));
+      const issuerColumns = new Set(db.prepare("PRAGMA table_info(issuers)").all().map((row) => row.name));
       assert.ok(signalColumns.has("withdrawn_at"));
       for (const column of ["calibration", "calibration_run", "actor_role"]) {
         assert.ok(signalColumns.has(column), `${column} is added back`);
@@ -92,6 +95,7 @@ test("an older database gains the amendment and withdrawal columns on open", () 
         assert.ok(actorColumns.has(column), `${column} is added back`);
       }
       assert.ok(memberColumns.has("committees"), "committees are added back");
+      assert.ok(issuerColumns.has("float_fetched_at"), "the float-proxy date is added back");
       assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'identity_queue'").get());
       assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'identity_aliases'").get());
       assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'member_committees'").get());

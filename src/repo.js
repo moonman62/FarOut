@@ -5,7 +5,8 @@ import { clamp, entryPrice, isPriced } from "./scoring.js";
 
 const mapIssuer = (r) => ({
   ticker: r.ticker, name: r.name, sector: r.sector, industry: r.industry, cik: r.cik,
-  market_cap: r.market_cap, float_shares: r.float_shares, avg_volume: r.avg_volume,
+  market_cap: r.market_cap, float_shares: r.float_shares, float_fetched_at: r.float_fetched_at ?? null,
+  avg_volume: r.avg_volume,
   price: r.price, price_5d_ago: r.price_5d_ago, description: r.description,
   tags: JSON.parse(r.tag_json || "[]"), analyst_coverage: r.analyst_coverage, social_heat: r.social_heat
 });
@@ -640,22 +641,30 @@ export function ingestSignal(db, signal) {
 /**
  * A discovered issuer stub that never clobbers a priced row. The universe's committed broad sector
  * is copied on, so the ledger's sector benchmark is not lost to a stub's `Unknown` fallback.
+ *
+ * A real float proxy (and its fetched date) may be supplied: it replaces a known zero or an older
+ * proxy, while a stub without one leaves a real value in place. The conflict update is therefore
+ * allowed through a populated row only when it carries a real float.
  */
-export function upsertIssuerStub(db, { ticker, name, cik }) {
+export function upsertIssuerStub(db, { ticker, name, cik, floatShares = 0, floatFetchedAt = null }) {
+  const supplied = Number(floatShares);
+  const shares = Number.isFinite(supplied) && supplied > 0 ? supplied : 0;
   db.prepare(`
-    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
-      price, price_5d_ago, description)
+    INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, float_fetched_at,
+      avg_volume, price, price_5d_ago, description)
     VALUES(?, ?, COALESCE(
         (SELECT sector FROM universe WHERE cik = ? AND sector IS NOT NULL),
         (SELECT sector FROM universe WHERE ticker = ? AND sector IS NOT NULL),
         'Unknown'),
-      'Unknown', ?, 0, 0, 0, 0, 0, 'Discovered from a live filing.')
+      'Unknown', ?, 0, ?, ?, 0, 0, 0, 'Discovered from a live filing.')
     ON CONFLICT(ticker) DO UPDATE SET
       cik = excluded.cik,
-      sector = excluded.sector,
-      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END
-    WHERE issuers.market_cap = 0`)
-    .run(ticker, name || ticker, cik, ticker, cik);
+      sector = CASE WHEN issuers.market_cap = 0 THEN excluded.sector ELSE issuers.sector END,
+      name = CASE WHEN issuers.market_cap = 0 THEN excluded.name ELSE issuers.name END,
+      float_shares = CASE WHEN excluded.float_shares > 0 THEN excluded.float_shares ELSE issuers.float_shares END,
+      float_fetched_at = CASE WHEN excluded.float_shares > 0 THEN excluded.float_fetched_at ELSE issuers.float_fetched_at END
+    WHERE issuers.market_cap = 0 OR excluded.float_shares > 0`)
+    .run(ticker, name || ticker, cik, ticker, cik, shares, floatFetchedAt);
 }
 
 export function upsertActor(db, {

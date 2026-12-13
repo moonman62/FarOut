@@ -37,6 +37,8 @@ export const CONTACT_FILE_PATH = process.env.FAROUT_CONTACT_FILE
   || fileURLToPath(new URL("../data/contact.txt", import.meta.url));
 export const SEC_TICKER_FILE_URL = "https://www.sec.gov/files/company_tickers_exchange.json";
 export const SEC_SUBMISSIONS_URL = "https://data.sec.gov/submissions/";
+// The XBRL company-concept API: one JSON document per CIK, taxonomy and tag.
+export const SEC_COMPANYCONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/";
 export const SEC_ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/";
 // Daily indexes are dated and quarter-foldered; the text index is primary, the JSON one fallback.
 export const SEC_DAILY_INDEX_URL = "https://www.sec.gov/Archives/edgar/daily-index/";

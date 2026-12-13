@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS issuers (
   cik TEXT NOT NULL,
   market_cap REAL NOT NULL,
   float_shares REAL NOT NULL,
+  -- The last successful SEC shares-outstanding float-proxy fetch; null means never or failed.
+  float_fetched_at TEXT,
   avg_volume REAL NOT NULL,
   price REAL NOT NULL,
   price_5d_ago REAL NOT NULL,

@@ -15,6 +15,7 @@
 
 import { readFileSync } from "node:fs";
 import { AIX2, FINRA_API_URL, FINRA_RATIO_TIERS } from "../config.js";
+import { FLOAT_PROXY_LABEL } from "../floats.js";
 import { etDate } from "../market-calendar.js";
 import { dueCycles, validateCycleResult } from "../finra.js";
 import { flattenSymbol, parseCycleRows, shortSignal } from "../short-interest.js";
@@ -184,7 +185,7 @@ export function store(db, record) {
       ? `days to cover ${row.days_to_cover}`
       : "days to cover N/A (999.99 sentinel / zero ADV)";
     const float = facts.float_known
-      ? `${(facts.float_share * 100).toFixed(2)}% of the float`
+      ? `${(facts.float_share * 100).toFixed(2)}% of the ${FLOAT_PROXY_LABEL}`
       : "float unavailable, the 0.5% float floor was not evaluated";
     const signal = {
       external_id: externalId,

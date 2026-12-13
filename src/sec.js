@@ -5,6 +5,7 @@
 import {
   SEC_ARCHIVE_URL,
   SEC_BACKOFF_MS,
+  SEC_COMPANYCONCEPT_URL,
   SEC_DAILY_INDEX_URL,
   SEC_MAX_ATTEMPTS,
   SEC_MIN_REQUEST_INTERVAL_MS,
@@ -34,6 +35,11 @@ export function submissionsUrl(cik) {
 
 export function accessionDirectoryUrl(cik, accession) {
   return `${SEC_ARCHIVE_URL}${Number(padCik(cik))}/${accessionDigits(accession)}/`;
+}
+
+/** The company-concept URL for one issuer and tag; the float proxy uses the `dei` taxonomy. */
+export function companyConceptUrl(cik, taxonomy = "dei", tag = "EntityCommonStockSharesOutstanding") {
+  return `${SEC_COMPANYCONCEPT_URL}CIK${padCik(cik)}/${taxonomy}/${tag}.json`;
 }
 
 const dayParts = (day) => {
@@ -118,6 +124,15 @@ export function createSecTransport({
     /** Documented total of requests issued; useful for a dry-run report. */
     requests,
     submissions: (cik) => json(submissionsUrl(cik)),
+    /** One company concept, or null when the issuer has never reported it (404/403). */
+    async companyConcept(cik, taxonomy, tag) {
+      try {
+        return await json(companyConceptUrl(cik, taxonomy, tag));
+      } catch (err) {
+        if (err.status === 404 || err.status === 403) return null;
+        throw err;
+      }
+    },
     /** One older submissions history page from `filings.files[]`, named verbatim by EDGAR. */
     submissionsPage: (cik, name) => json(`${SEC_SUBMISSIONS_URL}${name}`),
     accessionIndex: (cik, accession) => json(`${accessionDirectoryUrl(cik, accession)}index.json`),

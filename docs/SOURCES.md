@@ -180,6 +180,30 @@ continue. A House outage that outlasts the cursor window is recovered with `pnpm
   transport. There is no Senate eFD source in this chapter (egress-blocked).
 - An empty, truncated or malformed index fails the House stage closed and advances no House cursor.
 
+## SEC shares-outstanding float proxy
+
+- There is no paid float feed. The 0.5% short-interest float gate instead reads the SEC XBRL company
+  concept `dei:EntityCommonStockSharesOutstanding` for one CIK at a time from
+  `https://data.sec.gov/api/xbrl/companyconcept/CIK##########/dei/EntityCommonStockSharesOutstanding.json`.
+- The value is the cover-page share count of the latest periodic report. It is a **proxy, not a true
+  float**: restricted, insider and other unfloated shares are included, so the true free float is at
+  or below it. Every signal that uses it says "SEC shares-outstanding float proxy".
+- Known limits, on purpose: the endpoint is the latest undimensioned concept, so a multi-class issuer
+  can report only one class there and the count is not a total (Berkshire's response carries its
+  Class A count and stops in 2011 while class-dimensioned cover pages are absent). A stale or
+  single-class count still beats a silent zero, but read the proxy as an order of magnitude, not an
+  exact free float.
+- `pnpm floats` visits active CIKs in ticker order, paced by the existing SEC transport at one
+  request per second under the declared contact User-Agent. A successful read writes `float_shares`
+  and `float_fetched_at`; a name younger than 30 days costs no request, so a rerun resumes an
+  interrupted pass and `--limit` bounds one pass.
+- A missing concept (403/404) or a malformed body leaves the float unknown (0 to the schema, null to
+  the gate), stores no fetched date and is retried next run. A request that keeps failing is counted
+  and the pass survives the other names.
+- Attribution: U.S. SEC EDGAR, XBRL company-concept API, `dei:EntityCommonStockSharesOutstanding`.
+  Access follows the same fair-access policy as the rest of EDGAR: declared contact, one request per
+  second, bounded backoff.
+
 ## FINRA short-interest access policy
 
 - `api.finra.org` is keyless. FINRA's Website Terms allow "your own non-commercial personal or

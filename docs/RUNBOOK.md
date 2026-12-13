@@ -35,12 +35,15 @@ ledger.
    hand and read the summary. A first run on a fresh live database may legitimately find nothing.
 5. Warm the price cache for the day: `pnpm prices --day <today>`, then `pnpm ledger` once to confirm
    the ledger materialises.
-6. Register the task: `pnpm schedule`. Confirm the definition with `pnpm schedule:show` and check
+6. Seed the float proxy once so the short-interest gate has a denominator: `pnpm floats`. It is paced,
+   cached for 30 days and resumes from the stale list; rerun it monthly. A name whose concept is
+   missing or malformed stays named-unknown rather than zero.
+7. Register the task: `pnpm schedule`. Confirm the definition with `pnpm schedule:show` and check
    Task Scheduler shows the trigger at 23:30 with the hidden PowerShell action.
-7. Watch the first night's log (`Get-Content data/logs/ingest.log -Tail 40`) and the desk's health
+8. Watch the first night's log (`Get-Content data/logs/ingest.log -Tail 40`) and the desk's health
    strip. The wrapper's plan can be checked with
    `powershell -NoProfile -File scripts/nightly-ingest.ps1 -Plan`.
-8. Leave a contact that a person actually reads: EDGAR's only way to reach you is that header.
+9. Leave a contact that a person actually reads: EDGAR's only way to reach you is that header.
 
 The task runs only while you are logged on, because it uses the local database. Keep the machine
 awake across the run; `StartWhenAvailable` heals a missed trigger at the next boot or logon, and the
