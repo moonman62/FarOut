@@ -1,4 +1,4 @@
-// The official member list is the only committee source. A refresh replaces both the member rows
+﻿// The official member list is the only committee source. A refresh replaces both the member rows
 // and every committee assignment, including when a member's committee set changes between snapshots.
 
 import { test } from "node:test";
@@ -100,3 +100,19 @@ test("the refresh command is wired for on-demand use", () => {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
   assert.match(pkg.scripts["members:refresh"], /scripts\/members-refresh\.js/);
 });
+
+test("a repeated committee node collapses to one assignment and merges its subcommittees", () => {
+  const pelosiBlock = pelosi(MEMBER_DATA);
+  const repeated = pelosiBlock.replace(
+    '<committee-assignments><committee comcode="AP00" rank="3"/></committee-assignments>',
+    `<committee-assignments>
+      <committee comcode="AP00" rank="3"/><subcommittee subcomcode="AP01" />
+      <committee comcode="AP00" rank="3"/><subcommittee subcomcode="AP02" />
+    </committee-assignments>`
+  );
+  const [member] = parseMemberData(MEMBER_DATA.replace(pelosiBlock, repeated))
+    .filter((row) => row.bioguideId === "P000197");
+  assert.equal(member.committees.length, 1);
+  assert.deepEqual(member.committees[0].subcommittees.map((s) => s.subcomcode), ["AP01", "AP02"]);
+});
+

@@ -34,24 +34,33 @@ function parseCommitteeNames(xml) {
 
 /** One member's assignments and subcommittees, in list order. */
 function parseAssignments(block, names) {
-  const assignments = [];
   const subcommittees = [...block.matchAll(/<subcommittee\b([^>]*?)\/?>/gi)].map((match) => ({
     subcomcode: match[1].match(ATTRIBUTE("subcomcode"))?.[1]?.toUpperCase() ?? null,
     rank: Number(match[1].match(ATTRIBUTE("rank"))?.[1]) || null,
     leadership: match[1].match(ATTRIBUTE("leadership"))?.[1] ?? null
   })).filter((entry) => entry.subcomcode);
+  const byCode = new Map();
   for (const match of block.matchAll(/<committee\b([^>]*?)\/?>/gi)) {
     const comcode = match[1].match(ATTRIBUTE("comcode"))?.[1]?.toUpperCase();
     if (!comcode) continue;
     const rank = Number(match[1].match(ATTRIBUTE("rank"))?.[1]);
-    assignments.push({
+    const prior = byCode.get(comcode);
+    if (prior) {
+      // The Clerk repeats a committee node for each subcommittee group; keep one assignment.
+      if (!prior.subcommittees.length && subcommittees.length) prior.subcommittees = subcommittees;
+      if (prior.rank === null && Number.isFinite(rank)) prior.rank = rank;
+      continue;
+    }
+    byCode.set(comcode, {
       comcode,
       rank: Number.isFinite(rank) ? rank : null,
       name: names.get(comcode) ?? null,
-      ...(subcommittees.length ? { subcommittees } : {})
+      subcommittees
     });
   }
-  return assignments;
+  return [...byCode.values()].map((entry) => entry.subcommittees.length
+    ? entry
+    : { comcode: entry.comcode, rank: entry.rank, name: entry.name });
 }
 
 /** A failed House request that carries its HTTP status so discovery can report it honestly. */
