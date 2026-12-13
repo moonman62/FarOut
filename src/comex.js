@@ -114,14 +114,15 @@ export async function fetchArtifact(path, { get = httpGet(), pace = makePacer(),
   const snapshot = await archivedSnapshot(url, { get, now, maxAgeDays });
   if (!snapshot) {
     const why = direct.status ? `CME answered ${direct.status}` : `CME was unreachable (${direct.error?.message ?? "unknown"})`;
+    // 503, not the 403 that caused it: the caller treats 403 as a deletion and this is a retry.
     throw new ComexError(`${why} and no archive snapshot of ${path} is newer than ${maxAgeDays} days.`, {
-      status: direct.status || null, route: "archive", retryable: true
+      status: 503, route: "archive", retryable: true
     });
   }
   await pace("web.archive");
   const archived = await get(snapshot.url);
   if (archived.status !== 200 || !archived.bytes?.length) {
-    throw new ComexError(`The archive snapshot of ${path} answered ${archived.status}.`, { status: archived.status, route: "archive", retryable: true });
+    throw new ComexError(`The archive snapshot of ${path} answered ${archived.status}.`, { status: 503, route: "archive", retryable: true });
   }
   return { bytes: archived.bytes, url, route: "archive", snapshotDate: snapshot.stampedAt, contentType: archived.contentType ?? null };
 }

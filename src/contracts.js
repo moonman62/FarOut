@@ -56,6 +56,12 @@ export function contractName(key) {
   return `${CONTRACT_ROOTS[parsed.root]} ${MONTH_NAMES[parsed.month_number - 1]} ${parsed.year}`;
 }
 
+/** `DECEMBER` → `Z`. The exchange prints month names; the key needs codes. */
+export function codeForMonthName(name) {
+  const index = MONTH_NAMES.findIndex((month) => month.toUpperCase() === String(name).toUpperCase());
+  return index === -1 ? null : Object.keys(MONTH_CODES)[index];
+}
+
 /** The first calendar day of the delivery month, ISO. Approximate FND; the calendar overwrites it. */
 export function deliveryMonthStart(key) {
   const parsed = parseContractKey(key);

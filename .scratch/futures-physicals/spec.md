@@ -121,9 +121,11 @@ inbox note so a run that lived entirely on the archive is visible.
 
 ## Outcomes
 
-A report with no deliveries is `skipped` with a note and advances the cursor. A scanned report is
-`needs_ocr`. A malformed or empty-of-rows report throws and holds the cursor. An unknown metal or
-contract key is surfaced in the inbox note, never dropped silently.
+A report with no deliveries is `parsed` with the note `no notices published` and advances the cursor —
+the inbox has no `skipped` state. A scanned report is `needs_ocr`. A malformed report throws and holds
+the cursor. A report dated differently from the day fetched throws, so a stale archive page cannot be
+stored under today. An unknown metal or contract key is surfaced in the inbox note, never dropped
+silently.
 
 ## Surfaces
 

@@ -744,6 +744,49 @@ export function contractStub(db, ticker) {
     .get(String(ticker).toUpperCase()) ?? null;
 }
 
+/** The notice tape, one row per contract and day. The series lands before any signal derives from it. */
+export function upsertDeliveryNotice(db, ticker, day, { notices, stopped }) {
+  db.prepare(`
+    INSERT INTO delivery_notice(ticker, d, notices, stopped) VALUES(?, ?, ?, ?)
+    ON CONFLICT(ticker, d) DO UPDATE SET notices = excluded.notices, stopped = excluded.stopped`)
+    .run(String(ticker).toUpperCase(), day, Number(notices), Number(stopped));
+}
+
+/** The registered and cancelled lots, one row per contract and day. */
+export function upsertRegisteredStock(db, ticker, day, { registered, cancelled }) {
+  db.prepare(`
+    INSERT INTO registered_stock(ticker, d, registered, cancelled) VALUES(?, ?, ?, ?)
+    ON CONFLICT(ticker, d) DO UPDATE SET registered = excluded.registered, cancelled = excluded.cancelled`)
+    .run(String(ticker).toUpperCase(), day, Number(registered), Number(cancelled));
+}
+
+export function deliveryNotice(db, ticker, day) {
+  const row = db.prepare("SELECT notices, stopped FROM delivery_notice WHERE ticker = ? AND d = ?").get(String(ticker).toUpperCase(), day);
+  return row ? { notices: row.notices, stopped: row.stopped } : null;
+}
+
+export function registeredSeries(db, ticker, { days = 30 } = {}) {
+  return db.prepare("SELECT d, registered, cancelled FROM registered_stock WHERE ticker = ? ORDER BY d DESC LIMIT ?")
+    .all(String(ticker).toUpperCase(), days);
+}
+
+export function noticeSeries(db, ticker, { days = 30 } = {}) {
+  return db.prepare("SELECT d, notices, stopped FROM delivery_notice WHERE ticker = ? ORDER BY d DESC LIMIT ?")
+    .all(String(ticker).toUpperCase(), days);
+}
+
+/** The contract stubs, for the desk's contract count and the FND refresh. */
+export function contractStubs(db) {
+  return db.prepare("SELECT ticker, contract_root, contract_month, contract_first_notice_day FROM issuers WHERE subject_class = 'contract' ORDER BY ticker").all();
+}
+
+/** The newest series day per root, for the go-live age check. */
+export function newestRegisteredDay(db) {
+  return db.prepare(`
+    SELECT contract_root AS root, MAX(d) AS d FROM registered_stock r
+    JOIN issuers i ON i.ticker = r.ticker GROUP BY contract_root`).all();
+}
+
 export function upsertActor(db, {
   id, name, role, org, kind = "insider", status = "resolved", chamber = null, state = null,
   district = null, bioguideId = null, committee = null, queueReason = null, resolvedAt = null

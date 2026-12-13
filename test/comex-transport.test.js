@@ -91,6 +91,12 @@ test("an empty 200 and an unreadable archive answer both fail loudly", async () 
 
   const broken = getter({ [URL_]: { status: 403, body: "{}" }, [AVAIL]: { status: 503, body: "" } });
   await assert.rejects(() => fetchArtifact(PATH, { get: broken, pace: noPace, now: NOW }), /answered 503/);
+
+  const blocked = getter({ [URL_]: { status: 403, body: "{}" }, [AVAIL]: { status: 200, body: JSON.stringify({ archived_snapshots: {} }) } });
+  await assert.rejects(() => fetchArtifact(PATH, { get: blocked, pace: noPace, now: NOW }), (error) => {
+    assert.equal(error.status, 503, "a block is a retry, not the tolerated 403");
+    return true;
+  });
 });
 
 test("the pace runs before every request, per host", async () => {
