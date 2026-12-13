@@ -14,11 +14,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  OCC_BASE_URL, OCC_BROWSER_USER_AGENT, OCC_CACHE_DIR, OCC_PACE_MS, OCC_RETRIES, OCC_TIMEOUT_MS
+  AIX2, OCC_BASE_URL, OCC_BROWSER_USER_AGENT, OCC_CACHE_DIR, OCC_PACE_MS, OCC_RETRIES, OCC_TIMEOUT_MS
 } from "../config.js";
 import { etDate, previousTradingDay } from "../market-calendar.js";
+import { classifyOptions } from "../options-signals.js";
 import { fetchDailyPrice } from "../prices.js";
-import { rawClose, upsertInboxRow, upsertOccObservation } from "../repo.js";
+import {
+  ingestSignal, occPriorSessions, rawClose, universeByTicker, upsertInboxRow, upsertIssuerStub,
+  upsertOccObservation
+} from "../repo.js";
+import { deriveStrength } from "../scoring.js";
+import { sourceFields } from "./contract.js";
 
 export const descriptor = {
   id: "occ-options",
@@ -400,7 +406,37 @@ export async function price(db, { candidate, parsed, prices = null, at }) {
   return { errors: [], unpriced: [] };
 }
 
-/** Store the aggregate and its inbox evidence. No signal rows exist until ticket 05. */
+const fmt = (value) => Number(value).toLocaleString("en-US");
+
+/** The sentence detail for one classified side, with the skew reason carried on every volume row. */
+function signalCopy(document, fact) {
+  const publication = document.publication_date ?? null;
+  if (fact.side === "SKEW") {
+    const pair = fact.direction === "bearish" ? "put" : "call";
+    const other = fact.direction === "bearish" ? "call" : "put";
+    return {
+      title: `${pair === "put" ? "Bearish" : "Bullish"} options skew ${fact.ratio}:1 for ${document.symbol}`,
+      detail: `${fmt(fact.put_oi)} put against ${fmt(fact.call_oi)} call open contracts within ±10% of `
+        + `spot ${document.spot}, ${fact.ratio}× the ${other} side. Report session ${document.report_date}`
+        + `${publication ? `, published ${publication}` : ""}.`
+    };
+  }
+  const side = fact.side === "C" ? "Call" : "Put";
+  return {
+    title: `Unusual ${side.toLowerCase()} volume ${fact.ratio}× the 20-session median for ${document.symbol}`,
+    detail: `${side} volume ${fmt(fact.volume)} contracts was ${fact.ratio}× the 20-session median of `
+      + `${fmt(fact.median)}; open interest rose from ${fmt(fact.prior_open_interest)} to ${fmt(fact.open_interest)}. `
+      + `Report session ${document.report_date}${publication ? `, published ${publication}` : ""}`
+      + `${document.spot ? `; spot ${document.spot}` : ""}. ${fact.skew_note}.`
+  };
+}
+
+/**
+ * Store the aggregate and its inbox evidence, then one signal per side past the volume floors and,
+ * when the moneyness coverage and spot carry it, one skew signal. The signal key is the accession
+ * and side, so a rerun updates the row instead of adding one. `observed_at` is the report session,
+ * never the fetch instant.
+ */
 export function store(db, record) {
   const item = record.candidate;
   const parsed = record.parsed;
@@ -427,8 +463,14 @@ export function store(db, record) {
     return { state: "rejected", rejection: why, row_keys: [] };
   }
 
-  upsertInboxRow(db, base, "parsed");
   const document = parsed.document;
+  // The baseline is read before this report lands, and strictly before its day, so a rerun of the
+  // same session compares the same history rather than the row it just wrote.
+  const classification = classifyOptions({
+    report: document,
+    prior: occPriorSessions(db, document.symbol, document.report_date)
+  });
+
   upsertOccObservation(db, {
     symbol: document.symbol,
     report_date: document.report_date,
@@ -451,7 +493,77 @@ export function store(db, record) {
     calibration: record.calibration ?? 0,
     created_at: record.fetchedAt
   });
-  return { state: "parsed", rejection: null, row_keys: [] };
+
+  const ticker = String(document.symbol).toUpperCase();
+  const universe = universeByTicker(db, ticker);
+  const observedAt = `${document.report_date}T00:00:00.000Z`;
+  const spot = Number.isFinite(Number(document.spot)) && Number(document.spot) > 0 ? Number(document.spot) : null;
+  const fields = sourceFields(record.source);
+  const rowKeys = [];
+  if (classification.signals.length) {
+    upsertIssuerStub(db, { ticker, name: universe?.name ?? ticker, cik: universe?.cik ?? "" });
+  }
+
+  classification.signals.forEach((fact, index) => {
+    const externalId = `${accession}|${fact.side}`;
+    const copy = signalCopy(document, fact);
+    const signal = {
+      external_id: externalId,
+      row_key: externalId,
+      ticker,
+      actor_id: null,
+      lens: record.source.lens,
+      kind: fact.kind,
+      direction: fact.direction,
+      title: copy.title,
+      detail: copy.detail,
+      strength: 1,
+      informed_at: observedAt,
+      observed_at: observedAt,
+      publication_date: document.publication_date ?? null,
+      settlement_date: document.report_date,
+      ratio: fact.ratio,
+      days_to_cover: null,
+      source_kind: "occ_options",
+      source_ref: `OCC ${accession} ${fact.side}`,
+      source_url: record.sourceUrl ?? documentUrl(item),
+      ...fields,
+      provenance_quality: record.source.provenance_floor,
+      crowding: AIX2.crowdingBase,
+      price_at_disclosure: spot ?? 0,
+      price_usd: spot,
+      price_fallback: spot == null ? 0 : 1,
+      excerpt: JSON.stringify({
+        symbol: document.symbol,
+        report_date: document.report_date,
+        side: fact.side,
+        volume: fact.volume ?? null,
+        median: fact.median ?? null,
+        open_interest: fact.open_interest ?? null,
+        prior_open_interest: fact.prior_open_interest ?? null,
+        call_open_interest: fact.call_oi ?? document.call_open_interest,
+        put_open_interest: fact.put_oi ?? document.put_open_interest,
+        spot,
+        skew: classification.skew.available ? (classification.skew.direction ?? "neutral") : "unavailable"
+      }),
+      accession,
+      row_index: index,
+      raw_path: record.rawPath ?? null,
+      calibration: record.calibration ? 1 : 0,
+      calibration_run: record.calibrationRun ?? null,
+      ingest_run_id: record.ingestRunId ?? null
+    };
+    signal.strength = deriveStrength(signal).strength;
+    ingestSignal(db, signal);
+    rowKeys.push(externalId);
+  });
+
+  upsertInboxRow(db, base, "parsed", {
+    note: `Report session ${document.report_date} published ${document.publication_date ?? "?"}: `
+      + `${classification.signals.length} signal(s). ${classification.note}`,
+    periodOfReport: document.report_date
+  });
+  return { state: "parsed", rejection: null, row_keys: rowKeys };
 }
 
 export function documentUrl(item) {

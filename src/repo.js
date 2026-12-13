@@ -1435,6 +1435,19 @@ export function occObservationsForDay(db, reportDate) {
 }
 
 /**
+ * The newest prior sessions for one symbol, for the 20-session volume median and the prior open
+ * interest. Strictly before the report day, so a rerun of the same day compares the same history.
+ */
+export function occPriorSessions(db, symbol, beforeDate, { limit = 20, sourceId = "occ-options" } = {}) {
+  return db.prepare(`
+    SELECT report_date, call_volume, put_volume, call_open_interest, put_open_interest
+    FROM occ_observations
+    WHERE symbol = ? AND report_date < ? AND source_id = ?
+    ORDER BY report_date DESC LIMIT ?`)
+    .all(String(symbol).toUpperCase(), beforeDate, String(sourceId), Number(limit));
+}
+
+/**
  * Settle every still-unpriced row on a ticker/day with a close the price hook just cached, the
  * calibration rows included; the clearing timestamp is the caller's.
  */
