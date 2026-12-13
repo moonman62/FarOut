@@ -129,7 +129,8 @@ function coverValue(contract) {
     return el("span", { class: "sub" }, "unavailable");
   }
   const days = contract.cover_days;
-  return el("span", { class: days < 3 ? "down" : null }, `${days.toFixed(2)} days`);
+  if (days >= 3) return `${days.toFixed(2)} days`;
+  return el("span", { class: "hot" }, `${days.toFixed(2)} days`);
 }
 
 /**
@@ -157,11 +158,14 @@ function physicalSection(contract) {
   return el("section", { "aria-label": "Physical" },
     label(`registered stock · ${contract.series.length}`),
     contract.series.length
-      ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, seriesHead, seriesBody))
+      ? el("div", { class: "table-wrap" }, el("table", { class: "table" },
+          el("caption", { class: "visually-hidden" }, `${contract.root} ${contract.month} registered stock`), seriesHead, seriesBody))
       : empty("No registered stock", "Nothing has been reported for this contract yet."),
     label(`delivery notices · ${contract.notices.length}`),
     contract.notices.length
-      ? el("div", { class: "table-wrap" }, el("table", { class: "table" }, tableHead(["session", { label: "notices", class: "num" }, { label: "stopped", class: "num" }]), noticeBody))
+      ? el("div", { class: "table-wrap" }, el("table", { class: "table" },
+          el("caption", { class: "visually-hidden" }, `${contract.root} ${contract.month} delivery notices`),
+          tableHead(["session", { label: "notices", class: "num" }, { label: "stopped", class: "num" }]), noticeBody))
       : empty("No notices", "No delivery notices have been filed for this contract."));
 }
 

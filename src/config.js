@@ -324,8 +324,9 @@ export const FUTURES_REGISTERED_DRAIN_SESSIONS = 10;
 export const FUTURES_CANCEL_SHARE = 0.2;
 /** Notices without a stop above this share are shorts still hunting metal. */
 export const FUTURES_UNSTOPPED_SHARE = 0.5;
-/** Day-one notices above this share of paper interest is a queue being built. */
-export const FUTURES_QUEUE_BUILD_SHARE = 0.2;
+/** Day-one notices above this share of paper interest is a queue being built. Two percent is large:
+ * day-one notices typically run one to three percent of open interest. */
+export const FUTURES_QUEUE_BUILD_SHARE = 0.02;
 /** Notice kinds fire only this many days before the contract's first notice day. */
 export const FUTURES_DELIVERY_WINDOW_DAYS = 30;
 export const FUTURES_RATIO_TIERS = Object.freeze([1, 1.5, 2, 3, 4]);

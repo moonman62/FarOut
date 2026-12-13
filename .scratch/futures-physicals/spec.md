@@ -61,7 +61,7 @@ sets an actor; `actorKey()` returns `null` like `finra-short`.
 | `registered_cover_low` | bullish | 10 | 0.08 | registered cover below 3 days, or registered down 30% over 10 sessions |
 | `registered_withdrawal_surge` | bullish | 12 | 0.06 | withdrawals above 20% of registered stock |
 | `notice_unstopped` | bullish | 6 | 0.09 | unmatched notices above 50% of the day's notices |
-| `notice_queue_build` | bullish | 6 | 0.09 | day-one notices above 20% of paper interest |
+| `notice_queue_build` | bullish | 6 | 0.09 | day-one notices above 2% of paper interest |
 
 Thresholds are named `config.js` constants. Strength uses `ratio_tiers` against the threshold
 multiple (`[1, 1.5, 2, 3, 4]` → strength 1–5).

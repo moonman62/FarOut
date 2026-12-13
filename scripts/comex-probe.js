@@ -15,28 +15,32 @@ import { parseNoticePages } from "../src/notices.js";
 import { parseStockSheets } from "../src/registrar.js";
 import { readXlsSheets } from "../src/xls.js";
 
-const STOCK_PATH = `${COMEX_DELIVERY_PATH}/${COMEX_STOCK_FILES.GC}`;
 const NOTICE_PATH = `${COMEX_DELIVERY_PATH}/${COMEX_NOTICE_FILE}`;
 
 /** Run both probes, logging each step, and return `{ ok }`. */
 export async function probeComex({ fetchArtifact: fetchImpl = fetchArtifact, log = console.log } = {}) {
   let ok = true;
 
-  try {
-    const artifact = await fetchImpl(STOCK_PATH);
-    log(`stock: ${artifact.bytes.length} bytes via ${artifact.route}${artifact.snapshotDate ? ` (${artifact.snapshotDate})` : ""}`);
-    const parsed = parseStockSheets(readXlsSheets(artifact.bytes), { expected: "GC" });
-    if (!parsed.ok) {
-      log(`stock rejected: ${parsed.rejection.code} — ${parsed.rejection.message}`);
-      ok = false;
-    } else {
+  // One workbook per metal: the series is per metal, so a single sample would hide a broken one.
+  for (const [root, file] of Object.entries(COMEX_STOCK_FILES)) {
+    const path = `${COMEX_DELIVERY_PATH}/${file}`;
+    try {
+      const artifact = await fetchImpl(path);
+      log(`stock ${root}: ${artifact.bytes.length} bytes via ${artifact.route}${artifact.snapshotDate ? ` (${artifact.snapshotDate})` : ""}`);
+      const parsed = parseStockSheets(readXlsSheets(artifact.bytes), { expected: root });
+      if (!parsed.ok) {
+        log(`  rejected: ${parsed.rejection.code} — ${parsed.rejection.message}`);
+        ok = false;
+        continue;
+      }
       const document = parsed.document;
-      log(`gold as of ${document.activity_date}: ${document.registered} registered, ${document.withdrawn} withdrawn, `
-        + `report ${document.report_date}, contract ${document.contract}`);
+      log(`  ${document.metal} as of ${document.activity_date}: ${document.registered} registered, `
+        + `${document.withdrawn} withdrawn, contract ${document.contract}, report ${document.report_date}`);
+      log("  cover unavailable: the reports carry no paper interest");
+    } catch (err) {
+      log(`stock ${root} fetch failed: ${err.message}`);
+      ok = false;
     }
-  } catch (err) {
-    log(`stock fetch failed: ${err.message}`);
-    ok = false;
   }
 
   try {

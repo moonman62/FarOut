@@ -12,6 +12,7 @@
 import {
   COMEX_AVAILABILITY_URL, COMEX_BASE, COMEX_PACE_MS, COMEX_SNAPSHOT_MAX_AGE_DAYS, COMEX_TIMEOUT_MS, COMEX_USER_AGENT
 } from "./config.js";
+import { DAY_MS } from "./dates.js";
 
 export class ComexError extends Error {
   constructor(message, { status = null, route = null, retryable = false } = {}) {
@@ -22,8 +23,6 @@ export class ComexError extends Error {
     this.retryable = retryable;
   }
 }
-
-const DAY_MS = 86_400_000;
 
 /** Sleep, one request per pace, per host. Injected clock for tests. */
 export function makePacer({ paceMs = COMEX_PACE_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
@@ -40,12 +39,12 @@ export function makePacer({ paceMs = COMEX_PACE_MS, sleep = (ms) => new Promise(
 }
 
 /** The default transport: global fetch with a browser UA, a timeout, and no retries of its own. */
-export function httpGet(url, { fetchImpl = globalThis.fetch, timeoutMs = COMEX_TIMEOUT_MS } = {}) {
+export function httpGet({ fetchImpl = globalThis.fetch, timeoutMs = COMEX_TIMEOUT_MS } = {}) {
   return async function get(target) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await fetchImpl(target ?? url, {
+      const response = await fetchImpl(target, {
         headers: { "User-Agent": COMEX_USER_AGENT, Accept: "*/*" },
         signal: controller.signal,
         redirect: "follow"
@@ -120,14 +119,15 @@ export async function fetchArtifact(path, { get = httpGet(), pace = makePacer(),
     });
   }
   await pace("web.archive");
-  const archived = await get(snapshot.url);
+  let archived = await get(snapshot.url);
+  // The archive rate-limits by burst; one polite retry is enough, and a second 429 is a real failure.
+  if (archived.status === 429) {
+    await pace("web.archive");
+    archived = await get(snapshot.url);
+  }
   if (archived.status !== 200 || !archived.bytes?.length) {
     throw new ComexError(`The archive snapshot of ${path} answered ${archived.status}.`, { status: 503, route: "archive", retryable: true });
   }
   return { bytes: archived.bytes, url, route: "archive", snapshotDate: snapshot.stampedAt, contentType: archived.contentType ?? null };
 }
 
-/** One archive raw URL for a snapshot, so the inbox can cite what was actually read. */
-export function archiveRawUrl(snapshotUrl, path) {
-  return snapshotUrl ?? `${COMEX_BASE}${path}`;
-}

@@ -1,7 +1,9 @@
 // Deterministic demo fixtures. Synthetic events on real tickers; real CIK/permalink shapes.
 // Usage: pnpm seed  |  import { seed } from "./scripts/seed.js"
 
+import { firstNoticeDay } from "../src/contracts.js";
 import { openDb, getMeta, setMeta, transaction } from "../src/db.js";
+import { previousTradingDay } from "../src/market-calendar.js";
 import { DEMO_DB_PATH, FINRA_RATIO_TIERS, HOUSE_BAND_TIERS, KINDS, LENSES, METHODOLOGY_VERSION, RATIO_TIERS } from "../src/config.js";
 import { fileURLToPath } from "node:url";
 
@@ -285,6 +287,12 @@ const sourceUrl = (source, issuer, actor) => {
  * The futures desk: three COMEX months, one squeeze told in full, one flat, one withdrawal. Dates
  * derive from the fixture epoch, so a reseed moves the story with it and stays deterministic.
  */
+const FUTURES_PARAMS = {
+  registered_cover_low: [10, 0.08], registered_withdrawal_surge: [12, 0.06],
+  notice_unstopped: [6, 0.09], notice_queue_build: [6, 0.09]
+};
+const earlyTiers = () => [1, 1.5, 2, 3, 4];
+
 function seedFutures(db, now) {
   const day = (back) => iso(dateAgo(back));
   const delivery = new Date(now.getTime() + 40 * DAY);
@@ -293,27 +301,29 @@ function seedFutures(db, now) {
   const firstNotice = day(-5);
   const contracts = { SI: "Silver", GC: "Gold", HG: "Copper" };
 
-  const stub = (root) => {
+  const stub = (root, openInterest) => {
     const key = `${root}${month}`;
     db.prepare(`INSERT INTO issuers(ticker,name,sector,industry,cik,market_cap,float_shares,avg_volume,
-        price,price_5d_ago,description,subject_class,contract_root,contract_month,contract_first_notice_day)
-      VALUES(?,?,'Futures',?,'',0,0,0,0,0,'A COMEX delivery month, not an issuer.','contract',?,?,?)`)
+        price,price_5d_ago,description,subject_class,contract_root,contract_month,contract_first_notice_day,
+        contract_open_interest)
+      VALUES(?,?,'Futures',?,'',0,0,0,0,0,'A COMEX delivery month, not an issuer.','contract',?,?,?,?)`)
       .run(key, `${contracts[root]} ${delivery.toLocaleString("en-US", { month: "long", timeZone: "UTC" })} ${delivery.getUTCFullYear()}`,
-        contracts[root], root, month, firstNotice);
+        contracts[root], root, month, firstNoticeDay(key, { previousTradingDay }), openInterest);
     return key;
   };
 
   const save = (ticker, { kind, day: on, ratio, title, detail, sourceKind }) => {
-    const tiers = [1, 1.5, 2, 3, 4];
+    const tiers = earlyTiers();
     const strength = Math.min(5, 1 + tiers.filter((edge) => ratio >= edge).length);
     db.prepare(`INSERT INTO signals(external_id,ticker,lens,kind,direction,title,detail,strength,informed_at,
         observed_at,source_kind,source_ref,source_url,excerpt,provenance_quality,crowding,price_at_disclosure,
         source,as_of,source_id,eligibility_rule,expected_move,lag_kind,strength_model,half_life_days,
         ratio,ratio_tiers_json,publication_date,anticipatory)
-      VALUES(?,?,'futures',?,'bullish',?,?,?,?,?,?,?,?,'{}',0.95,0.1,0,?,?,?, 'always',0.08,'snapshot','ratio_tiers',10,?,?,?,?)`)
+      VALUES(?,?,'futures',?,'bullish',?,?,?,?,?,?,?,?,'{}',0.95,0.1,0,?,?,?, 'always',?,'snapshot','ratio_tiers',?,?,?,?,?)`)
       .run(`${kind}|${ticker}|${on}`, ticker, kind, title, detail, strength, on, `${on}T22:00:00.000Z`,
         sourceKind, `${ticker} ${on}`, "https://www.cmegroup.com/delivery_reports/", "demo", now.toISOString(),
-        sourceKind === "comex_notice" ? "comex-notices" : "comex-registrar", ratio, JSON.stringify(tiers), on,
+        sourceKind === "comex_notice" ? "comex-notices" : "comex-registrar", FUTURES_PARAMS[kind][1],
+        FUTURES_PARAMS[kind][0], ratio, JSON.stringify(tiers), on,
         sourceKind === "comex_registrar" ? 1 : 0);
   };
 
@@ -325,9 +335,12 @@ function seedFutures(db, now) {
   };
 
   // Silver: 35% of the stack gone in ten sessions, and the notices get left on the table.
-  const silver = stub("SI");
+  const silver = stub("SI", 40000);
   const drain = [1200000, 1180000, 1150000, 1120000, 1090000, 1050000, 1000000, 950000, 880000, 820000, 780000];
   series(silver, drain.map((stock, index) => [drain.length - 1 - index, stock, Math.round(stock * 0.03)]));
+  // The first notice day opens the queue: 1,200 notices on day one, three percent of paper interest.
+  db.prepare("INSERT INTO delivery_notice(ticker,d,notices,stopped) VALUES(?,?,?,?)")
+    .run(silver, day(5), 1200, 300);
   for (let back = 4; back >= 1; back--) {
     db.prepare("INSERT INTO delivery_notice(ticker,d,notices,stopped) VALUES(?,?,?,?)")
       .run(silver, day(back), 12 - back * 2, 2);
@@ -335,26 +348,32 @@ function seedFutures(db, now) {
   save(silver, {
     kind: "registered_cover_low", day: day(0), ratio: 0.35 / 0.3,
     title: "Registered Silver cover thin",
-    detail: `Silver: registered down 35.0% over 10 sessions; 780000 registered against unknown paper interest, `
+    detail: `Silver: registered down 35.0% over 10 sessions; 780000 registered against 40000 open contracts, `
       + `report of ${day(0)} published ${day(0)}.`,
     sourceKind: "comex_registrar"
   });
   save(silver, {
+    kind: "notice_queue_build", day: day(5), ratio: 0.03 / 0.02,
+    title: "Delivery queue building",
+    detail: `${silver}: 1200 notices against 40000 open contracts (3.0%) on the first notice day.`,
+    sourceKind: "comex_notice"
+  });
+  save(silver, {
     kind: "notice_unstopped", day: day(1), ratio: 10 / 12 / 0.5,
     title: "Delivery notices left unmatched",
-    detail: `${silver}: 10 of 12 notices unmatched (83.3%), 2 stopped, first notice day ${firstNotice}.`,
+    detail: `${silver}: 10 of 12 notices unmatched (83.3%), 2 stopped.`,
     sourceKind: "comex_notice"
   });
 
   // Gold: the quiet one.
-  const gold = stub("GC");
+  const gold = stub("GC", 380000);
   for (let back = 20; back >= 0; back--) {
     db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
       .run(gold, day(back), 2600000, 0);
   }
 
   // Copper: no notices, but a quarter of the stack was withdrawn in one session.
-  const copper = stub("HG");
+  const copper = stub("HG", 120000);
   for (let back = 20; back >= 0; back--) {
     db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
       .run(copper, day(back), 450000, back === 0 ? 112500 : 0);

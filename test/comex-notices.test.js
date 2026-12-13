@@ -87,7 +87,7 @@ test("a published day with no deliveries is skipped, and a rerun overwrites rath
     store(db, record(db, { ok: true, document: { empty: true, business_date: DAY } }));
     const empty = db.prepare("SELECT state, note FROM filings_inbox WHERE accession = ? AND source_id = ?").get(DAY, descriptor.id);
     assert.equal(empty.state, "parsed");
-    assert.match(empty.note, /No delivery notices published/);
+    assert.match(empty.note, /no notices published/);
 
     const parsed = { ok: true, document: { business_date: DAY, rows: [{ contract: "SIZ26", root: "SI", month: "Z26", notices: 10, stopped: 4 }], untracked: [] } };
     store(db, record(db, parsed));

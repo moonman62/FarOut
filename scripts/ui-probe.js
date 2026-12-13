@@ -32,7 +32,7 @@ const EXPECT = {
   "issuer/VST": ["assertion", "committee fit", "transaction report", "published", "report session", "days to cover"],
   "actor/pol-raman": ["relationship mix", "Financial Services", "CA"],
   "actor/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"],
-  "issuer/SIF27": ["first notice day", "registered cover", "unavailable", "delivery notices", "unmatched"],
+  "issuer/SIF27": ["first notice day", "registered cover", "paper interest", "delivery notices", "unmatched"],
   "issuer/GCF27": ["first notice day", "No notices", "registered stock"]
 };
 const THEMES = ["day", "night"];

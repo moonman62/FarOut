@@ -43,7 +43,7 @@ test("the thresholds are the documented ones and the tier edges start at one", (
   assert.equal(FUTURES_REGISTERED_DRAIN_RATIO, 0.3);
   assert.equal(FUTURES_CANCEL_SHARE, 0.2);
   assert.equal(FUTURES_UNSTOPPED_SHARE, 0.5);
-  assert.equal(FUTURES_QUEUE_BUILD_SHARE, 0.2);
+  assert.equal(FUTURES_QUEUE_BUILD_SHARE, 0.02);
   assert.equal(FUTURES_DELIVERY_WINDOW_DAYS, 30);
   assert.deepEqual([...FUTURES_RATIO_TIERS], [1, 1.5, 2, 3, 4]);
 });

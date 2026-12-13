@@ -18,7 +18,7 @@ Derive `notice_unstopped` and `notice_queue_build`, gated to the delivery window
 ## Acceptance
 
 - 50% unstopped does not fire, 51% does.
-- 20% of paper interest does not fire, 21% does.
+- 2% of paper interest does not fire, 2.1% does.
 - The same report 31 days before first notice day emits nothing, 30 days before it fires.
 - A missing first notice day is in the note and does not throw.
 - Tests per case.

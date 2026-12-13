@@ -16,8 +16,9 @@ import {
   upsertInboxRow, upsertRegisteredStock
 } from "../repo.js";
 import {
-  FUTURES_REGISTERED_DRAIN_SESSIONS, coverSignal, drainSignal, physicalSignal, withdrawalSignal
+  FUTURES_REGISTERED_DRAIN_SESSIONS, coverSignal, drainSignal, withdrawalSignal
 } from "../physicals.js";
+import { physicalSignal } from "../physical-signal.js";
 import { sourceFields } from "./contract.js";
 
 const ROOTS = Object.keys(COMEX_STOCK_FILES);
@@ -53,12 +54,14 @@ function candidate(root, day) {
   };
 }
 
-async function nightly({ now }) {
+async function nightly({ cursorFor, now }) {
   const day = previousTradingDay(etDate(now));
+  // A snapshot is one day deep: once a root has that day, another run the same day is a no-op.
+  const due = ROOTS.filter((root) => (cursorFor(root)?.last_accession ?? "") < day);
   return {
-    polled: ROOTS.length,
+    polled: due.length,
     throttled: false,
-    subjects: ROOTS.map((root) => ({
+    subjects: due.map((root) => ({
       subject: root,
       groups: [{ candidates: [candidate(root, day)] }]
     })),
@@ -85,17 +88,12 @@ export function parse(bytes, item) {
   } catch (err) {
     return { ok: false, rejection: { code: "malformed_xls", message: err?.message ?? "The stock workbook could not be read." } };
   }
-  return parseStockSheets(sheets, { expected: item.root });
+  return parseStockSheets(sheets, { expected: item.root, day: String(item.external_id).split("|")[1] ?? null });
 }
 
-/** Write the day the workbook describes, then derive both kinds from the series. */
-export function store(db, record) {
-  const item = record.candidate;
-  const { id, provenance_floor } = record.source;
-  const document = record.parsed.document;
-  const day = document.activity_date;
-  const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
-  const base = {
+/** The inbox row shape both the stored and the rejected paths start from. */
+function rejectionBase(item, record) {
+  return {
     accession: String(item.external_id),
     cik: null,
     subject: item.subject,
@@ -105,9 +103,28 @@ export function store(db, record) {
     rawPath: record.rawPath ?? null,
     rawSha256: record.rawSha256 ?? null,
     sourceUrl: record.sourceUrl,
-    sourceId: id,
-    provenanceFloor: provenance_floor
+    sourceId: record.source.id,
+    provenanceFloor: record.source.provenance_floor
   };
+}
+
+/** Write the day the workbook describes, then derive both kinds from the series. */
+export function store(db, record) {
+  const item = record.candidate;
+  if (!record.parsed?.ok) {
+    const why = record.parsed?.rejection ?? { code: "malformed_document", message: "unreadable workbook" };
+    upsertInboxRow(db, rejectionBase(item, record), "rejected", { rejectReason: `${why.code}: ${why.message}` });
+    // Thrown, not returned: a rejected day must keep its cursor so the next run retries it.
+    throw new Error(`The ${item.root} workbook was rejected (${why.code}); the cursor was not moved.`);
+  }
+  const document = record.parsed.document;
+  const day = document.activity_date;
+  const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
+  if (!document.matches_expected) {
+    // A snapshot is fetched by day; one describing another day would stamp the wrong date.
+    throw new Error(`The workbook is as of ${day} but ${String(item.external_id).split("|")[1]} was requested; the cursor was not moved.`);
+  }
+  const base = rejectionBase(item, record);
 
   upsertContractStub(db, {
     ticker: document.contract,
@@ -117,7 +134,7 @@ export function store(db, record) {
     firstNoticeDay: firstNoticeDay(document.contract, { previousTradingDay })
   });
   upsertRegisteredStock(db, document.contract, day, document);
-  advanceSourceCursor(db, id, item.subject, {
+  advanceSourceCursor(db, record.source.id, item.subject, {
     externalId: day, accepted_at: item.accepted_at ?? null, at: record.fetchedAt
   });
 
@@ -128,7 +145,8 @@ export function store(db, record) {
   const drain = drainSignal(document.registered, prior);
   const strongest = [cover, drain].filter(Boolean).sort((a, b) => b.ratio - a.ratio)[0] ?? null;
   const metal = CONTRACT_ROOTS[document.root];
-  const observedAt = item.accepted_at ?? `${document.report_date}T22:00:00.000Z`;
+  // The report dates itself; the candidate day is only when we asked.
+  const observedAt = `${document.report_date}T22:00:00.000Z`;
   const emitted = [];
 
   if (strongest) {
@@ -141,7 +159,7 @@ export function store(db, record) {
       observedAt, publication: document.report_date, informedAt: day, anticipatory: 1,
       sourceKind: "comex_registrar", sourceUrl: record.sourceUrl,
       title: `Registered ${metal} cover thin`,
-      detail: `${metal}: ${legs.join("; ")}; ${document.registered} registered against ${paper}, `
+      detail: `${metal}: ${legs.join("; ")}; ${document.registered} registered, ${paper}, `
         + `report of ${day} published ${document.report_date}.`,
       excerpt: { registered: document.registered, withdrawn: document.withdrawn, open_interest: openInterest, prior: prior?.registered ?? null }
     });
@@ -191,4 +209,4 @@ export const comexRegistrarSource = Object.freeze({
   actorKey
 });
 
-export { ROOTS as REGISTRAR_ROOTS, pathOf as registrarPathOf, sourceFields };
+export { ROOTS as REGISTRAR_ROOTS, pathOf as registrarPathOf };

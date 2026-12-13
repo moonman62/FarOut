@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { DB_PATH, MODE } from "../src/config.js";
+import { contractHealth } from "../src/repo.js";
 
 const hard = [];
 const warn = [];
@@ -35,28 +36,24 @@ try {
 
   // The futures desk. A contract without a first notice day cannot gate its notice kinds, and a
   // stale registered series means the supply side has stopped reporting.
-  const contracts = count("SELECT COUNT(*) n FROM issuers WHERE subject_class = 'contract'");
-  if (contracts) {
-    const undatedContracts = count(`SELECT COUNT(*) n FROM issuers WHERE subject_class = 'contract'
-      AND COALESCE(contract_first_notice_day, '') = ''`);
-    if (undatedContracts) hard.push(`${undatedContracts} contracts have no first notice day`);
-    const malformed = count(`SELECT COUNT(*) n FROM issuers WHERE subject_class = 'contract'
-      AND contract_first_notice_day IS NOT NULL AND contract_first_notice_day NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`);
-    if (malformed) hard.push(`${malformed} contracts have a non-ISO first notice day`);
+  const health = contractHealth(db);
+  if (health.contracts.length) {
+    const undated = health.contracts.filter((row) => !row.contract_first_notice_day);
+    if (undated.length) hard.push(`${undated.length} contracts have no first notice day`);
+    const malformed = health.contracts.filter((row) => row.contract_first_notice_day
+      && !/^\d{4}-\d{2}-\d{2}$/.test(row.contract_first_notice_day));
+    if (malformed.length) hard.push(`${malformed.length} contracts have a non-ISO first notice day`);
 
-    const stranded = count(`SELECT COUNT(*) n FROM issuers i WHERE i.subject_class = 'contract'
-      AND NOT EXISTS (SELECT 1 FROM registered_stock r WHERE r.ticker = i.ticker)`);
-    if (stranded) warn.push(`${stranded} contracts have no registered stock row`);
+    const stranded = health.contracts.filter((row) => !health.stocked.has(row.ticker));
+    if (stranded.length) warn.push(`${stranded.length} contracts have no registered stock row`);
 
     const today = new Date().toISOString().slice(0, 10);
-    const roots = db.prepare(`SELECT i.contract_root AS root, MAX(r.d) AS day FROM registered_stock r
-      JOIN issuers i ON i.ticker = r.ticker GROUP BY i.contract_root`).all();
-    for (const root of roots) {
-      const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.day}T00:00:00Z`)) / 86_400_000);
+    for (const root of health.newestByRoot) {
+      const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.d}T00:00:00Z`)) / 86_400_000);
       if (age > 4) warn.push(`registered ${root.root} series is ${age} days old`);
     }
-    const cover = count(`SELECT COUNT(*) n FROM issuers WHERE subject_class = 'contract' AND COALESCE(contract_open_interest, 0) = 0`);
-    if (cover) console.log(`contracts ${contracts}, ${cover} without paper interest (cover unavailable)`);
+    const unpriced = health.contracts.filter((row) => !health.priced.has(row.ticker));
+    console.log(`contracts ${health.contracts.length}, ${unpriced.length} without paper interest (cover unavailable)`);
   }
 
   const last = db.prepare("SELECT status, started_at FROM ingest_runs ORDER BY id DESC LIMIT 1").get();

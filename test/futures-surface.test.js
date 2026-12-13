@@ -25,9 +25,10 @@ test("a contract dossier carries its delivery facts and both series", () => {
   assert.ok(payload.contract, "the contract block exists");
   assert.equal(payload.contract.root, "SI");
   assert.match(payload.contract.first_notice_day, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(payload.contract.cover_state, "unavailable", "no paper interest is reported by COMEX");
-  assert.equal(payload.contract.cover_days, null);
+  assert.equal(payload.contract.cover_state, "reported", "the fixture carries paper interest");
+  assert.equal(payload.contract.cover_days, 19.5);
   assert.equal(payload.contract.series.length, 11, "the seeded eleven-session drain");
+  assert.equal(payload.contract.notices.length, 5);
   assert.ok(payload.contract.notices.length >= 1);
   assert.ok(payload.contract.series[0].d < payload.contract.series.at(-1).d, "series run oldest first");
   assert.equal(payload.lens_counts.futures, payload.signals.length);
@@ -36,7 +37,7 @@ test("a contract dossier carries its delivery facts and both series", () => {
 test("the seeded squeeze shows on the contract page as two futures signals", () => {
   const payload = dossier(silver);
   const kinds = payload.signals.map((signal) => signal.kind).sort();
-  assert.deepEqual(kinds, ["notice_unstopped", "registered_cover_low"]);
+  assert.deepEqual(kinds, ["notice_queue_build", "notice_unstopped", "registered_cover_low"]);
   assert.ok(payload.signals.every((signal) => signal.lens === "futures"));
 });
 

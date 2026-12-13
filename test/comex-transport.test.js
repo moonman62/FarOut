@@ -99,6 +99,23 @@ test("an empty 200 and an unreadable archive answer both fail loudly", async () 
   });
 });
 
+test("an archive 429 is retried once", async () => {
+  const snapshot = "http://web.archive.org/web/20261212023105id_/" + URL_;
+  let calls = 0;
+  const get = async (target) => {
+    if (target === URL_) return { status: 403, bytes: Buffer.from("{}") };
+    if (target === AVAIL) {
+      const body = JSON.stringify({ archived_snapshots: { closest: { available: true, url: snapshot, timestamp: "20261212023105" } } });
+      return { status: 200, bytes: Buffer.from(body) };
+    }
+    calls += 1;
+    return calls === 1 ? { status: 429, bytes: Buffer.from("") } : { status: 200, bytes: Buffer.from("ok") };
+  };
+  const result = await fetchArtifact(PATH, { get, pace: noPace, now: NOW });
+  assert.equal(result.route, "archive");
+  assert.equal(calls, 2);
+});
+
 test("the pace runs before every request, per host", async () => {
   const order = [];
   const pace = async (host) => { order.push(host); };

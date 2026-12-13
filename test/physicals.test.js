@@ -45,9 +45,9 @@ test("unstopped notices are measured against the day's notices", () => {
 });
 
 test("queue building needs paper interest and a full share of it", () => {
-  assert.equal(queueBuildSignal({ notices: 20, openInterest: 100 }), null);
-  assert.equal(queueBuildSignal({ notices: 21, openInterest: 100 }).kind, "notice_queue_build");
-  assert.equal(queueBuildSignal({ notices: 21, openInterest: null }), null);
+  assert.equal(queueBuildSignal({ notices: 200, openInterest: 10000 }), null, "2% is the line");
+  assert.equal(queueBuildSignal({ notices: 201, openInterest: 10000 }).kind, "notice_queue_build");
+  assert.equal(queueBuildSignal({ notices: 201, openInterest: null }), null);
 });
 
 test("the delivery window is inclusive at thirty days and closed beyond", () => {

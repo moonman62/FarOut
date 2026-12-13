@@ -59,10 +59,13 @@ test("a section without a total row rejects the document and names the section",
   assert.match(result.rejection.message, /GOLD/);
 });
 
-test("a report without a business date or without any section rejects", () => {
+test("a report without a business date rejects; a dated report with no section is an empty day", () => {
   assert.equal(parseNoticePages([page([460, [[36, "CONTRACT:"], [108, "DECEMBER 2026 COMEX 100 GOLD FUTURES"]]])]).rejection.code, "no_business_date");
-  assert.equal(parseNoticePages([page([500, [[36, "BUSINESS DATE: 12/11/2026"]]])]).rejection.code, "no_contracts");
   assert.equal(parseNoticePages([]).rejection.code, "no_business_date");
+  const empty = parseNoticePages([page([500, [[36, "BUSINESS DATE: 12/11/2026"]]])]);
+  assert.equal(empty.ok, true);
+  assert.equal(empty.document.empty, true);
+  assert.equal(empty.document.business_date, "2026-12-11");
 });
 
 test("unmatched notices are readable: issued above stopped", () => {

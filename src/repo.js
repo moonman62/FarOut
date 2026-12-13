@@ -796,15 +796,16 @@ export function noticeSeries(db, ticker, { days = 30 } = {}) {
 }
 
 /** The contract stubs, for the desk's contract count and the FND refresh. */
-export function contractStubs(db) {
-  return db.prepare("SELECT ticker, contract_root, contract_month, contract_first_notice_day FROM issuers WHERE subject_class = 'contract' ORDER BY ticker").all();
-}
-
-/** The newest series day per root, for the go-live age check. */
-export function newestRegisteredDay(db) {
-  return db.prepare(`
-    SELECT contract_root AS root, MAX(d) AS d FROM registered_stock r
-    JOIN issuers i ON i.ticker = r.ticker GROUP BY contract_root`).all();
+/** Everything the go-live doctor asks about the futures desk, in one read. */
+export function contractHealth(db) {
+  const contracts = db.prepare(`SELECT ticker, contract_root, contract_first_notice_day
+    FROM issuers WHERE subject_class = 'contract' ORDER BY ticker`).all();
+  const newestByRoot = db.prepare(`SELECT i.contract_root AS root, MAX(r.d) AS d FROM registered_stock r
+    JOIN issuers i ON i.ticker = r.ticker GROUP BY i.contract_root`).all();
+  const stocked = new Set(db.prepare("SELECT DISTINCT ticker FROM registered_stock").all().map((row) => row.ticker));
+  const priced = new Set(db.prepare("SELECT ticker FROM issuers WHERE COALESCE(contract_open_interest, 0) > 0")
+    .all().map((row) => row.ticker));
+  return { contracts, newestByRoot, stocked, priced };
 }
 
 export function upsertActor(db, {

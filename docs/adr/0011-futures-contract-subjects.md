@@ -11,9 +11,10 @@ months of the same metal differ in supply.
 
 ## Decision
 
-Store a contract as an `issuers` row with `subject_class = 'contract'`, `cik = ''`, and three
-columns: `contract_root`, `contract_month`, `contract_first_notice_day`. Every equity-only path
-(universe refresh, price and float fetches, the alias table) filters on `subject_class = 'issuer'`.
+Store a contract as an `issuers` row with `subject_class = 'contract'`, `cik = ''`, and four columns: `contract_root`, `contract_month`, `contract_first_notice_day` and
+`contract_open_interest`. The equity-only paths that sweep the table (universe refresh, price and
+float fetches, the alias table) skip contract rows; `listIssuers` takes an optional `subjectClass`
+filter rather than hiding half the table unconditionally.
 
 `src/contracts.js` owns the key: `GC` + `Z26` → `GCZ26`. The key is immutable at roll, so December
 stays `GCZ26` when January becomes front and a signal never drifts to another contract mid-life.

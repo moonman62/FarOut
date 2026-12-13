@@ -6,8 +6,6 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 
 CREATE TABLE IF NOT EXISTS issuers (
-  -- A futures contract is a subject but not an issuer: same row shape, its own class. The delivery
-  -- month is the immutable half of the key, and the first notice day gates the notice kinds.
   ticker TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   sector TEXT NOT NULL,
@@ -29,7 +27,9 @@ CREATE TABLE IF NOT EXISTS issuers (
   subject_class TEXT NOT NULL DEFAULT 'issuer',
   contract_root TEXT,
   contract_month TEXT,
-  contract_first_notice_day TEXT
+  contract_first_notice_day TEXT,
+  -- Paper interest, when a source can supply it; cover stays unavailable until then.
+  contract_open_interest REAL
 );
 
 -- The physical series behind a contract, written before any classification so signals rebuild.

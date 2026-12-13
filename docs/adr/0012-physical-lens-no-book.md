@@ -14,9 +14,10 @@ with no price series behind a contract and no actor to weight.
 `eligibility_rule: always` — every threshold print reaches the index — and no book slot. A contract is
 research, not a pick. Nothing in the ledger, the book builder or the ledger-day rules changes.
 
-Thresholds are strict and absolute: cover under three days, registered down 30% over ten sessions,
-withdrawals over 20% of registered, unmatched notices over half a day's notices. The notice kinds
-additionally fire only inside the thirty days before first notice day.
+Thresholds are absolute, never relative to each contract's own recent range: cover under three days,
+registered down 30% over ten sessions, withdrawals over 20% of registered, day-one notices over 2% of
+paper interest, unmatched notices over half a day's notices. The notice kinds additionally fire only
+inside the thirty days before first notice day.
 
 ## Considered options
 

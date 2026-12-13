@@ -17,9 +17,10 @@ import { extractPdfText } from "../document-text.js";
 import { parseNoticePages } from "../notices.js";
 import { contractName, firstNoticeDay } from "../contracts.js";
 import {
-  contractOpenInterest, contractStub, ingestSignal, upsertContractStub, upsertDeliveryNotice, upsertInboxRow
+  contractOpenInterest, contractStub, ingestSignal, noticeSeries, upsertContractStub, upsertDeliveryNotice, upsertInboxRow
 } from "../repo.js";
-import { insideDeliveryWindow, physicalSignal, queueBuildSignal, unstoppedSignal } from "../physicals.js";
+import { insideDeliveryWindow, queueBuildSignal, unstoppedSignal } from "../physicals.js";
+import { physicalSignal } from "../physical-signal.js";
 import { sourceFields } from "./contract.js";
 
 const SUBJECT = "publication";
@@ -107,11 +108,8 @@ export async function parse(bytes, item, context = {}) {
 /** Write the tape and one inbox row. Signals are derived later, from these rows. */
 export function store(db, record) {
   const item = record.candidate;
-  const { id, provenance_floor } = record.source;
   const day = String(item.external_id);
-  const document = record.parsed.document;
   const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
-
   const base = {
     accession: day,
     cik: null,
@@ -122,13 +120,21 @@ export function store(db, record) {
     rawPath: record.rawPath ?? null,
     rawSha256: record.rawSha256 ?? null,
     sourceUrl: record.sourceUrl,
-    sourceId: id,
-    provenanceFloor: provenance_floor
+    sourceId: record.source.id,
+    provenanceFloor: record.source.provenance_floor
   };
+
+  if (!record.parsed?.ok) {
+    const why = record.parsed?.rejection ?? { code: "malformed_document", message: "unreadable report" };
+    upsertInboxRow(db, base, "rejected", { rejectReason: `${why.code}: ${why.message}`, periodOfReport: day });
+    // Thrown, not returned: a rejected day must keep its cursor so the next run retries it.
+    throw new Error(`The ${day} notice report was rejected (${why.code}); the cursor was not moved.`);
+  }
+  const document = record.parsed.document;
 
   if (document.empty) {
     // The inbox has no `skipped` state; an empty publication is a parsed document with an empty note.
-    upsertInboxRow(db, base, "parsed", { note: `No delivery notices published for ${day} (${route}).`, periodOfReport: day });
+    upsertInboxRow(db, base, "parsed", { note: `no notices published for ${day} (${route}).`, periodOfReport: day });
     return { state: "parsed", rejection: null, row_keys: [] };
   }
   if (document.business_date !== day) {
@@ -143,19 +149,28 @@ export function store(db, record) {
   // The notice kinds fire only inside the delivery window; outside it the tape is still stored, and
   // the note says how many rows were suppressed so a quiet lens is explained rather than mysterious.
   let suppressed = 0;
+  let noNoticeDay = 0;
   const emitted = [];
   for (const row of document.rows) {
     const fnd = contractStub(db, row.contract)?.contract_first_notice_day ?? firstNoticeDay(row.contract, { previousTradingDay });
+    if (!fnd) {
+      noNoticeDay += 1;
+      continue;
+    }
     if (!insideDeliveryWindow(day, fnd)) {
       suppressed += 1;
       continue;
     }
     const openInterest = contractOpenInterest(db, row.contract);
-    for (const facts of [unstoppedSignal(row), queueBuildSignal({ notices: row.notices, openInterest })]) {
+    // Queue building is a day-one read: after the first notice day of a contract's life the count is a
+    // running total, not a queue being opened.
+    const factsList = [unstoppedSignal(row)];
+    if (noticeSeries(db, row.contract).length === 1) factsList.push(queueBuildSignal({ notices: row.notices, openInterest }));
+    for (const facts of factsList) {
       if (!facts) continue;
       const signal = physicalSignal({
         source: record.source, facts, contract: row.contract, day,
-        observedAt: item.accepted_at ?? `${day}T22:00:00.000Z`, publication: day, sourceKind: "comex_notice",
+        observedAt: `${day}T22:00:00.000Z`, publication: day, sourceKind: "comex_notice",
         sourceUrl: record.sourceUrl,
         title: facts.kind === "notice_unstopped" ? "Delivery notices left unmatched" : "Delivery queue building",
         detail: facts.kind === "notice_unstopped"
@@ -175,7 +190,7 @@ export function store(db, record) {
   const issued = document.rows.reduce((sum, row) => sum + row.notices, 0);
   upsertInboxRow(db, base, "parsed", {
     note: `${document.rows.length} tracked contract(s), ${issued} notice(s), ${stopped} stopped, ${emitted.length} signal(s), `
-      + `${suppressed} row(s) outside the delivery window, via ${route}`
+      + `${suppressed} row(s) outside the delivery window${noNoticeDay ? `, ${noNoticeDay} with no first notice day` : ""}, via ${route}`
       + `${untracked.length ? `; untracked: ${untracked.join("; ")}` : ""}.`,
     periodOfReport: day
   });

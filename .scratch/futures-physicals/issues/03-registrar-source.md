@@ -10,7 +10,7 @@ A `comex-registrar` source that fetches the daily warehouse stock report, stores
 ## Work
 
 - Module in `src/sources/comex-registrar.js` behind the contract: descriptor per the spec, `document.kind` per the report's real format (see the access probe note in `spec.md`), `discover` walking report dates for the three metals, `fetch`, `parse`, `store`, `documentUrl`, `actorKey() => null`.
-- Cursor subject is the report day; `external_id` is the report day. A day already stored is not refetched.
+- The cursor subject is the metal root and `external_id` is `root|day`; discovery skips a root whose cursor already names today's target, so a rerun costs no request.
 - Parse yields one row per metal with registered and withdrawn lots, and fails loudly on an unknown metal rather than half-storing.
 - `store` writes `registered_stock(ticker, d, registered, withdrawn)` plus an inbox row with the mapped and unmapped metals in the note.
 - Series table added to `src/schema.sql` with its primary key.

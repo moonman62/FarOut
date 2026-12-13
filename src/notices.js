@@ -10,6 +10,7 @@
 // retry.
 
 import { codeForMonthName } from "./contracts.js";
+import { usDate } from "./dates.js";
 
 const ROOT_BY_PRODUCT = [
   [/\bGOLD\b/, "GC"],
@@ -35,11 +36,6 @@ function rowsOf(page) {
 const text = (group) => group.map((item) => item.text).join(" ").replace(/\s+/g, " ").trim();
 const after = (group, label) => text(group).slice(label.length).trim();
 const tagged = (group, label) => text(group).startsWith(label);
-
-function usDate(value) {
-  const match = /(\d{2})\/(\d{2})\/(\d{4})/.exec(value ?? "");
-  return match ? `${match[3]}-${match[1]}-${match[2]}` : null;
-}
 
 /** The ISSUED/STOPPED pair of a TOTAL row, by column bound. */
 function pairOf(group) {
@@ -128,6 +124,9 @@ export function parseNoticePages(pages) {
       month_to_date: monthToDate ?? null
     });
   }
-  if (!sections.length && !untracked.length) return rejection("no_contracts", "The report lists no contract section.");
+  // A published day with no deliveries is a real fact, not a malformed report.
+  if (!sections.length && !untracked.length) {
+    return { ok: true, document: { empty: true, business_date: businessDate, rows: [], untracked: [] } };
+  }
   return { ok: true, document: { business_date: businessDate, rows: sections, untracked } };
 }

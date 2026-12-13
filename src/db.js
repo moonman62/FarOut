@@ -33,6 +33,8 @@ const SIGNAL_COLUMNS = {
   days_to_cover: "REAL",
   days_to_cover_state: "TEXT",
   ratio_tiers_json: "TEXT",
+  // A signal readable before its contract's delivery window: the anticipation, not the event.
+  anticipatory: "INTEGER NOT NULL DEFAULT 0",
   notification_date: "TEXT",
   document_type: "TEXT",
   plan_flag: "INTEGER NOT NULL DEFAULT 0",

@@ -7,6 +7,7 @@
 // count that changes would otherwise silently shift the totals.
 
 import { MONTH_CODES, contractKey } from "./contracts.js";
+import { usDate } from "./dates.js";
 
 const ROOT_BY_METAL = { GOLD: "GC", SILVER: "SI", COPPER: "HG" };
 const rejection = (code, message) => ({ ok: false, rejection: { code, message } });
@@ -17,11 +18,6 @@ const TOTALS = /^TOTAL REGISTERED\b/i;
 /** Column indices in the report's own layout: WITHDRAWN and TOTAL TODAY on the totals row. */
 const WITHDRAWN_COLUMN = 4;
 const TOTAL_TODAY_COLUMN = 7;
-
-function usDate(value) {
-  const match = /(\d{2})\/(\d{2})\/(\d{4})/.exec(String(value ?? ""));
-  return match ? `${match[3]}-${match[1]}-${match[2]}` : null;
-}
 
 const cell = (row, index) => (row?.[index] == null ? "" : String(row[index]).trim());
 
@@ -60,7 +56,10 @@ export function parseStockSheets(sheets, { expected = null, day } = {}) {
   if (!rows.length) return rejection("empty_workbook", "The stock workbook has no rows.");
 
   const metal = metalOf(rows);
-  if (!metal) return rejection("no_metal", "The stock workbook names no tracked metal.");
+  if (!metal) {
+    const title = rows.map((row) => cell(row, 0)).find(Boolean) ?? "untitled";
+    return rejection("no_metal", `The stock workbook names no tracked metal (title "${title}").`);
+  }
   const root = ROOT_BY_METAL[metal];
   if (expected && root !== expected) return rejection("wrong_metal", `The workbook is ${metal}, expected ${expected}.`);
 
