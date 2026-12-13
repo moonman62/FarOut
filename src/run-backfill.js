@@ -1,12 +1,14 @@
-// The calibration backfill job: twelve months of Form 4 history, manual, resumable, no ledger.
+// The calibration backfill job: twelve months of Form 4 and House PTR history, manual, resumable,
+// no ledger.
 //
-// `runBackfill(db, { transport, now })` is the seam the backfill suite drives. It walks each
-// resolved universe issuer's submissions history pages newest first, stops at the window floor,
-// fetches and stores filings at the transport's polite pace, and prices the dates it stores with
-// explicit chart windows (Yahoo cannot serve a `range` older than a year). Progress is per issuer
-// and per completed page, so a killed run resumes rather than restarting; a completed issuer is
-// skipped unless `restart` is set. It never creates ledger picks or cohorts: the ledger is the
-// nightly job's business, and go-live must start from an empty forward record.
+// `runBackfill(db, { transport, now })` is the seam the backfill suite drives. Each source walks its
+// own history through the same intake seam — EDGAR submissions pages per issuer, or House annual
+// index pages per year — stops at the window floor, fetches and stores documents at the transport's
+// polite pace, and prices the dates it stores with explicit chart windows (Yahoo cannot serve a
+// `range` older than a year; the House source does this through its pre-store `price` hook).
+// Progress is per issuer and per completed page, so a killed run resumes rather than restarting; a
+// completed unit is skipped unless `restart` is set. It never creates ledger picks or cohorts: the
+// ledger is the nightly job's business, and go-live must start from an empty forward record.
 
 import {
   BACKFILL_MONTHS,
