@@ -122,6 +122,24 @@ day heals from the same index on the next run.
    no ledger cohort or pick, and the nightly pass will not later re-price those rows, so treat a
    missing backfill bar as a pending expectation that only a backfill retry clears.
 
+### FINRA short-interest outage
+
+The positioning stages are independent of the filing sources. A failed async job, a 204 on a derived
+cycle or an empty/malformed result fails only `finra-short`; the cursor stays on the last settlement
+taken, so the next run retries the same cycle rather than skipping it.
+
+1. Confirm the failing source in the strip or `sources[]`. Do not run `pnpm ingest:resume` for it.
+2. Run `pnpm finra:probe` once by hand. It is read-only: no database and no raw file. It derives the
+   latest official cycle and prints the result hash; pin a cycle with
+   `pnpm finra:probe --settlement=YYYY-MM-DD --limit=5` when the probe itself looks wrong.
+3. A 204 is normal before the official seventh-business-day publication; check the derived date in
+   the probe line before treating it as an outage.
+4. An empty or malformed cycle leaves the cursor alone by design. Re-run `pnpm ingest` after the host
+   recovers; the probe proves the same cycle is readable first.
+5. A missed publication catches up in order on the next run while it stays inside the seven-day
+   window. The twelve-month backfill is calibration-only and is not a recovery path for the forward
+   ledger.
+
 ### OCC source outage
 
 The OCC stage is independent of both filing sources. A `404` or a malformed body is one typed symbol
@@ -130,8 +148,9 @@ failing, marks `occ-options` `failed` in `sources[]` and leaves `sec-form4` and 
 
 1. Confirm the failing source in the strip or `sources[]`. An OCC failure beside a healthy filing
    source is not an EDGAR throttle: do not run `pnpm ingest:resume` for it.
-2. Run `pnpm occ:probe` (or `pnpm occ:probe <SYMBOL>`) once by hand. A typed `not_found` or
-   `thin_symbol` for a single name is normal; a run of transport failures points at the host.
+2. Run `pnpm occ:probe` (or `pnpm occ:probe <SYMBOL>`) once by hand. It is read-only and keeps the
+   live cache cold (`cacheDir: null`). A typed `not_found` or `thin_symbol` for a single name is
+   normal; a run of transport failures points at the host.
 3. The report day is always the prior completed session, so the nightly never depends on today's
    publication landing. A missed night is recovered on the next run of that same day, or by running
    `pnpm ingest` again; the raw JSON cache makes that rerun free for the symbols it already fetched.
@@ -278,6 +297,7 @@ on the next run. To run one night by hand without the task: `pnpm ingest`.
 | `pnpm ledger [--json]` | Read the verdict; read-only |
 | `pnpm filings:retry <accession>` | Re-open one rejected filing |
 | `pnpm members:refresh` | Refresh the official member list and committees now |
+| `pnpm finra:probe [--settlement=YYYY-MM-DD] [--limit=N]` | Read-only FINRA cycle fetch + hash |
 | `pnpm occ:probe [SYMBOL]` | Read-only OCC volume + series check for one symbol |
 | `pnpm resolve --actor=<id> --bioguide=<id>` | Promote one queued unresolved filer onto the official member |
 | `pnpm schedule` / `pnpm schedule:show` / `pnpm schedule:unregister` | Manage the task |
