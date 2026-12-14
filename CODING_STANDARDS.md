@@ -22,6 +22,7 @@ Read during review, not implementation.
 - `pnpm check` and `pnpm smoke` before commit; the hook enforces the former.
 - UI changes start as a prototype on `prototype/<name>` and merge only after approval.
 - Deleting a helper means deleting its CSS and call sites in the same commit.
+- Multi-line edits go through the editor one hunk at a time; a regex replace is for a single line. A `-replace` that matches nothing fails silently.
 - A new hook needs a caller test. A new refetch or replay path needs an idempotency test.
 - A ticket's status and checkboxes move in the commit that lands the work.
 - A source ticket is not done until one run against the real host is recorded in the ticket under a `## Live run` heading: the command, then the probe line showing what answered. Green fixtures are not evidence that the host works, and review checks the heading exists.
@@ -33,8 +34,10 @@ Read during review, not implementation.
 ## External data
 
 - External shapes are fixtures: capture one real sample before trusting a parser, and keep a read-only probe (`members:probe`, `house:probe`).
+- A stochastic input is fixtured from its real medium. A generated sample fixes shape only; a camera scan's skew, truncation and scale are the test, so the fixture is a real page.
 - Test through the real seam. A hand-built parse object is evidence for the store and never for the parser.
 - A threshold lands with its observed distribution in the spec **and in its ticket** (samples taken, observed range), and the probe prints the live ratio, so a wrong number shows on the first run.
+- An ADR claim about behaviour carries a `Verified against:` line naming the test or command that shows it. Writing the decision before the code is fine; claiming it works is not.
 - Encoding is checkable: no BOM, no double-encoded punctuation.
 
 

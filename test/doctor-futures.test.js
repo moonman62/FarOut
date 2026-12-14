@@ -40,6 +40,12 @@ test("a contract with no first notice day fails the doctor", () => {
   assert.match(result.out, /1 contracts have no first notice day/);
 });
 
+test("the doctor counts the OCR backlog", () => {
+  const result = withDb((db) => db.prepare(`INSERT INTO filings_inbox(source_id, accession, form_type, fetched_at, state)
+    VALUES('house-ptr','9116257','PTR','2026-12-10T00:00:00.000Z','needs_ocr')`).run());
+  assert.match(result.out, /scans waiting for OCR 1/);
+});
+
 test("a non-ISO first notice day fails, and a healthy desk reports the paper-interest gap", () => {
   const broken = withDb((db) => db.prepare("UPDATE issuers SET contract_first_notice_day = 'soon' WHERE ticker = 'HGF27'").run());
   assert.match(broken.out, /non-ISO first notice day/);
