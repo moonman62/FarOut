@@ -112,3 +112,16 @@ test("a late report keeps its own date and notes the day that was asked for", ()
     db.close();
   }
 });
+
+test("a rejected notice report stores its reason and holds the cursor", () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    const parsed = { ok: false, rejection: { code: "malformed_pdf", message: "boom" } };
+    assert.throws(() => store(db, record(db, parsed)), /rejected/);
+    const row = db.prepare("SELECT state, reject_reason FROM filings_inbox WHERE accession = ? AND source_id = ?").get(DAY, descriptor.id);
+    assert.equal(row.state, "rejected");
+    assert.match(row.reject_reason, /malformed_pdf: boom/);
+  } finally {
+    db.close();
+  }
+});

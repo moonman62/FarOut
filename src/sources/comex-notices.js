@@ -130,7 +130,7 @@ export function store(db, record) {
     const why = record.parsed?.rejection ?? { code: "malformed_document", message: "unreadable report" };
     upsertInboxRow(db, base, "rejected", { rejectReason: `${why.code}: ${why.message}`, periodOfReport: requested });
     // Thrown, not returned: a rejected day must keep its cursor so the next run retries it.
-    throw new Error(`The ${day} notice report was rejected (${why.code}); the cursor was not moved.`);
+    throw new Error(`The ${requested} notice report was rejected (${why.code}); the cursor was not moved.`);
   }
   const document = record.parsed.document;
   const day = document.business_date;
