@@ -224,12 +224,12 @@ function bandsOf(columns) {
 
 const inBand = (item, band) => between(item.x, band[0], band[1]);
 
-function rowFrom({ block, anchor, columns, bands, index, docId, footerY, warnings, ocr = false }) {
+function rowFrom({ block, anchor, bands, loose = false, index, docId, footerY, warnings }) {
   // A photographed row drifts a few pixels between cells, so the same-row test is looser for OCR.
-  const onRow = (item) => (ocr ? Math.abs(item.y - anchor.y) <= 12 : sameRow(item, anchor));
+  const onRow = (item) => (loose ? Math.abs(item.y - anchor.y) <= 12 : sameRow(item, anchor));
   const atAnchor = (band) => block.find((item) => onRow(item) && inBand(item, band));
   // A photographed row drifts too, so its asset and amount window is taller.
-  const rowTop = anchor.y - (ocr ? 60 : 14);
+  const rowTop = anchor.y - (loose ? 60 : 14);
 
   const owner = atAnchor(bands.owner)?.text ?? "";
   const relationship = OWNERS.get(owner.toUpperCase());
@@ -249,7 +249,6 @@ function rowFrom({ block, anchor, columns, bands, index, docId, footerY, warning
     .join(" ")
     .replace(/\s+/g, " ")
     .trim();
-  if (process.env.PTR_DEBUG) console.error(`DEBUG pre-asset row=${index} asset=${JSON.stringify(asset)}`);
   if (!asset) {
     warnings.push({ code: "row_without_asset", message: `Row ${index} has no asset and was skipped.` });
     return null;
@@ -281,7 +280,6 @@ function rowFrom({ block, anchor, columns, bands, index, docId, footerY, warning
   const comments = block.find((item) => inBand(item, bands.asset) && COMMENTS.test(item.text))?.text
     .match(COMMENTS)?.[1]?.trim() ?? null;
 
-  if (process.env.PTR_DEBUG) console.error(`DEBUG row=${index} anchor=${anchor.x},${anchor.y} asset=${JSON.stringify(asset)} date=${tradeDate} type=${JSON.stringify(type)}`);
   if (!tradeDate) {
     warnings.push({ code: "row_without_date", message: `Row ${index} has no valid transaction date and was skipped.` });
     return null;
@@ -328,6 +326,35 @@ function rowFrom({ block, anchor, columns, bands, index, docId, footerY, warning
  * @param {{docId:string}} context
  * @returns {{ok:true, document:object} | {ok:false, rejection:{code:string, message:string}, needsOcr?:true}}
  */
+/**
+ * Lay a page out into candidate rows. The seam: this is the only place that knows a page can be printed
+ * or photographed — a printed page cuts bands from its own header, a scan cuts them per row from the
+ * printed date, and a continued scan page borrows the last header it saw. The row reader below is
+ * medium-blind.
+ */
+function layoutPage(page, carried) {
+  const columns = headerColumns(page.items) ?? fuzzyHeaderColumns(page.items);
+  const usable = columns ?? (page.ocr ? carried : null);
+  if (!usable) return { columns, rows: [], footerY: -Infinity };
+  const bands = page.ocr ? null : bandsOf(usable);
+  const width = page.ocr ? Math.max(...page.items.map((item) => item.x), 1) : null;
+  const footerY = page.items.find((item) => item.text.startsWith("* For the complete list"))?.y ?? -Infinity;
+
+  const anchors = page.items
+    .filter((item) => (page.ocr ? new RegExp(DATE_LOOSE.source).test(item.text) : DATE.test(item.text))
+      && (bands ? inBand(item, bands.date) : true))
+    .sort((a, b) => b.y - a.y || a.x - b.x);
+
+  const rows = anchors.map((anchor, index) => {
+    const nextY = anchors[index + 1]?.y ?? -Infinity;
+    const block = page.items
+      .filter((item) => item.y > nextY && item.y >= anchor.y - 80 && item.y <= anchor.y + 3)
+      .sort((a, b) => b.y - a.y || a.x - b.x);
+    return { anchor, block, bands: bands ?? ocrBands(anchor, width), loose: page.ocr === true };
+  });
+  return { columns: usable, rows, footerY };
+}
+
 export function parsePtrPages(pages, { docId } = {}) {
   if (!docId) throw new Error("The House parser needs a DocID.");
   if (!pages?.length || pages.every((page) => !page.items?.length)) {
@@ -362,30 +389,10 @@ export function parsePtrPages(pages, { docId } = {}) {
 
   let carried = null;
   for (const page of pages) {
-    // A continued scan page has no header of its own: carry the columns a previous page established,
-    // and give a scanned page no bands at all — its rows cut their own from the printed date.
-    const columns = headerColumns(page.items) ?? fuzzyHeaderColumns(page.items);
-    if (columns) carried = columns;
-    const usable = columns ?? (page.ocr ? carried : null);
-    if (!usable) continue;
-    const bands = page.ocr ? null : bandsOf(usable);
-    const width = page.ocr ? Math.max(...page.items.map((item) => item.x), 1) : null;
-    const anchors = page.items
-      .filter((item) => (page.ocr ? new RegExp(DATE_LOOSE.source).test(item.text) : DATE.test(item.text)) && (bands ? inBand(item, bands.date) : true))
-      .sort((a, b) => b.y - a.y || a.x - b.x);
-    // The asterisk footnote line closes the last row's description; its URL sits in the asset band.
-    const footerY = page.items.find((item) => item.text.startsWith("* For the complete list"))?.y ?? -Infinity;
-
-    for (let position = 0; position < anchors.length; position++) {
-      const anchor = anchors[position];
-      const nextY = anchors[position + 1]?.y ?? -Infinity;
-      const block = page.items
-        .filter((item) => item.y > nextY && item.y >= anchor.y - 80 && item.y <= anchor.y + 3)
-        .sort((a, b) => b.y - a.y || a.x - b.x);
-      const row = rowFrom({
-        block, anchor, columns: usable, bands: bands ?? ocrBands(anchor, width), index: rowIndex, docId, footerY, warnings,
-        ocr: page.ocr === true
-      });
+    const laid = layoutPage(page, carried);
+    if (laid.columns) carried = laid.columns;
+    for (const entry of laid.rows) {
+      const row = rowFrom({ ...entry, index: rowIndex, docId, footerY: laid.footerY, warnings });
       if (!row) continue;
       filings ??= row.filings;
       rows.push(row);
