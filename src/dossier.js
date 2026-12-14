@@ -4,11 +4,14 @@ import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
   actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer,
-  noticeSeries, registeredSeries, openInterestOn
+  cotHistory, cotObservation, noticeSeries, registeredSeries, openInterestOn
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 import { coverText, ratioText } from "../public/ui.js";
 import { registeredCover } from "./physicals.js";
+import { classifyCohort } from "./cohort-signals.js";
+import { netShare } from "./cohort.js";
+import { COT_BASELINE_YEARS } from "./config.js";
 
 const byWeight = (a, b) => b.evidence.weight - a.evidence.weight;
 

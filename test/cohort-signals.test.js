@@ -34,13 +34,16 @@ test("a share below the line fires nothing", () => {
   assert.equal(result.facts.some((fact) => fact.kind === "dealer_net_short_extreme"), false);
 });
 
-test("the surge needs the ratio and the base floor", () => {
+test("the surge needs the ratio, the base floor and the observation floor", () => {
   const base = { ...row(100, 900), oi: 26_000 };
-  const fired = classifyCohort({ row: base, histories: {}, priorOi: { oi: 20_000 } });
-  assert.equal(fired.facts[0].kind, "open_interest_surge");
+  const fired = classifyCohort({ row: base, histories: { swap: build(100, 10) }, priorOi: { oi: 20_000 } });
+  assert.ok(fired.facts.some((fact) => fact.kind === "open_interest_surge"));
 
-  const thin = classifyCohort({ row: { ...row(100, 900), oi: 15_000 }, histories: {}, priorOi: { oi: 10_000 } });
-  assert.equal(thin.facts.length, 0, "10,000 is under the base floor");
+  const thin = classifyCohort({ row: { ...row(100, 900), oi: 15_000 }, histories: { swap: build(100, 10) }, priorOi: { oi: 10_000 } });
+  assert.equal(thin.facts.some((fact) => fact.kind === "open_interest_surge"), false, "10,000 is under the base floor");
+
+  const young = classifyCohort({ row: base, histories: { swap: build(12, 10) }, priorOi: { oi: 20_000 } });
+  assert.equal(young.facts.some((fact) => fact.kind === "open_interest_surge"), false, "twelve weeks cannot judge a four-week change");
 });
 
 test("a held leg does not stop the other leg from firing", () => {

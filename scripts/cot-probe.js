@@ -16,29 +16,40 @@ import {
 } from "../src/config.js";
 import { fetch as fetchArchive } from "../src/sources/cftc-cot.js";
 import { parseDisagg } from "../src/cot.js";
-import { percentile } from "../src/cohort.js";
+import { netShare, percentile } from "../src/cohort.js";
 import { moneyLong, swapShort } from "../src/cohort-signals.js";
 import { readZipEntry } from "../src/zip.js";
 
 const label = (root) => COT_MARKETS[root] ?? root;
 
-export async function probeCot({ weeks = 4, log = console.log, fetchImpl = fetchArchive } = {}) {
-  const year = String(new Date().getUTCFullYear());
-  const artifact = await fetchImpl({}, { external_id: `${year}-01-01` });
-  let text;
-  try {
-    text = readZipEntry(artifact.bytes, ".txt").bytes.toString("utf8");
-  } catch (err) {
-    log(`archive rejected: malformed_archive — ${err.message}`);
-    return { ok: false };
+export async function probeCot({ weeks = 4, years = 2, log = console.log, fetchImpl = fetchArchive } = {}) {
+  // A single year cannot reach the floor, so the baseline window walks back as far as asked.
+  const rows = [];
+  const seen = new Set();
+  for (let back = years - 1; back >= 0; back--) {
+    const year = String(new Date().getUTCFullYear() - back);
+    const artifact = await fetchImpl({}, { external_id: `${year}-01-01` });
+    let text;
+    try {
+      text = readZipEntry(artifact.bytes, ".txt").bytes.toString("utf8");
+    } catch (err) {
+      log(`archive ${year} rejected: malformed_archive — ${err.message}`);
+      return { ok: false };
+    }
+    const parsed = parseDisagg(text, { latestFor: () => null });
+    if (!parsed.ok) {
+      log(`archive ${year} rejected: ${parsed.rejection.code} — ${parsed.rejection.message}`);
+      return { ok: false };
+    }
+    for (const row of parsed.document.rows) {
+      const key = `${row.root}|${row.report_date}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push(row);
+    }
   }
-  const parsed = parseDisagg(text, { latestFor: () => null });
-  if (!parsed.ok) {
-    log(`archive rejected: ${parsed.rejection.code} — ${parsed.rejection.message}`);
-    return { ok: false };
-  }
+  rows.sort((a, b) => a.report_date.localeCompare(b.report_date));
 
-  const rows = parsed.document.rows;
   const dates = [...new Set(rows.map((row) => row.report_date))].sort();
   const recent = new Set(dates.slice(-weeks));
   let fired = 0;
@@ -61,6 +72,9 @@ export async function probeCot({ weeks = 4, log = console.log, fetchImpl = fetch
     log(`  as of ${latest.report_date}, open interest ${latest.oi} ${latest.units ?? ""}`);
     log(`  swap dealers ${nowSwap?.toFixed(1)}% net short (baseline ${swapBaseline?.toFixed(1) ?? "held"}, ${swap.length} weeks)`);
     log(`  managed money ${nowMoney?.toFixed(1)}% net long (baseline ${moneyBaseline?.toFixed(1) ?? "held"}, ${money.length} weeks)`);
+    const producer = latest.categories.prod_merc;
+    const producerShare = producer ? netShare(producer.long, producer.short, latest.oi) : null;
+    log(`  producers and merchants ${producerShare?.toFixed(1) ?? "n/a"}% net long`);
     log(`  surge ${surge == null ? "n/a" : `${(surge * 100).toFixed(1)}%`} against ${COI_SURGE_WEEKS} weeks back`);
     const wouldFire = [];
     if (swapBaseline != null && nowSwap != null && nowSwap >= swapBaseline) wouldFire.push("dealer_net_short_extreme");
@@ -76,10 +90,15 @@ export async function probeCot({ weeks = 4, log = console.log, fetchImpl = fetch
 
 const invokedDirectly = process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1]);
 if (invokedDirectly) {
-  const { values } = parseArgs({ args: process.argv.slice(2), options: { weeks: { type: "string" } }, allowPositionals: false });
+  const { values } = parseArgs({
+    args: process.argv.slice(2),
+    options: { weeks: { type: "string" }, years: { type: "string" } },
+    allowPositionals: false
+  });
   const weeks = Number.parseInt(values.weeks ?? "", 10) || 4;
+  const years = Number.parseInt(values.years ?? "", 10) || 2;
   try {
-    const result = await probeCot({ weeks });
+    const result = await probeCot({ weeks, years });
     if (!result.ok) process.exitCode = 1;
   } catch (err) {
     console.error(`cot probe failed: ${err.message}`);

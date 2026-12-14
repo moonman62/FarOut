@@ -49,9 +49,12 @@ try {
       if (age > 10) warn.push(`open interest for ${root.root} is ${age} days old (the report is weekly)`);
     }
     const unpriced = [...health.stocked].filter((root) => !health.priced.has(root));
-    if (unpriced.length) warn.push(`${unpriced.length} root(s) have registered stock and no open interest (cover unavailable)`);
+    // A reported cover with no open interest behind it is a number nobody can divide.
+    if (unpriced.length) hard.push(`${unpriced.length} root(s) have registered stock and no open interest`);
     console.log(`contracts ${health.contracts.length}, ${unpriced.length} root(s) without paper interest`);
   }
+
+  if (health.newestReport) console.log(`cohort report ${health.newestReport}, ${health.marketsSeen.length} market(s) seen`);
 
   const last = facts.lastRun;
   console.log(`universe ${facts.active} active, aliases ${facts.aliases}, floats ${coverage}%, unresolved ${facts.queued}`);

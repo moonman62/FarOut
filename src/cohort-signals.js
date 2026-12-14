@@ -45,7 +45,9 @@ export function classifyCohort({ row, histories = {}, priorOi = null }) {
     facts.push({ kind: leg.kind, share, percentile: baseline, ratio: share / baseline });
   }
 
-  if (priorOi) {
+  // The surge obeys the same floor: a percentage over four weeks says nothing on a short sample.
+  const observed = Math.max((histories.swap ?? []).length, (histories.m_money ?? []).length);
+  if (priorOi && observed >= COT_MIN_OBSERVATIONS) {
     const surge = surgeRatio(row.oi, priorOi.oi, COI_MIN_BASE);
     if (surge != null && surge >= COI_SURGE_RATIO) {
       facts.push({ kind: "open_interest_surge", ratio: surge / COI_SURGE_RATIO, surge });

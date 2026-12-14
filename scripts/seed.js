@@ -356,6 +356,12 @@ function seedFutures(db, now) {
   cohortHistory("SI", 40000);
   const drain = [1200000, 1180000, 1150000, 1120000, 1090000, 1050000, 1000000, 950000, 880000, 820000, 780000];
   series("SI", drain.map((stock, index) => [drain.length - 1 - index, stock, Math.round(stock * 0.03)]), 40000);
+  // The authored dealer read is on today: 71.4% net short, twice the mild fixture history.
+  for (const [category, long, short] of [["swap", 0.286, 0.714], ["m_money", 0.8, 0.2]]) {
+    db.prepare(`INSERT OR REPLACE INTO cot_observation(root,report_date,category,long,short,oi,units)
+      VALUES(?,?,?,?,?,?,'contracts')`)
+      .run("SI", day(0), category, Math.round(40000 * long), Math.round(40000 * short), 40000);
+  }
   // The first notice day opens the queue: 1,200 notices on day one, three percent of paper interest.
   db.prepare("INSERT INTO delivery_notice(ticker,d,notices,stopped) VALUES(?,?,?,?)")
     .run(silver, day(5), 1200, 300);

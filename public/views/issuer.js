@@ -67,6 +67,8 @@ export async function renderIssuer(ctx) {
         field("registered", contract.registered == null ? "no report" : fmt.qty(contract.registered)),
         field("withdrawn", contract.withdrawn == null ? "no report" : fmt.qty(contract.withdrawn)),
         field("paper interest", contract.open_interest == null ? "unavailable" : fmt.qty(contract.open_interest)),
+        field("dealers net short", cohortValue(contract.cohort, "swap")),
+        field("money net long", cohortValue(contract.cohort, "money")),
         field("confidence", `${Math.round(s.confidence * 100)}%`),
         field("consensus gap", s.consensus_gap),
         field("conviction", Number(s.components?.conviction ?? 0).toFixed(2)),
@@ -121,6 +123,19 @@ export async function renderIssuer(ctx) {
 
 function field(term, value) {
   return el("div", { class: "field" }, el("dt", {}, term), el("dd", {}, value));
+}
+
+/**
+ * A cohort share with the baseline it is measured against, or `held` under the observation floor. Two
+ * months of a root read the same, because the report is per metal.
+ */
+function cohortValue(cohort, side) {
+  if (!cohort) return el("span", { class: "sub" }, "no report");
+  if (cohort.held) return el("span", { class: "sub" }, `held, ${cohort.weeks} weeks`);
+  const share = side === "swap" ? cohort.swap_share : cohort.money_share;
+  const baseline = side === "swap" ? cohort.swap_baseline : cohort.money_baseline;
+  if (share == null) return el("span", { class: "sub" }, "not reported");
+  return el("span", {}, `${share.toFixed(1)}%`, baseline == null ? null : el("span", { class: "sub" }, ` vs ${baseline.toFixed(1)}%`));
 }
 
 /** Cover in days, or the named state when the report carries no paper interest to divide by. */

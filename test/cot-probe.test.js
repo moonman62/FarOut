@@ -16,13 +16,14 @@ test("the probe prints each tracked market and never writes", async () => {
     assert.match(output, new RegExp(`${root} .*(GOLD|SILVER|COPPER)`));
   }
   assert.match(output, /open interest \d+/);
-  assert.match(output, /line held, 3 weeks/, "the fixture is under the floor");
+  assert.match(output, /baseline held, 3 weeks/, "the fixture is under the floor");
   assert.match(output, /weeks in archive 3/);
+  assert.match(output, /producers and merchants/);
 });
 
 test("a rejected archive says so", async () => {
   const lines = [];
   const result = await probeCot({ log: (line) => lines.push(line), fetchImpl: async () => ({ bytes: Buffer.from("junk"), url: "u" }) });
   assert.equal(result.ok, false);
-  assert.match(lines.join("\n"), /archive rejected/);
+  assert.match(lines.join("\n"), /rejected/);
 });

@@ -13,7 +13,7 @@ extreme on copper. A typed threshold would need hand-tuning per market, and woul
 
 `dealer_net_short_extreme` and `managed_money_net_long_extreme` fire at the 90th percentile of that
 category's own net share over the trailing three years, from the observations the source itself stores.
-No kind fires under 100 stored weeks. The percentile is computed at classification time, so the
+No kind fires under 100 stored weeks — the surge included, so a four-week change is never judged on a fortnight of history. The percentile is computed at classification time, so the
 threshold moves with the market and with no config edit.
 
 ## Considered options

@@ -899,7 +899,11 @@ export function contractHealth(db) {
   const stocked = new Set(db.prepare("SELECT DISTINCT root FROM metal_registered_stock").all().map((row) => row.root));
   const priced = new Set(db.prepare("SELECT DISTINCT root FROM metal_open_interest").all().map((row) => row.root));
   const newestOi = db.prepare("SELECT root, MAX(d) AS d FROM metal_open_interest GROUP BY root").all();
-  return { contracts, newestByRoot, stocked, priced, newestOi };
+  const newestReport = db.prepare("SELECT MAX(report_date) AS d FROM cot_observation").get()?.d ?? null;
+  const marketsSeen = newestReport
+    ? db.prepare("SELECT DISTINCT root FROM cot_observation WHERE report_date = ?").all(newestReport).map((row) => row.root)
+    : [];
+  return { contracts, newestByRoot, stocked, priced, newestOi, newestReport, marketsSeen };
 }
 
 export function upsertActor(db, {

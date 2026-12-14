@@ -150,7 +150,8 @@ export function store(db, record) {
   const observedAt = `${document.report_date}T22:00:00.000Z`;
   const emitted = [];
 
-  if (strongest) {
+  // A root with no listed month has nothing to hang a read on; the series still stores.
+  if (strongest && ticker) {
     const legs = [];
     if (cover) legs.push(`cover ${cover.cover.days.toFixed(2)} days`);
     if (drain) legs.push(`registered down ${(drain.change * 100).toFixed(1)}% over ${FUTURES_REGISTERED_DRAIN_SESSIONS} sessions`);
@@ -169,7 +170,7 @@ export function store(db, record) {
   }
 
   const withdrawal = withdrawalSignal(document);
-  if (withdrawal) {
+  if (withdrawal && ticker) {
     const signal = physicalSignal({
       source: record.source, facts: withdrawal, contract: ticker, day,
       observedAt, publication: document.report_date, informedAt: day, anticipatory: 1,

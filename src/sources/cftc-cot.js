@@ -15,6 +15,7 @@ import {
   COT_RATIO_TIERS, COT_USER_AGENT
 } from "../config.js";
 import { etDate } from "../market-calendar.js";
+import { nyToUtc } from "../dates.js";
 import {
   cotHistory, cotObservation, frontContract, ingestSignal, latestCotReport, openInterestBefore,
   upsertCotObservation, upsertInboxRow, upsertOpenInterest
@@ -202,7 +203,7 @@ export function store(db, record) {
     for (const fact of facts) {
       const signal = physicalSignal({
         source: record.source, facts: fact, contract: ticker, day: row.report_date,
-        informedAt: row.report_date, observedAt: `${publication}T20:30:00.000Z`, publication,
+        informedAt: row.report_date, observedAt: nyToUtc(publication, "15:30"), publication,
         anticipatory: 1, sourceKind: "cftc_cot", sourceUrl: record.sourceUrl,
         title: fact.kind === "open_interest_surge"
           ? "Open interest surged"
@@ -222,7 +223,7 @@ export function store(db, record) {
   const skippedParts = Object.entries(document.skipped ?? {}).filter(([, count]) => count).map(([why, count]) => `${count} ${why}`);
   const note = `${markets.length} tracked market(s) over ${new Set(document.rows.map((row) => row.report_date)).size} report(s), `
     + `${observations} observation(s), ${emitted.length} signal(s)`
-    + `${held ? `, ${held} leg(s) held under the ${COT_MIN_OBSERVATIONS}-observation floor` : ""}`
+    + `${held ? `, ${held} row(s) held under the ${COT_MIN_OBSERVATIONS}-observation floor` : ""}`
     + `${homeless ? `, ${homeless} row(s) with no live contract` : ""}`
     + `${markets.length ? `: ${markets.join(", ")}` : ""}`
     + `${skippedParts.length ? `; skipped ${skippedParts.join(", ")}` : ""}`

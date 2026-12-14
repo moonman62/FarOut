@@ -121,3 +121,30 @@ test("queue building stays silent without paper interest", () => {
     db.close();
   }
 });
+
+test("a root cover fires once per day, on the front month, never on the back month", () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    upsertContractStub(db, { ticker: "GCZ26", name: "Gold December 2026", root: "GC", month: "Z26", firstNoticeDay: "2026-11-30" });
+    upsertContractStub(db, { ticker: "GCG27", name: "Gold February 2027", root: "GC", month: "G27", firstNoticeDay: "2027-01-29" });
+    upsertOpenInterest(db, "GC", "2026-12-01", 1000);
+    storeStock(db, stockRecord("GCZ26", "GC", "2026-12-01", 10, 0));
+    const rows = db.prepare("SELECT ticker FROM signals WHERE kind = 'registered_cover_low'").all();
+    assert.deepEqual(rows.map((row) => row.ticker), ["GCZ26"], "the front month carries the root read");
+  } finally {
+    db.close();
+  }
+});
+
+test("a report with no stub yet creates its own month and reads land on it", () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    upsertOpenInterest(db, "GC", "2026-12-01", 1000);
+    storeStock(db, stockRecord("GCZ26", "GC", "2026-12-01", 10, 50));
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 2, "cover and withdrawal both read the root");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM metal_registered_stock").get().n, 1, "the series stores by root");
+    assert.equal(db.prepare("SELECT ticker FROM signals LIMIT 1").get().ticker, "GCZ26");
+  } finally {
+    db.close();
+  }
+});
