@@ -12,7 +12,8 @@
 
 import { DB_PATH, MODE } from "../src/config.js";
 import { openDb } from "../src/db.js";
-import { FLOAT_PROXY_LABEL, FLOAT_REFRESH_DAYS, refreshFloats, staleFloatTargets } from "../src/floats.js";
+import { FLOAT_PROXY_LABEL, FLOAT_REFRESH_DAYS, refreshFloats } from "../src/floats.js";
+import { staleFloatTargets } from "../src/repo.js";
 import { createSecTransport } from "../src/sec.js";
 
 const args = process.argv.slice(2);
