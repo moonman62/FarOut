@@ -45,7 +45,7 @@ export function signalRow(signal, { showTicker = true } = {}) {
   const cells = [
     el("div", {}, fmt.date(signal.observed_at),
       el("div", { class: "sub" }, evidence.age_days != null ? fmt.ago(evidence.age_days) : "")),
-    showTicker ? el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(signal.ticker)}` }, signal.ticker) : null,
+    showTicker ? el("a", { class: "tick", href: `#/company/${encodeURIComponent(signal.ticker)}` }, signal.ticker) : null,
     el("div", {},
       el("div", { class: "evidence-title" }, signal.title),
       el("div", { class: "evidence-detail" }, signal.detail),
@@ -62,7 +62,7 @@ export function signalRow(signal, { showTicker = true } = {}) {
     `${signal.lag_days}d`,
     edge == null ? "—" : `${Math.round(edge * 100)}%`,
     signal.actor
-      ? el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name,
+      ? el("a", { href: `#/person/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name,
         signal.actor.alpha != null ? ` · α${signal.actor.alpha.toFixed(2)}` : "")
       : "—",
     el("div", {},

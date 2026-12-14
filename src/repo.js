@@ -568,7 +568,7 @@ export function accessionAlertDays(db, accession) {
 }
 
 const mapAlert = (row) => {
-  const dossier = `#/issuer/${encodeURIComponent(row.ticker)}`;
+  const dossier = `#/company/${encodeURIComponent(row.ticker)}`;
   return {
     id: row.id,
     ticker: row.ticker,

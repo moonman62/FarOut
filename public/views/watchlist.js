@@ -12,7 +12,7 @@ export async function renderWatchlist(ctx) {
       return mount(list, ctx.meta.empty
         ? liveEmpty(ctx.meta, "Nothing to watch yet")
         : empty("Nothing tracked yet", "Open a dossier and use watch.",
-          el("a", { class: "act", href: "#/opportunities" }, "Browse the tape")));
+          el("a", { class: "act", href: "#/ranked" }, "Browse the tape")));
     }
     mount(list, dataTable("Watchlist", [
       { label: "ticker" },
@@ -24,7 +24,7 @@ export async function renderWatchlist(ctx) {
       { label: "action" }
     ], data.items.map((item) => ({
       cells: [
-        el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker),
+        el("a", { class: "tick", href: `#/company/${encodeURIComponent(item.ticker)}` }, item.ticker),
         item.name,
         aix(item.aix, item.tier),
         tier(item.tier),

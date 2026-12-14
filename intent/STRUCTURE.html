@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Structure — STRUCTURE</title>
+<style>
+  :root{
+    --surface:#eaeae8; --surface-dim:#d9d9d7; --container:#e9ecef; --container-high:#d0d0d0;
+    --ink:#1a1a19; --variant:#505050; --outline:rgba(26,26,25,.14); --error:#e30613;
+    --unit:4px; --sm:12px; --md:24px; --lg:40px; --xl:64px;
+  }
+  *{box-sizing:border-box}
+  html{background:var(--surface)}
+  body{
+    margin:0;background:var(--surface);color:var(--ink);
+    font:400 18px/28px ServerMono, ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:800px;margin:0 auto;padding:var(--xl) var(--md) 96px}
+  header{padding-bottom:var(--lg);border-bottom:1px solid var(--outline)}
+  .kicker{font-size:12px;line-height:16px;letter-spacing:.02em;color:var(--variant);margin:0 0 var(--sm)}
+  h1{font-size:40px;line-height:48px;font-weight:400;letter-spacing:-.01em;margin:0 0 var(--md)}
+  .lede{margin:0 0 var(--md);color:var(--variant)}
+  .meta{margin:0;font-size:14px;line-height:20px;color:var(--variant)}
+  .pill{
+    display:inline-block;padding:12px 24px;border-radius:9999px;height:44px;
+    background:var(--ink);color:#f2f2f0;font-size:14px;line-height:20px;text-decoration:none;
+    transition:background-color 150ms ease-out
+  }
+  .pill:hover{background:var(--variant)}
+  .pill.secondary{background:transparent;color:var(--ink);border:1px solid var(--outline);line-height:18px}
+  .pill.secondary:hover{background:var(--container-high)}
+  nav{padding:var(--lg) 0;border-bottom:1px solid var(--outline)}
+  nav p{margin:0 0 var(--sm);font-size:12px;line-height:16px;letter-spacing:.02em;color:var(--variant)}
+  nav > ul{margin:0;padding-left:18px;font-size:16px;line-height:24px}
+  nav li{margin:2px 0}
+  nav ul ul{color:var(--variant);padding-left:18px;font-size:14px;line-height:20px}
+  a{color:inherit;text-decoration:none}
+  a:hover{text-decoration:underline;text-underline-offset:3px}
+  section{padding-top:var(--lg)}
+  .entry{padding:var(--md) 0;border-top:1px solid var(--outline)}
+  .entry:first-of-type{border-top:0}
+  h3{font-size:20px;line-height:28px;font-weight:400;margin:0 0 var(--sm);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+  h3 a{font-size:14px;line-height:20px;color:var(--variant)}
+  .dot{width:8px;height:8px;border-radius:9999px;background:var(--ink);margin-left:auto;flex:none;transform:translateY(-2px)}
+  .dot.frontier{background:transparent;box-shadow:inset 0 0 0 1px var(--ink)}
+  .dot.vetoed{background:transparent;box-shadow:inset 0 0 0 1px var(--variant);opacity:.6}
+  .read{margin:0 0 var(--sm)}
+  .forks{margin:0 0 var(--sm);padding-left:18px;color:var(--variant);font-size:16px;line-height:24px}
+  .forks li{margin:2px 0}
+  .consequence{margin:0 0 var(--sm);padding:var(--sm) var(--md);background:var(--surface-dim);border-radius:8px;color:var(--variant);font-size:16px;line-height:24px}
+  .decision{margin:0;padding:var(--sm) var(--md);background:var(--container);border-radius:8px;font-size:16px;line-height:24px}
+  .decision em{font-style:normal;color:var(--variant);display:block;font-size:12px;line-height:16px;letter-spacing:.02em;margin-bottom:2px}
+  footer{padding-top:var(--lg);border-top:1px solid var(--outline);color:var(--variant);font-size:14px;line-height:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <p class="kicker">Structure · STRUCTURE</p>
+    <h1>How this project is being read</h1>
+    <p class="lede">The tree the build descends. Settled nodes are decided, frontier nodes are open, vetoed nodes are kept so the shape of what was refused survives. Nothing under a frontier node is built.</p>
+    <p class="meta">22 nodes · 22 settled · 0 frontier · 0 vetoed</p>
+    <p class="meta" style="margin-top:var(--md)">
+      <a class="pill" href="STRUCTURE.graph.html">Open the graph</a>
+      
+    </p>
+  </header>
+  <nav>
+    <p>Contents</p>
+    <ul><li><a href="#n1">Front door · page · ◼ settled</a><ul><li><a href="#n1.1">The strongest three · component</a></li><li><a href="#n1.2">The one sentence · copy</a></li><li><a href="#n1.3">The doors · component</a></li><li><a href="#n1.4">Quiet day · state</a></li></ul></li><li><a href="#n2">Navigation shape · structure · ◼ settled</a><ul><li><a href="#n2.1">Footer as bottom navigation · structure</a></li><li><a href="#n2.2">Renames and aliases · structure</a></li><li><a href="#n2.3">The map · component</a></li></ul></li><li><a href="#n3">Language · vocabulary · ◼ settled</a><ul><li><a href="#n3.1">Replacement table · vocabulary</a></li><li><a href="#n3.2">Gloss placement · vocabulary</a></li><li><a href="#n3.3">Tier words · vocabulary</a></li></ul></li><li><a href="#n4">Plain reading of a row · component · ◼ settled</a></li><li><a href="#n5">Company page for a stranger · page · ◼ settled</a><ul><li><a href="#n5.1">Several signals · copy</a></li></ul></li><li><a href="#n6">What must not break · constraint · ◼ settled</a><ul><li><a href="#n6.1">Empty and error voice · copy</a></li><li><a href="#n6.2">Probe coverage · constraint</a></li></ul></li><li><a href="#n7">Explanation surfaces · page · ◼ settled</a><ul><li><a href="#n7.1">Contents · page</a></li><li><a href="#n7.2">Voice · copy</a></li></ul></li></ul>
+  </nav>
+  
+  <section id="sec-n1">
+    
+      <article class="entry" id="n1">
+        <h3><a href="#n1">n1</a> Front door · page · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The current default route is the ranked table, so the first screen is the most technical artefact on the desk; a front door has to be a page, not a modal or a first-run overlay [conv] · A front door earns the &quot;friendlier&quot; ask only if it opens on live state: a page that explains the desk in the abstract is a brochure and the reader still does not know what is happening today [guess] · `DESIGN.md` rule 1 forbids copy on data pages, so the front door must be written as an exception that is amended into the direction, not smuggled in [conv] · Prior art for the pattern (Bloomberg's terminal help screen, Koyfin's dashboard) is all either a menu or a widget board, and neither is this desk's voice [conv]</p>
+        <ul class="forks"><li>live state first, doors second — risk: a quiet day reads as an empty product</li><li>doors first, state third — risk: it becomes a brochure</li><li>no page, doors on top of the tape — risk: the tape is still what a stranger meets</li></ul>
+        <p class="consequence">the front door is the one page where a sentence of human copy is legitimate; the amendment to `DESIGN.md` has to say exactly where the exemption stops.</p>
+        <p class="decision"><em>decision</em> a front door page opens on the three strongest names right now, each with its plain reason and score; the doors follow; the tape moves to `#/ranked` and stays the default for a returning reader via nothing but the first nav link.</p>
+      </article>
+    
+      <article class="entry" id="n1.1">
+        <h3><a href="#n1.1">n1.1</a> The strongest three · component<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Three is the most a stranger will read before deciding; a full ten is the tape again [guess] · The row must lead with the company and a sentence, never the score alone [conv] · A click goes to the company page, which is the deep end; the door beside it goes to the full ranked list [conv]</p>
+        <ul class="forks"><li>show `top_signal` verbatim</li><li>write a second, plainer sentence per row — risk: two voices for one fact</li></ul>
+        <p class="consequence">the reason line is the desk's existing sourced title, so the front door cannot drift from the wire.</p>
+        <p class="decision"><em>decision</em> the row is company name, sector and the sourced title, then the score with its band word. Nothing is rewritten.</p>
+      </article>
+      <article class="entry" id="n1.2">
+        <h3><a href="#n1.2">n1.2</a> The one sentence · copy<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The desk needs one line saying what it does, or the front door is a table with a good hairline [conv] · Long copy on this page contradicts &quot;no tips everywhere&quot; [guess] · The sentence must describe the mechanism, not sell a return [conv]</p>
+        <ul class="forks"><li>one sentence above the strongest names</li><li>one sentence under the doors</li><li>a short paragraph</li></ul>
+        
+        <p class="decision"><em>decision</em> one line, once, above the scores: that this desk ranks companies by what insiders, funds and exchange records reveal before the price moves. Under the doors the reader gets one link to the how-it-works page and nothing else. The exemption is exactly this line and that link.</p>
+      </article>
+      <article class="entry" id="n1.3">
+        <h3><a href="#n1.3">n1.3</a> The doors · component<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Doors by question read better for a stranger than doors by desk section [guess] · Three doors is the ceiling before a door row becomes the nav again [conv] · The doors must match the five primary links, or the front door invents a second map [conv]</p>
+        <ul class="forks"><li>question-shaped doors (see what ranks today</li><li>read the latest disclosures</li><li>look up a company)</li><li>section-named doors — risk: the front door teaches nav names a reader then has to re-find</li></ul>
+        
+        <p class="decision"><em>decision</em> three question-shaped doors: `what ranks today`, `what just became public`, `look up a company`. The first two point at the ranked list and the wire, the third focuses the header search and opens the full map beneath.</p>
+      </article>
+      <article class="entry" id="n1.4">
+        <h3><a href="#n1.4">n1.4</a> Quiet day · state<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The live desk has 515 active issuers and will not be empty, but the demo clone and a first-run db are [conv] · A front door showing `0 ranked` with no explanation reads as broken [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> on an empty desk the same page keeps the sentence and the doors and says, in one line, that no filing has ranked yet and how to start the poll — the operator's `pnpm ingest` survives here because this is the one page a first run lands on.</p>
+      </article>
+  </section>
+  <section id="sec-n2">
+    
+      <article class="entry" id="n2">
+        <h3><a href="#n2">n2</a> Navigation shape · structure · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Ten flat links at the same weight make the reader choose with no model of either [conv] · The header already carries a wordmark, count, search, clock and theme toggle [conv] · Alerts has to stay visible because the unread dot is a state [guess] · Existing hashes are in a live desk's history, so renames need aliases, not a cut [conv]</p>
+        <ul class="forks"><li>five primary links, rest in the footer — risk: reference pages get buried</li><li>ten in three clusters — risk: still ten decisions</li><li>three links — risk: the desk feels like three rooms</li></ul>
+        <p class="consequence">the footer stops being a disclaimer strip and becomes real navigation; the front door carries the map so nothing is orphaned.</p>
+        <p class="decision"><em>decision</em> five primary links — Ranked, Latest, Watchlist, Alerts, plus the wordmark as Home. Everything else is a footer link and a map block on the front door. No menu button.</p>
+      </article>
+    
+      <article class="entry" id="n2.1">
+        <h3><a href="#n2.1">n2.1</a> Footer as bottom navigation · structure<span class="dot settled" title="settled"></span></h3>
+        <p class="read">NN/g's finding against hidden navigation says the second rank of links must be visible on every page, not behind a disclosure [conv] · The footer already exists and already holds the method link [conv]</p>
+        
+        
+        <p class="decision"><em>decision</em> footer gains Filing inbox, Track record, How it works, Agent API, About, in a left group; the disclaimer and the method version stay on the right.</p>
+      </article>
+      <article class="entry" id="n2.2">
+        <h3><a href="#n2.2">n2.2</a> Renames and aliases · structure<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Hashes are pasted between the desk and chat, so breaking them is a rework, not a cleanup [conv] · A rename is a routing detail, and the API keeps its own paths [conv]</p>
+        
+        
+        <p class="decision"><em>decision</em> routes become `home`, `ranked`, `latest`, `company/:ticker`, `people`, `person/:id`, `track-record`, `how-it-works`. Old hashes resolve through an alias table in the router: `#/` and `#/opportunities` to ranked, `#/signals` to latest, `#/issuer/:t` to company, `#/actors`/`#/actor/:id` to people/person, `#/ledger` to track-record, `#/methodology` to how-it-works. `/api/v1/opportunities` and friends are untouched.</p>
+      </article>
+      <article class="entry" id="n2.3">
+        <h3><a href="#n2.3">n2.3</a> The map · component<span class="dot settled" title="settled"></span></h3>
+        <p class="read">A front door without the full list orphans the four reference pages [conv] · The map is also where a lost reader can be sent by the footer's Home link [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> under the doors, a compact three-column map of every destination, plain names, one line each. It sits below the fold.</p>
+      </article>
+  </section>
+  <section id="sec-n3">
+    
+      <article class="entry" id="n3">
+        <h3><a href="#n3">n3</a> Language · vocabulary · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">**Research finding:** GOV.UK keeps technical terms and explains them on first use; the ONS asks for in-text explanation or a single glossary page; dashboard practice names unexplained data and unspent acronyms as the failure mode [conv] · The desk's own coinages — Tape, Actors, Ledger, Dossier — have no meaning outside this repo, so there is nothing to preserve [conv] · AIX, lens and tier each carry precision the API and the method depend on [conv] · `GLOSSARY.md` governs code names; the screen may say something kinder [conv]</p>
+        <ul class="forks"><li>replace the inventions and gloss the real terms — risk: two vocabularies</li><li>keep everything — risk: lost one click in</li><li>replace everything including AIX — risk: UI and API drift</li></ul>
+        <p class="consequence">page titles, `document.title`, the nav and the empty states move together; the API keeps its own names; `GLOSSARY.md` gains a &quot;says on screen&quot; column.</p>
+        <p class="decision"><em>decision</em> inventions are replaced; real terms stay and are glossed at the first on-screen use; nothing is explained in a tooltip.</p>
+      </article>
+    
+      <article class="entry" id="n3.1">
+        <h3><a href="#n3.1">n3.1</a> Replacement table · vocabulary<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Each of these trades a coinage for a word a person already owns [conv] · `Signals` is jargon but its replacement must not claim more than the wire shows: the wire carries filings, physical prints and trades, so a `Latest` heading is honest where `News` would not be [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> Tape to `Ranked`; Signals to `Latest`; Actors to `People`; Ledger to `Track record`; Dossier to `Company`; lens filter names stay, their group is relabelled `evidence`; the actor poster kicker keeps the role word.</p>
+      </article>
+      <article class="entry" id="n3.2">
+        <h3><a href="#n3.2">n3.2</a> Gloss placement · vocabulary<span class="dot settled" title="settled"></span></h3>
+        <p class="read">A gloss in the same slot as the term teaches at the moment of use; a tooltip hides it behind a hover a keyboard reader may never make [conv] · The first use is often a table header, which is a hard, narrow place [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> the term and its gloss share the slot: table header `signal score (AIX)`, axis header `how long it stayed quiet`, dossier field `signal score`, and on the how-it-works page every term gets a full sentence. Where a header would get too long, the gloss goes in the `axis-cap` line beneath it.</p>
+      </article>
+      <article class="entry" id="n3.3">
+        <h3><a href="#n3.3">n3.3</a> Tier words · vocabulary<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The tier ids stay in the URL and the API, so the words are presentation only [conv] · `critical/high/watch/ambient` read as an alarm system to a stranger [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> on screen only: critical is `strongest`, high is `strong`, watch is `worth a look`, ambient is `faint`. Colour is unchanged, so the tiers still read at a glance.</p>
+      </article>
+  </section>
+  <section id="sec-n4">
+    
+      <article class="entry" id="n4">
+        <h3><a href="#n4">n4</a> Plain reading of a row · component · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The row carries the axis, the score, the drift and the lens at once [conv] · The axis is the signature and not the obstacle; the unexplained score and headers are [guess] · A &quot;plain / measures&quot; toggle doubles every table and the review surface with it [conv, NN/g on disclosure depth]</p>
+        <ul class="forks"><li>plain headers and a band word, number stays</li><li>gloss only on the front door</li><li>a toggle</li></ul>
+        <p class="consequence">the number stays visible, so regulars lose nothing and the band word is derived from the tier rather than a second vocabulary.</p>
+        <p class="decision"><em>decision</em> headers glossed in place per n3.2; the band word rides under the score; the axis keeps `informed / accepted / now` with its cap saying `days quiet`; drift is headed `move since public`.</p>
+      </article>
+    
+  </section>
+  <section id="sec-n5">
+    
+      <article class="entry" id="n5">
+        <h3><a href="#n5">n5</a> Company page for a stranger · page · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The page opens on a 112px name, a giant score and a giant lag figure with no sentence saying what the company did [conv] · The existing `signal` line is that sentence and it is sourced; the problem is hierarchy, not missing copy [guess] · Evidence, components and notes stay dense below for regulars [conv]</p>
+        <ul class="forks"><li>a plain line above the scores — risk: duplication with the wire</li><li>replace the poster numbers — risk: loses the poster's force</li></ul>
+        <p class="consequence">the line has to survive an issuer with several signals; it quotes the strongest and counts the others.</p>
+        <p class="decision"><em>decision</em> the poster gains the sourced signal line above the scores, at 16px, and the signal count says how many others sit beneath. The scores are relabelled `days quiet` and `signal score`.</p>
+      </article>
+    
+      <article class="entry" id="n5.1">
+        <h3><a href="#n5.1">n5.1</a> Several signals · copy<span class="dot settled" title="settled"></span></h3>
+        <p class="read">A company can carry twenty signals; the poster cannot quote twenty [conv] · The strongest is what the ranking already surfaced [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> the line quotes the top signal, then `+ N more` in ash, linking to the evidence table anchor. No signal reads `no current signal`, which is a state, not a blank.</p>
+      </article>
+  </section>
+  <section id="sec-n6">
+    
+      <article class="entry" id="n6">
+        <h3><a href="#n6">n6</a> What must not break · constraint · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Colour stays data-only, no cards, radii or shadows [conv] · A rounded widget front door would split the desk in two [conv] · Sentence case, lowercase labels, no eyebrow labels survive [conv] · Empty and error states are where a stranger gives up and are currently written for the operator [conv]</p>
+        <ul class="forks"><li>keep the grammar including the front door — risk: no copy means no door</li><li>let the door break it — risk: two languages</li></ul>
+        <p class="consequence">the probe suite gains the new routes and keeps the theme and width matrix.</p>
+        <p class="decision"><em>decision</em> the grammar holds everywhere. The front door is a measurement page with one sentence, not a card board.</p>
+      </article>
+    
+      <article class="entry" id="n6.1">
+        <h3><a href="#n6.1">n6.1</a> Empty and error voice · copy<span class="dot settled" title="settled"></span></h3>
+        <p class="read">`Run pnpm ingest to poll EDGAR` is an instruction to the operator, not to a reader [conv] · Hiding the command loses the recovery path on a local desk where the reader often is the operator [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> plain sentence first, command as a mono tail in ash. Same for a failed route: what failed, then retry.</p>
+      </article>
+      <article class="entry" id="n6.2">
+        <h3><a href="#n6.2">n6.2</a> Probe coverage · constraint<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The probe walks every route at two themes and widths; a new route that is not in it is unverified [conv]</p>
+        
+        
+        <p class="decision"><em>decision</em> `ui:probe` gains home, and keeps every renamed route under its new name plus the alias check.</p>
+      </article>
+  </section>
+  <section id="sec-n7">
+    
+      <article class="entry" id="n7">
+        <h3><a href="#n7">n7</a> Explanation surfaces · page · ◼ settled<span class="dot settled" title="settled"></span></h3>
+        <p class="read">`Methodology` is written for a scorer: formulas, thresholds, versions [conv] · A reader asking what a score means is served by neither About (purpose) nor Methodology (formula) [guess] · One page naming every term in plain words is the honest version of &quot;no tips everywhere&quot; [guess]</p>
+        <ul class="forks"><li>a plain how-it-works page beside methodology — risk: overlap</li><li>rewrite methodology — risk: the formula's reader loses the reference</li><li>a term list in every footer — risk: long footer</li></ul>
+        <p class="consequence">the front door and every gloss point at the same page.</p>
+        <p class="decision"><em>decision</em> a `How it works` page: what the desk reads, what each number means, what it does not do. `Methodology` keeps the formula and is linked from it.</p>
+      </article>
+    
+      <article class="entry" id="n7.1">
+        <h3><a href="#n7.1">n7.1</a> Contents · page<span class="dot settled" title="settled"></span></h3>
+        <p class="read">The page is the only place a definition may live in full, so it must be complete or the glosses point at nothing [conv]</p>
+        
+        
+        <p class="decision"><em>decision</em> four sections in the desk's own words: what the desk looks for, what each score and column means, what a lens is and why four exist, and what the desk does not do. Every gloss links into its definition by anchor.</p>
+      </article>
+      <article class="entry" id="n7.2">
+        <h3><a href="#n7.2">n7.2</a> Voice · copy<span class="dot settled" title="settled"></span></h3>
+        <p class="read">Plain is not the same as casual; the desk's register is dry [conv] · A page written as reassurance reads as marketing next to the tape [guess]</p>
+        
+        
+        <p class="decision"><em>decision</em> second person, present tense, short declaratives, no exclamation, no &quot;simply&quot;.</p>
+      </article>
+  </section>
+  <footer>The outline file is the source of truth. Vetoes and answers happen in chat; the views are regenerated after every change.</footer>
+</div>
+</body>
+</html>

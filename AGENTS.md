@@ -38,7 +38,7 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 - Prototype 2–3 structurally different directions on a `prototype/<name>` branch, screenshot them, and get approval before touching production UI.
 - Merge only the validated decision; prototype branches stay off `main`.
 - Day is default, night is a persisted toggle. Colour encodes data: ember critical/hot, cobalt measure/high, green-red direction and drift, ash ambient.
-- Pages open on data: header count, no headlines or standfirsts.
+- Pages open on data: header count, no headlines or standfirsts. The front door is the one exception — it opens on one `h1` sentence and then data; see `docs/DESIGN.md` rule 1.
 
 ## Layout
 
@@ -61,7 +61,7 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 - New signal kind ⇒ add to `config.KINDS` with lens, half-life and expected move, then test it.
 - UI text is sentence case. No `innerHTML` with unsanitised data.
 - Timestamps come from a single injected `now` so tests are stable.
-- Write files with the write and edit tools. On Windows `Set-Content -Encoding utf8` prepends a BOM and `-replace` does not expand backticks, so both bite silently.
+- Write files with the write and edit tools. On Windows `Set-Content -Encoding utf8` prepends a BOM and `-replace` does not expand backticks, so both bite silently. `Get-Content`/`Set-Content` also read UTF-8 as cp1252 and write it back doubled; `node scripts/unmojibake.mjs <file>` reverses one round.
 
 ## Local rules
 

@@ -1,5 +1,6 @@
 import { api } from "../api.js";
-import { el, mount, fmt, axis, aix, arrow, drift, tableHead, skeletonRows, empty, liveEmpty, toast } from "../ui.js";
+import { el, mount, empty, liveEmpty, tableHead, skeletonRows } from "../ui.js";
+import { tapeRow } from "./tape-row.js";
 
 export async function renderOpportunities(ctx) {
   const { query } = ctx;
@@ -37,7 +38,7 @@ export async function renderOpportunities(ctx) {
   const filters = el("div", { class: "filters" },
     lensGroup, tierSel, dirSel, sortSel,
     state.q ? el("span", { class: "search-note" }, `q “${state.q}”`) : null,
-    el("button", { class: "text-toggle", type: "button", onclick: () => { location.hash = "#/opportunities"; } }, "reset"));
+    el("button", { class: "text-toggle", type: "button", onclick: () => { location.hash = "#/ranked"; } }, "reset"));
 
   const tableSlot = el("div", {}, skeletonRows(6));
   const more = el("div", { class: "more" });
@@ -47,13 +48,13 @@ export async function renderOpportunities(ctx) {
     const usp = new URLSearchParams();
     for (const [k, v] of Object.entries(next)) if (v && k !== "limit" && k !== "sort") usp.set(k, v);
     if (next.sort !== "aix") usp.set("sort", next.sort);
-    location.hash = `#/opportunities${usp.toString() ? `?${usp}` : ""}`;
+    location.hash = `#/ranked${usp.toString() ? `?${usp}` : ""}`;
   }
 
   const axisHead = el("span", {},
+    el("span", { class: "axis-gloss" }, "how long it stayed quiet"),
     el("span", { class: "axis-head" },
-      el("span", {}, "informed"), el("span", {}, "accepted"), el("span", {}, "now")),
-    el("span", { class: "axis-cap" }, "days public"));
+      el("span", {}, "informed"), el("span", {}, "accepted"), el("span", {}, "now")));
 
   async function load() {
     const data = await api.opportunities({
@@ -73,51 +74,18 @@ export async function renderOpportunities(ctx) {
       el("caption", { class: "visually-hidden" }, "Ranked issuers"),
       tableHead([
         { label: "", node: el("span", { class: "visually-hidden" }, "rank") },
-        { label: "issuer and filing" },
-        { label: "days public", class: "axis-col", node: axisHead },
-        { label: "AIX", class: "score" },
-        { label: "drift", class: "facts" }
+        { label: "company and filing" },
+        { label: "how long it stayed quiet", class: "axis-col", node: axisHead },
+        { label: "signal score", class: "score" },
+        { label: "move since public", class: "facts" }
       ]),
-      el("tbody", {}, data.items.map((item, i) => {
-        const lag = item.components?.lag_days ?? 0;
-        return el("tr", {},
-          el("td", { class: "rank" }, String(i + 1).padStart(2, "0")),
-          el("td", { class: "issuer", "data-label": "issuer and filing" },
-            el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.ticker),
-            el("div", {}, el("a", { class: "issuer-name", href: `#/issuer/${encodeURIComponent(item.ticker)}` }, item.name)),
-            el("div", { class: "signal", title: item.top_signal ?? "No current signal" }, item.top_signal ?? "No current signal"),
-            el("div", { class: "ev" },
-              `${item.signal_count} filing${item.signal_count === 1 ? "" : "s"} · `,
-              watchButton(item))),
-          el("td", { class: "lat", "data-label": "days public" }, axis(lag)),
-          el("td", { class: "score", "data-label": "AIX" }, aix(item.aix, item.tier)),
-          el("td", { class: "facts", "data-label": "drift" },
-            arrow(item.direction), drift(item.priced_since, item.direction)));
-      })));
+      el("tbody", {}, data.items.map((item, i) => tapeRow(item, ctx, { rank: i + 1 }))));
 
     mount(tableSlot, el("div", { class: "table-wrap" }, table));
     mount(more, state.limit < data.total
       ? el("button", { class: "act", type: "button", onclick: () => { state.limit += 25; load(); } },
         `load ${Math.min(25, data.total - state.limit)} more`)
       : null);
-  }
-
-  function watchButton(item) {
-    const btn = el("button", {
-      class: "watch", type: "button", "aria-pressed": String(item.watched),
-      onclick: async () => {
-        try {
-          if (item.watched) await api.unwatch(item.ticker);
-          else await api.watch(item.ticker);
-          item.watched = !item.watched;
-          btn.textContent = item.watched ? "watching" : "watch";
-          btn.setAttribute("aria-pressed", String(item.watched));
-          toast(item.watched ? `${item.ticker} watched` : `${item.ticker} removed`);
-          ctx.refreshAlerts();
-        } catch (err) { toast(err.message, "error"); }
-      }
-    }, item.watched ? "watching" : "watch");
-    return btn;
   }
 
   load().catch((err) => mount(tableSlot, empty("Could not load", err.message,

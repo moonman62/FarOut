@@ -8,7 +8,7 @@ export async function renderActors(ctx) {
     [["", "all"], ["insider", "insiders"], ["fund", "funds"], ["politician", "politicians"]].map(([v, t]) =>
       el("button", {
         class: "text-toggle", type: "button", "aria-pressed": String(state.kind === v),
-        onclick: () => { state.kind = v; location.hash = `#/actors${v ? `?kind=${v}` : ""}`; }
+        onclick: () => { state.kind = v; location.hash = `#/people${v ? `?kind=${v}` : ""}`; }
       }, t)));
 
   const list = el("div", {}, skeletonRows(6));
@@ -29,7 +29,7 @@ export async function renderActors(ctx) {
     ], data.items.map((actor, i) => ({
       cells: [
         el("span", { class: "rank" }, String(i + 1).padStart(2, "0")),
-        el("a", { class: "actor-name", href: `#/actor/${encodeURIComponent(actor.id)}` }, actor.name),
+        el("a", { class: "actor-name", href: `#/person/${encodeURIComponent(actor.id)}` }, actor.name),
         el("div", {}, actor.role, actor.org ? el("div", { class: "sub" }, actor.org) : null,
           actor.committee ? el("div", { class: "sub" }, actor.committee) : null,
           actor.status === "unresolved" ? el("div", { class: "sub unresolved" }, "unresolved filer") : null),

@@ -36,7 +36,7 @@ export async function renderAbout(ctx) {
         ? "This build ships a deterministic synthetic universe over real US tickers, real form types and plausible SEC permalinks. Every payload says demo: true. Actor alpha is seeded history. The adapter contract in docs/DATA.md is what a live provider must satisfy; nothing in the schema or scoring assumes fixtures."
         : "This build reads live EDGAR Form 4 and 4/A filings for a committed liquid universe plus the watchlist. Signals link their accession and raw filing. Actor alpha starts at a role prior and learns from the paper ledger; early briefs say so in unknowns."),
       el("p", { class: "actions" },
-        el("a", { class: "act", href: "#/methodology" }, "read the model"),
+        el("a", { class: "act", href: "#/how-it-works" }, "read the model"),
         el("a", { class: "act", href: "#/api" }, "use the API")),
       el("p", { class: "meta-tail" }, "Research assistance only. Not investment advice.")));
 }

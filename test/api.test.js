@@ -209,7 +209,8 @@ test("the shell boots the saved theme before paint and carries the measured tape
   assert.match(styles, /prefers-reduced-motion/);
   assert.doesNotMatch(styles, /\.rail\b/);
   assert.doesNotMatch(styles, /\.opp-card\b/);
-  assert.doesNotMatch(styles, /\.lede\b/);
+  // The front door is the one page allowed a sentence, so `.lede` exists once and only there.
+  assert.match(styles, /\.lede\b/);
   assert.doesNotMatch(styles, /\.standfirst\b/);
 
   const app = await (await fetch(`${base}/app.js`)).text();
@@ -224,6 +225,18 @@ test("the shell boots the saved theme before paint and carries the measured tape
   assert.match(ui, /export function tableHead/);
   assert.doesNotMatch(ui, /function pageHead/);
   assert.doesNotMatch(ui, /function aixMark/);
+});
+
+test("the ranked columns are glossed in the header slot, not in a tooltip", async () => {
+  const view = await (await fetch(`${base}/views/opportunities.js`)).text();
+  assert.match(view, /how long it stayed quiet/);
+  assert.match(view, /signal score/);
+  assert.match(view, /move since public/);
+  // The axis keeps its plain words; the gloss names the column above them.
+  assert.match(view, /informed/);
+  const row = await (await fetch(`${base}/views/tape-row.js`)).text();
+  assert.match(row, /band\(item\.tier\)/);
+  assert.match(row, /item\.sector/);
 });
 
 test("unknown API route is JSON 404", async () => {

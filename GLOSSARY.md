@@ -2,6 +2,27 @@
 
 Terms are normative. Code must use these names.
 
+## On screen
+
+The API and the code keep these words. The screen does not always: a coinage with no meaning outside
+this repo is replaced, and a real term is kept and glossed at its first on-screen use. Never in a tooltip.
+
+| Code and API | On screen |
+|---|---|
+| Tape | Ranked |
+| Signals | Latest |
+| Actors | People |
+| Ledger | Track record |
+| Dossier | Company |
+| AIX | signal score (AIX) |
+| lag | how long it stayed quiet |
+| drift | move since public |
+| `critical` / `high` / `watch` / `ambient` | strongest / strong / worth a look / faint |
+
+Definitions live at `#/how-it-works`. `docs/DESIGN.md` says how a gloss is placed.
+
+## Terms
+
 | Term | Meaning |
 |---|---|
 | **Asymmetry** | A state where one party plausibly knows more than the market, or acted on information before it became consensus. |

@@ -1,5 +1,6 @@
 import { bootstrap, api } from "./api.js";
 import { el, mount, footer, fmt } from "./ui.js";
+import { renderHome } from "./views/home.js";
 import { renderOpportunities } from "./views/opportunities.js";
 import { renderSignals } from "./views/signals.js";
 import { renderIssuer } from "./views/issuer.js";
@@ -24,17 +25,14 @@ let themeBtn = null;
 let countSlot = null;
 let clockEl = null;
 
+// Five primary destinations plus the wordmark as Home. The rest of the map lives in
+// the footer of every page (n2, n2.1) — not behind a menu.
 const NAV = [
-  ["Tape", "opportunities"],
-  ["Signals", "signals"],
-  ["Actors", "actors"],
+  ["Home", "home"],
+  ["Ranked", "ranked"],
+  ["Latest", "latest"],
   ["Watchlist", "watchlist"],
-  ["Alerts", "alerts"],
-  ["Filings", "filings"],
-  ["Ledger", "ledger"],
-  ["Methodology", "methodology"],
-  ["API", "api"],
-  ["About", "about"]
+  ["Alerts", "alerts"]
 ];
 
 function currentTheme() {
@@ -62,10 +60,9 @@ function metaItem(label, value, title) {
 }
 
 function shell() {
-  // Demo mode has no ledger page; hide its link by mode, not by whether the route resolves.
-  const items = NAV.filter(([, route]) => !(meta.demo && route === "ledger"));
+  // Five primary links. The reference pages live in the footer, which every page carries.
   nav = el("nav", { class: "sections", "aria-label": "Desk sections" },
-    items.map(([label, route]) => {
+    NAV.map(([label, route]) => {
       if (route !== "alerts") {
         return el("a", { class: "section-link", href: `#/${route}`, dataset: { route } }, label);
       }
@@ -84,13 +81,13 @@ function shell() {
   syncTheme();
 
   const search = el("input", {
-    class: "search", type: "search", placeholder: "search ticker or company  /",
-    "aria-label": "Search issuers"
+    class: "search", type: "search", placeholder: "search company or ticker  /",
+    "aria-label": "Search companies"
   });
   search.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
       const q = search.value.trim();
-      location.hash = `#/opportunities${q ? `?q=${encodeURIComponent(q)}` : ""}`;
+      location.hash = `#/ranked${q ? `?q=${encodeURIComponent(q)}` : ""}`;
       search.blur();
     }
   });
@@ -101,7 +98,7 @@ function shell() {
   setInterval(tickClock, 1000);
 
   const top = el("header", { class: "top" },
-    el("a", { class: "mark", href: "#/opportunities" }, "FarOut"),
+    el("a", { class: "mark", href: "#/home" }, "FarOut"),
     nav,
     countSlot,
     el("div", { class: "search-wrap" }, search),
@@ -216,33 +213,41 @@ function parseHash() {
   };
 }
 
+/* Canonical routes and the old hashes they absorb. A rename may not 404 a pasted link,
+   so every retired route keeps an alias that resolves to the same view. */
 const ROUTES = [
-  { pattern: [], view: renderOpportunities, title: "Tape" },
-  { pattern: ["opportunities"], view: renderOpportunities, title: "Tape" },
-  { pattern: ["signals"], view: renderSignals, title: "Signals" },
-  { pattern: ["issuer", ":ticker"], view: renderIssuer, title: "Dossier" },
-  { pattern: ["actors"], view: renderActors, title: "Actors" },
-  { pattern: ["actor", ":id"], view: renderActor, title: "Actor" },
+  { pattern: ["home"], aliases: [[]], view: renderHome, title: "Home" },
+  { pattern: ["ranked"], aliases: [["opportunities"]], view: renderOpportunities, title: "Ranked" },
+  { pattern: ["latest"], aliases: [["signals"]], view: renderSignals, title: "Latest" },
+  { pattern: ["company", ":ticker"], aliases: [["issuer", ":ticker"]], view: renderIssuer, title: "Company" },
+  { pattern: ["people"], aliases: [["actors"]], view: renderActors, title: "People" },
+  { pattern: ["person", ":id"], aliases: [["actor", ":id"]], view: renderActor, title: "Person" },
   { pattern: ["watchlist"], view: renderWatchlist, title: "Watchlist" },
   { pattern: ["alerts"], view: renderAlerts, title: "Alerts" },
-  { pattern: ["filings"], view: renderFilings, title: "Filings" },
-  { pattern: ["ledger"], view: renderLedger, title: "Paper ledger" },
-  { pattern: ["methodology"], view: renderMethodology, title: "Methodology" },
+  { pattern: ["filings"], view: renderFilings, title: "Filing inbox" },
+  { pattern: ["track-record"], aliases: [["ledger"]], view: renderLedger, title: "Track record" },
+  { pattern: ["how-it-works"], aliases: [["methodology"]], view: renderMethodology, title: "How it works" },
   { pattern: ["api"], view: renderApiDocs, title: "Agent API" },
   { pattern: ["about"], view: renderAbout, title: "About" }
 ];
 
+function match(pattern, segments) {
+  if (pattern.length !== segments.length) return null;
+  const params = {};
+  for (let i = 0; i < segments.length; i++) {
+    const part = pattern[i];
+    if (part.startsWith(":")) params[part.slice(1)] = segments[i];
+    else if (part !== segments[i]) return null;
+  }
+  return params;
+}
+
 function resolve(segments) {
   for (const route of ROUTES) {
-    if (route.pattern.length !== segments.length) continue;
-    const params = {};
-    let ok = true;
-    for (let i = 0; i < segments.length; i++) {
-      const p = route.pattern[i];
-      if (p.startsWith(":")) params[p.slice(1)] = segments[i];
-      else if (p !== segments[i]) { ok = false; break; }
+    for (const pattern of [route.pattern, ...(route.aliases ?? [])]) {
+      const params = match(pattern, segments);
+      if (params) return { route, params };
     }
-    if (ok) return { route, params };
   }
   return null;
 }
@@ -264,7 +269,7 @@ async function route() {
   }
   setCount("");
   for (const link of nav.querySelectorAll(".section-link")) {
-    const active = hit && (`#/${hit.route.pattern[0] ?? "opportunities"}` === link.getAttribute("href"));
+    const active = hit && (`#/${hit.route.pattern[0]}` === link.getAttribute("href"));
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -273,9 +278,10 @@ async function route() {
   if (!hit) {
     mount(content,
       el("div", { class: "empty" },
-        el("b", {}, "No such desk"),
+        el("b", {}, "No such page"),
         el("p", { class: "sub" }, `Nothing lives at ${location.hash || "#/"}.`),
-        el("a", { class: "act", href: "#/opportunities" }, "Back to the tape")));
+        el("a", { class: "act", href: "#/home" }, "Back to the front door")),
+      footer(meta));
     return;
   }
 

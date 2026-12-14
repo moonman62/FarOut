@@ -35,12 +35,12 @@ export async function renderAlerts(ctx) {
           }
         }, "mark read"));
       }
-      actions.append(el("a", { class: "act", href: alert.dossier_url ?? `#/issuer/${encodeURIComponent(alert.ticker)}` }, "open"));
+      actions.append(el("a", { class: "act", href: alert.dossier_url ?? `#/company/${encodeURIComponent(alert.ticker)}` }, "open"));
       return {
         className: alert.read_at ? "row-read" : null,
         cells: [
           el("span", { class: "sub" }, fmt.stamp(alert.created_at)),
-          el("a", { class: "tick", href: alert.dossier_url ?? `#/issuer/${encodeURIComponent(alert.ticker)}` }, alert.ticker),
+          el("a", { class: "tick", href: alert.dossier_url ?? `#/company/${encodeURIComponent(alert.ticker)}` }, alert.ticker),
           tier(alert.level),
           alert.title,
           alert.read_at ? "read" : "unread",

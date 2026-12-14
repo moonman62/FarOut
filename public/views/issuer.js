@@ -13,7 +13,7 @@ export async function renderIssuer(ctx) {
     dossier = await api.dossier(ticker);
   } catch (err) {
     return el("div", {}, empty(err.status === 404 ? `No ${ticker} in the universe` : "Dossier failed", err.message,
-      el("a", { class: "act", href: "#/opportunities" }, "Back to the tape")));
+      el("a", { class: "act", href: "#/ranked" }, "Back to the tape")));
   }
 
   const s = dossier.score;
@@ -45,7 +45,7 @@ export async function renderIssuer(ctx) {
     el("div", { class: "kicker" },
       el("span", { class: "tick" }, dossier.ticker),
       contract ? " / COMEX / delivery month" : ` / ${dossier.sector} / `,
-      contract ? null : (top?.actor ? el("a", { href: `#/actor/${encodeURIComponent(top.actor.id)}` }, owner) : owner),
+      contract ? null : (top?.actor ? el("a", { href: `#/person/${encodeURIComponent(top.actor.id)}` }, owner) : owner),
       contract ? null : ` / ${role}`),
     el("div", { class: "poster-grid" },
       el("div", {},
@@ -93,7 +93,7 @@ export async function renderIssuer(ctx) {
     watchBtn,
     el("button", { class: "act", type: "button", onclick: () => copy(JSON.stringify(brief, null, 2), "brief copied") }, "copy brief"),
     el("a", { class: "act", href: `/api/v1/issuers/${encodeURIComponent(dossier.ticker)}?key=${encodeURIComponent(currentKey())}`, target: "_blank", rel: "noopener" }, "raw JSON"),
-    el("button", { class: "act", type: "button", onclick: () => copy(`#/issuer/${dossier.ticker}`, "link copied") }, "copy link"));
+    el("button", { class: "act", type: "button", onclick: () => copy(`#/company/${dossier.ticker}`, "link copied") }, "copy link"));
 
   const evidence = el("section", { "aria-label": "Evidence" },
     label(`evidence · ${dossier.signals.length}`),
@@ -219,7 +219,7 @@ function evidenceDetail(dossier, signal) {
           signal.components?.priced === false ? " · unpriced" : "")
       : null,
     el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)}`),
-    signal.actor ? el("div", {}, "actor ", el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null,
+    signal.actor ? el("div", {}, "actor ", el("a", { href: `#/person/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null,
     el("blockquote", { class: "excerpt" }, `“${signal.excerpt}”`),
     ...(signal.reasons ?? []).map((reason) => el("div", {}, reason)));
 }

@@ -138,6 +138,13 @@ export function tier(value) {
   return el("span", { class: `tier tier-${value}` }, value);
 }
 
+/** The tier as a word a stranger can weigh. Ids stay in the URL and the API. */
+const BAND = { critical: "strongest", high: "strong", watch: "worth a look", ambient: "faint" };
+
+export function band(tierId) {
+  return el("span", { class: "band" }, BAND[tierId] ?? "");
+}
+
 export function aix(value, tierId) {
   const width = Math.max(0, Math.min(100, Number(value)));
   return el("span", { class: `aix tier-${tierId}`, "aria-label": `Asymmetry index ${value} of 100, ${tierId}` },
@@ -282,7 +289,7 @@ export function empty(title, body, action) {
 
 export function liveEmpty(meta, title = "The live desk is empty") {
   return empty(title, meta.ingest_hint ?? "Run `pnpm ingest` to poll EDGAR, then reload.",
-    el("a", { class: "act", href: "#/methodology" }, "Read the live method"));
+    el("a", { class: "act", href: "#/how-it-works" }, "Read the live method"));
 }
 
 export function toast(message, kind = "info") {
@@ -300,14 +307,31 @@ export async function copy(text, labelText = "Copied") {
   }
 }
 
+/* The footer is the second rank of navigation, visible on every page. NN/g's finding
+   against hiding navigation is why these are not behind a menu. Track record stays in
+   demo too: that page explains itself there. The method version and the disclaimers
+   keep the right-hand end. */
+
+const FOOTER_LINKS = [
+  ["filings", "Filing inbox"],
+  ["track-record", "Track record"],
+  ["how-it-works", "How it works"],
+  ["api", "Agent API"],
+  ["about", "About"]
+];
+
 export function footer(meta = { demo: true }) {
+  const links = FOOTER_LINKS.map(([route, label]) => el("a", { href: `#/${route}` }, label));
+
   return el("footer", { class: "footer" },
-    el("span", {}, "FarOut · asymmetry desk"),
-    el("span", {}, "AIX is a comparative research score, not a forecast."),
-    meta.demo
-      ? el("span", {}, "Demo data: synthetic events on real tickers.")
-      : el("span", {}, "Live EDGAR Form 4 filings. Verify the primary document."),
-    el("a", { href: "#/methodology" }, "Methodology"));
+    el("span", { class: "footer-mark" }, "FarOut · asymmetry desk"),
+    el("nav", { class: "footer-nav", "aria-label": "Desk reference" }, links),
+    el("span", { class: "footer-note" }, "AIX is a comparative research score, not a forecast."),
+    el("span", { class: "footer-note" }, meta.demo
+      ? "Demo data: synthetic events on real tickers."
+      : "Live EDGAR Form 4 filings. Verify the primary document."),
+    el("a", { href: "#/how-it-works" }, "Methodology"));
 }
+
 
 

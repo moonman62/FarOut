@@ -460,8 +460,9 @@ test("the SPA ships the ledger page, its mode gate, its health strip and its emp
 
     const app = await (await fetch(`${base}/app.js`)).text();
     assert.match(app, /renderLedger/);
-    assert.match(app, /pattern: \["ledger"\]/);
-    assert.match(app, /NAV\.filter/);
+    // The ledger is the track record and keeps its retired hash as an alias.
+    assert.match(app, /pattern: \["track-record"\], aliases: \[\["ledger"\]\]/);
+    assert.match(app, /NAV\.map/);
     assert.match(app, /meta\.demo/);
 
     const api = await (await fetch(`${base}/api.js`)).text();

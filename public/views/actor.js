@@ -15,7 +15,7 @@ export async function renderActor(ctx) {
   try {
     actor = await api.actor(ctx.params.id);
   } catch (err) {
-    return empty("No such actor", err.message, el("a", { class: "act", href: "#/actors" }, "Back to actors"));
+    return empty("No such actor", err.message, el("a", { class: "act", href: "#/people" }, "Back to actors"));
   }
   const unresolved = actor.status === "unresolved";
   const member = actor.kind === "politician";

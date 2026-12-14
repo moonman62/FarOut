@@ -22,18 +22,32 @@ if (!CHROME) {
 }
 
 const ROUTES = [
-  "opportunities", "signals", "signals?lens=insiders", "signals?lens=positioning", "actors", "watchlist", "alerts", "filings",
-  "methodology", "api", "about", "issuer/VST", "issuer/WAL", "actor/fund-halcyon", "actor/pol-raman",
-  "actor/pol-unresolved", "ledger", "issuer/SIF27", "issuer/GCF27"
+  "", "home", "ranked", "latest", "latest?lens=insiders", "latest?lens=positioning", "people", "watchlist", "alerts", "filings",
+  "how-it-works", "api", "about", "company/VST", "company/WAL", "person/fund-halcyon", "person/pol-raman",
+  "person/pol-unresolved", "track-record", "company/SIF27", "company/GCF27",
+  // Retired hashes: an alias that 404s or renders nothing fails here.
+  "opportunities", "signals?lens=insiders", "issuer/VST", "actors", "actor/pol-raman", "methodology", "ledger",
+  "nope"
 ];
 const EXPECT = {
-  "signals?lens=insiders": ["spouse owner", "committee fit", "non-fit", "late disclosure"],
-  "signals?lens=positioning": ["source health", "FINRA consolidated short interest", "OCC options positioning", "published", "report session", "days to cover"],
-  "issuer/VST": ["assertion", "committee fit", "transaction report", "published", "report session", "days to cover"],
-  "actor/pol-raman": ["relationship mix", "Financial Services", "CA"],
-  "actor/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"],
-  "issuer/SIF27": ["first notice day", "registered cover", "paper interest", "delivery notices", "unmatched"],
-  "issuer/GCF27": ["first notice day", "No notices", "registered stock"]
+  "": ["FarOut ranks companies", "what ranks today"],
+  home: ["FarOut ranks companies", "strongest now", "what ranks today", "How it works"],
+  ranked: ["sort AIX"],
+  "latest?lens=insiders": ["spouse owner", "committee fit", "non-fit", "late disclosure"],
+  "latest?lens=positioning": ["source health", "FINRA consolidated short interest", "OCC options positioning", "published", "report session", "days to cover"],
+  "company/VST": ["assertion", "committee fit", "transaction report", "published", "report session", "days to cover"],
+  "person/pol-raman": ["relationship mix", "Financial Services", "CA"],
+  "person/pol-unresolved": ["unresolved filer", "identity queue", "no exact official match"],
+  "company/SIF27": ["first notice day", "registered cover", "paper interest", "delivery notices", "unmatched"],
+  "company/GCF27": ["first notice day", "No notices", "registered stock"],
+  // The alias has to land on the renamed route, not on the not-found page.
+  opportunities: ["reset"],
+  "issuer/VST": ["committee fit"],
+  actors: ["politicians"],
+  "actor/pol-raman": ["relationship mix"],
+  methodology: ["AIX"],
+  ledger: ["Demo mode has no ledger"],
+  nope: ["No such page", "Back to the front door"]
 };
 const THEMES = ["day", "night"];
 const WIDTHS = [1440, 390];

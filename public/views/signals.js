@@ -37,7 +37,7 @@ export async function renderSignals(ctx) {
   function hash() {
     const usp = new URLSearchParams();
     for (const [k, v] of Object.entries(state)) if (v && k !== "limit") usp.set(k, v);
-    return `#/signals${usp.toString() ? `?${usp}` : ""}`;
+    return `#/latest${usp.toString() ? `?${usp}` : ""}`;
   }
 
   const wire = el("div", {}, skeletonRows(6));
@@ -96,8 +96,8 @@ function wireRow(signal, { late = false } = {}) {
         signal.source_ref ?? signal.accession ?? signal.source_kind),
         signal.source_id ? ` · ${signal.source_id}` : ""),
       el("div", {}, `informed ${fmt.stamp(signal.informed_at)} · observed ${fmt.stamp(signal.observed_at)} · provenance ${Number(signal.provenance_quality).toFixed(2)}`),
-      el("div", {}, "ticker ", el("a", { href: `#/issuer/${encodeURIComponent(signal.ticker)}` }, signal.ticker),
-        signal.actor ? el("span", {}, " · actor ", el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null),
+      el("div", {}, "ticker ", el("a", { href: `#/company/${encodeURIComponent(signal.ticker)}` }, signal.ticker),
+        signal.actor ? el("span", {}, " · actor ", el("a", { href: `#/person/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name)) : null),
       el("blockquote", { class: "excerpt" }, `“${signal.excerpt}”`),
       ...(signal.reasons ?? []).map((reason) => el("div", {}, reason))));
 
@@ -116,7 +116,7 @@ function wireRow(signal, { late = false } = {}) {
     el("time", { datetime: signal.observed_at }, fmt.time(signal.observed_at)),
     el("div", {},
       el("div", { class: "name" },
-        signal.actor ? el("a", { href: `#/actor/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name) : "market"),
+        signal.actor ? el("a", { href: `#/person/${encodeURIComponent(signal.actor.id)}` }, signal.actor.name) : "market"),
       el("div", { class: "role" }, signal.actor?.role ?? "structural"),
       el("div", { class: "title" }, signal.title),
       el("div", { class: "wire-meta" },

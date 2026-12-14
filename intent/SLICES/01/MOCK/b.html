@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en" data-theme="day">
+<head>
+<meta charset="utf-8">
+<title>Mock B — sentence, doors, names</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="../../../../public/styles.css">
+<style>
+  /* mock only */
+  .lede { font: 500 30px/1.12 var(--sans); letter-spacing: -0.035em; max-width: 34ch; margin: 34px 0 0; }
+  .door-row { display: flex; flex-wrap: wrap; gap: 0 26px; margin: 26px 0 24px; padding: 0 0 14px; border-bottom: 1px solid var(--ink); }
+  .door { font: 13px var(--sans); color: var(--ink); border-bottom: 1px solid var(--ink); padding: 5px 0 2px; }
+  .door small { display: block; font: 10.5px var(--mono); color: var(--ash); border: 0; margin-top: 2px; }
+  .now-head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px; }
+  .now-head .label { margin: 0 0 0; }
+  .band { display: block; font: 10.5px var(--mono); color: var(--ash); margin-top: 3px; text-align: right; }
+  .map { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 0 30px; margin-top: 30px; padding-top: 10px; border-top: 1px solid var(--hair); }
+  .map div { display: grid; gap: 4px; align-content: start; }
+  .map a { font-size: 12.5px; color: var(--ink); }
+  .map span { font-size: 10.5px; color: var(--ash); }
+  .map h3 { margin: 0 0 4px; font: 400 10px var(--mono); color: var(--ash); }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="#">FarOut</a>
+  <nav class="sections" aria-label="Desk sections">
+    <a class="section-link" aria-current="page" href="#">Home</a>
+    <a class="section-link" href="#">Ranked</a>
+    <a class="section-link" href="#">Latest</a>
+    <a class="section-link" href="#">Watchlist</a>
+    <a class="section-link" href="#">Alerts</a>
+  </nav>
+  <span class="count"></span>
+  <div class="search-wrap"><input class="search" placeholder="search company or ticker  /" aria-label="Search"></div>
+  <span class="clock">13:42:08 ET</span>
+  <button class="theme-toggle">Night</button>
+</header>
+<div class="meta-line">
+  <span>universe 515 active · 2 delisted</span><span class="sep"> / </span>
+  <span class="ingest-health">ingest ok 13:12</span><span class="sep"> / </span>
+  <span>prices 13:30</span><span class="sep"> / </span><span>as of 13:30</span>
+  <span class="sep"> / </span><span>aix-4</span><span class="spacer"></span>
+  <span class="mode live live-banner"><span class="live-dot"></span> live</span>
+</div>
+<main id="main" class="content">
+  <p class="lede">FarOut ranks companies by what insiders, funds and exchange records reveal before the price catches up.</p>
+
+  <div class="door-row">
+    <a class="door" href="#">what ranks today<small>the full ranked list</small></a>
+    <a class="door" href="#">what just became public<small>filings as they land</small></a>
+    <a class="door" href="#">look up a company<small>by name or ticker</small></a>
+  </div>
+
+  <div class="now-head">
+    <h2 class="label">strongest now</h2>
+    <span class="sub">three of 515</span>
+  </div>
+  <table class="table tape">
+    <tbody>
+      <tr>
+        <td class="issuer">
+          <a class="tick" href="#">VST</a>
+          <div><a class="issuer-name" href="#">Vistra</a></div>
+          <div class="signal">Dana Whitfield open-market purchase</div>
+          <div class="ev">2 filings · watch</div>
+        </td>
+        <td class="lat">
+          <div class="axis"><div class="track"><span class="span" style="width:100%"></span><span class="mark hot" style="left:100%"></span><span class="now"></span></div><div class="lagline">9.2d</div></div>
+        </td>
+        <td class="score"><span class="aix tier-critical"><b>86</b><i class="ai-bar" style="width:86%"></i></span><span class="band">strongest</span></td>
+      </tr>
+      <tr>
+        <td class="issuer">
+          <a class="tick" href="#">WAL</a>
+          <div><a class="issuer-name" href="#">Western Alliance</a></div>
+          <div class="signal">Halcyon Capital opens a new 13F position</div>
+          <div class="ev">4 filings · watch</div>
+        </td>
+        <td class="lat">
+          <div class="axis"><div class="track"><span class="span" style="width:100%"></span><span class="mark hot" style="left:100%"></span><span class="now"></span></div><div class="lagline">7.4d</div></div>
+        </td>
+        <td class="score"><span class="aix tier-critical"><b>81</b><i class="ai-bar" style="width:81%"></i></span><span class="band">strongest</span></td>
+      </tr>
+      <tr>
+        <td class="issuer">
+          <a class="tick" href="#">SIF</a>
+          <div><a class="issuer-name" href="#">Sify</a></div>
+          <div class="signal">Cluster buying: Rep. Priya Raman adds</div>
+          <div class="ev">3 filings · watch</div>
+        </td>
+        <td class="lat">
+          <div class="axis"><div class="track"><span class="span" style="width:38%"></span><span class="mark" style="left:38%"></span><span class="now"></span></div><div class="lagline">3.5d</div></div>
+        </td>
+        <td class="score"><span class="aix tier-high"><b>64</b><i class="ai-bar" style="width:64%"></i></span><span class="band">strong</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="map">
+    <div><h3>read</h3><a href="#">Ranked</a><span>the 515 names, strongest first</span><a href="#">Latest</a><span>every filing and print, today</span></div>
+    <div><h3>yours</h3><a href="#">Watchlist</a><span>names you follow</span><a href="#">Alerts</a><span>2 unread</span></div>
+    <div><h3>reference</h3><a href="#">How it works</a><span>what every number means</span><a href="#">Track record</a><span>the paper ledger</span></div>
+  </div>
+</main>
+<footer>
+  <span>FarOut · asymmetry desk</span>
+  <span>AIX is a comparative research score, not a forecast.</span>
+  <a href="#">Filing inbox</a><a href="#">API</a><a href="#">About</a><a href="#">Methodology</a>
+</footer>
+</body>
+</html>

@@ -53,7 +53,7 @@ curl -s http://127.0.0.1:8787/api/v1/issuers/VST/brief \\
       el("h2", {}, "Machines"),
       el("p", {}, el("a", { href: "/openapi.json", target: "_blank", rel: "noopener" }, "OpenAPI 3.1 schema"), " · ",
         el("a", { href: "/llms.txt", target: "_blank", rel: "noopener" }, "llms.txt"), " · ",
-        el("a", { href: "#/methodology" }, "scoring model")),
+        el("a", { href: "#/how-it-works" }, "scoring model")),
       el("pre", {}, curl),
       el("p", { class: "small faint" }, "Rate limit: 120 requests/minute per key. 429 carries Retry-After. Errors are ", el("code", {}, "{ error: { code, message } }"), "."),
 

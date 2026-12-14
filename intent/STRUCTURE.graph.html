@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graph — STRUCTURE</title>
+<style>
+  :root{--surface:#eaeae8;--ink:#1a1a19;--variant:#505050;--outline:rgba(26,26,25,.14);--container-high:#d0d0d0}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--surface);color:var(--ink);font:400 14px/20px ServerMono, ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace}
+  #stage{position:fixed;inset:0;cursor:grab}
+  #stage:active{cursor:grabbing}
+  #bar{position:fixed;left:24px;top:24px;right:24px;display:flex;align-items:center;gap:16px;pointer-events:none}
+  #bar a,#bar span{pointer-events:auto;font-size:12px;line-height:16px;letter-spacing:.02em}
+  #bar a{text-decoration:none;padding:10px 20px;border-radius:9999px;border:1px solid var(--outline);color:var(--ink);background:var(--surface);transition:background-color 150ms ease-out}
+  #bar a:hover{background:var(--container-high)}
+  #bar .legend{margin-left:auto;color:var(--variant)}
+  #bar .legend b{font-weight:400;display:inline-block;width:8px;height:8px;border-radius:9999px;background:var(--ink);margin-right:5px;vertical-align:0}
+  #bar .legend i{font-style:normal;display:inline-block;width:8px;height:8px;border-radius:9999px;box-shadow:inset 0 0 0 1px var(--ink);margin:0 5px 0 14px;vertical-align:0}
+  #readout{position:fixed;left:24px;bottom:24px;max-width:420px;font-size:12px;line-height:16px;color:var(--variant);pointer-events:none}
+  #detail{
+    position:fixed;right:24px;top:72px;bottom:24px;width:min(400px,42vw);overflow-y:auto;
+    background:var(--surface);border:1px solid var(--outline);border-radius:12px;
+    box-shadow:0 10px 26px -18px rgba(0,0,0,.55);
+    padding:24px;transform:translateX(calc(100% + 24px));transition:transform 200ms ease-out
+  }
+  #detail.open{transform:none}
+  #detail h2{font-size:20px;line-height:28px;font-weight:400;margin:0 0 4px;padding-right:32px}
+  #detail .id{font-size:12px;line-height:16px;color:var(--variant);margin:0 0 16px}
+  #detail section{margin:0 0 16px}
+  #detail h3{font-size:12px;line-height:16px;font-weight:400;letter-spacing:.02em;color:var(--variant);margin:0 0 4px}
+  #detail p{margin:0;font-size:16px;line-height:24px}
+  #detail .card{background:var(--surface-dim);border-radius:8px;padding:12px 16px;font-size:16px;line-height:24px}
+  #detail .card.decision{background:var(--container)}
+  #detail ul{margin:0;padding-left:18px;font-size:16px;line-height:24px;color:var(--variant)}
+  #detail .close{position:absolute;right:20px;top:20px;border:1px solid var(--outline);background:transparent;color:var(--ink);width:32px;height:32px;border-radius:9999px;font:inherit;cursor:pointer}
+  #detail .close:hover{background:var(--container-high)}
+  #detail .state{display:inline-block;font-size:12px;line-height:16px;padding:4px 12px;border-radius:9999px;box-shadow:inset 0 0 0 1px var(--outline);color:var(--variant);margin:0 0 16px}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="bar">
+  <a href="STRUCTURE.html">Back to document</a>
+  <span class="legend"><b></b>settled<i></i>frontier</span>
+</div>
+<div id="readout">drag to orbit · scroll to zoom · click a node for its entry</div>
+<div id="detail" aria-live="polite">
+  <button class="close" id="detail-close" title="Close">×</button>
+  <div class="id" id="detail-id"></div>
+  <h2 id="detail-title"></h2>
+  <div class="state" id="detail-state"></div>
+  <div id="detail-body"></div>
+</div>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.169.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.169.0/examples/jsm/"}}</script>
+<script>
+const NODES = [
+ {
+  "id": "n1",
+  "title": "Front door · page · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "The current default route is the ranked table, so the first screen is the most technical artefact on the desk; a front door has to be a page, not a modal or a first-run overlay [conv] · A front door earns the \"friendlier\" ask only if it opens on live state: a page that explains the desk in the abstract is a brochure and the reader still does not know what is happening today [guess] · `DESIGN.md` rule 1 forbids copy on data pages, so the front door must be written as an exception that is amended into the direction, not smuggled in [conv] · Prior art for the pattern (Bloomberg's terminal help screen, Koyfin's dashboard) is all either a menu or a widget board, and neither is this desk's voice [conv]",
+  "forks": "live state first, doors second — risk: a quiet day reads as an empty product / doors first, state third — risk: it becomes a brochure / no page, doors on top of the tape — risk: the tape is still what a stranger meets",
+  "consequences": "the front door is the one page where a sentence of human copy is legitimate; the amendment to `DESIGN.md` has to say exactly where the exemption stops.",
+  "decision": "a front door page opens on the three strongest names right now, each with its plain reason and score; the doors follow; the tape moves to `#/ranked` and stays the default for a returning reader via nothing but the first nav link."
+ },
+ {
+  "id": "n1.1",
+  "title": "The strongest three · component",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n1",
+  "read": "Three is the most a stranger will read before deciding; a full ten is the tape again [guess] · The row must lead with the company and a sentence, never the score alone [conv] · A click goes to the company page, which is the deep end; the door beside it goes to the full ranked list [conv]",
+  "forks": "show `top_signal` verbatim / write a second, plainer sentence per row — risk: two voices for one fact",
+  "consequences": "the reason line is the desk's existing sourced title, so the front door cannot drift from the wire.",
+  "decision": "the row is company name, sector and the sourced title, then the score with its band word. Nothing is rewritten."
+ },
+ {
+  "id": "n1.2",
+  "title": "The one sentence · copy",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n1",
+  "read": "The desk needs one line saying what it does, or the front door is a table with a good hairline [conv] · Long copy on this page contradicts \"no tips everywhere\" [guess] · The sentence must describe the mechanism, not sell a return [conv]",
+  "forks": "one sentence above the strongest names / one sentence under the doors / a short paragraph",
+  "consequences": "",
+  "decision": "one line, once, above the scores: that this desk ranks companies by what insiders, funds and exchange records reveal before the price moves. Under the doors the reader gets one link to the how-it-works page and nothing else. The exemption is exactly this line and that link."
+ },
+ {
+  "id": "n1.3",
+  "title": "The doors · component",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n1",
+  "read": "Doors by question read better for a stranger than doors by desk section [guess] · Three doors is the ceiling before a door row becomes the nav again [conv] · The doors must match the five primary links, or the front door invents a second map [conv]",
+  "forks": "question-shaped doors (see what ranks today / read the latest disclosures / look up a company) / section-named doors — risk: the front door teaches nav names a reader then has to re-find",
+  "consequences": "",
+  "decision": "three question-shaped doors: `what ranks today`, `what just became public`, `look up a company`. The first two point at the ranked list and the wire, the third focuses the header search and opens the full map beneath."
+ },
+ {
+  "id": "n1.4",
+  "title": "Quiet day · state",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n1",
+  "read": "The live desk has 515 active issuers and will not be empty, but the demo clone and a first-run db are [conv] · A front door showing `0 ranked` with no explanation reads as broken [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "on an empty desk the same page keeps the sentence and the doors and says, in one line, that no filing has ranked yet and how to start the poll — the operator's `pnpm ingest` survives here because this is the one page a first run lands on."
+ },
+ {
+  "id": "n2",
+  "title": "Navigation shape · structure · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "Ten flat links at the same weight make the reader choose with no model of either [conv] · The header already carries a wordmark, count, search, clock and theme toggle [conv] · Alerts has to stay visible because the unread dot is a state [guess] · Existing hashes are in a live desk's history, so renames need aliases, not a cut [conv]",
+  "forks": "five primary links, rest in the footer — risk: reference pages get buried / ten in three clusters — risk: still ten decisions / three links — risk: the desk feels like three rooms",
+  "consequences": "the footer stops being a disclaimer strip and becomes real navigation; the front door carries the map so nothing is orphaned.",
+  "decision": "five primary links — Ranked, Latest, Watchlist, Alerts, plus the wordmark as Home. Everything else is a footer link and a map block on the front door. No menu button."
+ },
+ {
+  "id": "n2.1",
+  "title": "Footer as bottom navigation · structure",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n2",
+  "read": "NN/g's finding against hidden navigation says the second rank of links must be visible on every page, not behind a disclosure [conv] · The footer already exists and already holds the method link [conv]",
+  "forks": "",
+  "consequences": "",
+  "decision": "footer gains Filing inbox, Track record, How it works, Agent API, About, in a left group; the disclaimer and the method version stay on the right."
+ },
+ {
+  "id": "n2.2",
+  "title": "Renames and aliases · structure",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n2",
+  "read": "Hashes are pasted between the desk and chat, so breaking them is a rework, not a cleanup [conv] · A rename is a routing detail, and the API keeps its own paths [conv]",
+  "forks": "",
+  "consequences": "",
+  "decision": "routes become `home`, `ranked`, `latest`, `company/:ticker`, `people`, `person/:id`, `track-record`, `how-it-works`. Old hashes resolve through an alias table in the router: `#/` and `#/opportunities` to ranked, `#/signals` to latest, `#/issuer/:t` to company, `#/actors`/`#/actor/:id` to people/person, `#/ledger` to track-record, `#/methodology` to how-it-works. `/api/v1/opportunities` and friends are untouched."
+ },
+ {
+  "id": "n2.3",
+  "title": "The map · component",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n2",
+  "read": "A front door without the full list orphans the four reference pages [conv] · The map is also where a lost reader can be sent by the footer's Home link [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "under the doors, a compact three-column map of every destination, plain names, one line each. It sits below the fold."
+ },
+ {
+  "id": "n3",
+  "title": "Language · vocabulary · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "**Research finding:** GOV.UK keeps technical terms and explains them on first use; the ONS asks for in-text explanation or a single glossary page; dashboard practice names unexplained data and unspent acronyms as the failure mode [conv] · The desk's own coinages — Tape, Actors, Ledger, Dossier — have no meaning outside this repo, so there is nothing to preserve [conv] · AIX, lens and tier each carry precision the API and the method depend on [conv] · `GLOSSARY.md` governs code names; the screen may say something kinder [conv]",
+  "forks": "replace the inventions and gloss the real terms — risk: two vocabularies / keep everything — risk: lost one click in / replace everything including AIX — risk: UI and API drift",
+  "consequences": "page titles, `document.title`, the nav and the empty states move together; the API keeps its own names; `GLOSSARY.md` gains a \"says on screen\" column.",
+  "decision": "inventions are replaced; real terms stay and are glossed at the first on-screen use; nothing is explained in a tooltip."
+ },
+ {
+  "id": "n3.1",
+  "title": "Replacement table · vocabulary",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n3",
+  "read": "Each of these trades a coinage for a word a person already owns [conv] · `Signals` is jargon but its replacement must not claim more than the wire shows: the wire carries filings, physical prints and trades, so a `Latest` heading is honest where `News` would not be [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "Tape to `Ranked`; Signals to `Latest`; Actors to `People`; Ledger to `Track record`; Dossier to `Company`; lens filter names stay, their group is relabelled `evidence`; the actor poster kicker keeps the role word."
+ },
+ {
+  "id": "n3.2",
+  "title": "Gloss placement · vocabulary",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n3",
+  "read": "A gloss in the same slot as the term teaches at the moment of use; a tooltip hides it behind a hover a keyboard reader may never make [conv] · The first use is often a table header, which is a hard, narrow place [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "the term and its gloss share the slot: table header `signal score (AIX)`, axis header `how long it stayed quiet`, dossier field `signal score`, and on the how-it-works page every term gets a full sentence. Where a header would get too long, the gloss goes in the `axis-cap` line beneath it."
+ },
+ {
+  "id": "n3.3",
+  "title": "Tier words · vocabulary",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n3",
+  "read": "The tier ids stay in the URL and the API, so the words are presentation only [conv] · `critical/high/watch/ambient` read as an alarm system to a stranger [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "on screen only: critical is `strongest`, high is `strong`, watch is `worth a look`, ambient is `faint`. Colour is unchanged, so the tiers still read at a glance."
+ },
+ {
+  "id": "n4",
+  "title": "Plain reading of a row · component · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "The row carries the axis, the score, the drift and the lens at once [conv] · The axis is the signature and not the obstacle; the unexplained score and headers are [guess] · A \"plain / measures\" toggle doubles every table and the review surface with it [conv, NN/g on disclosure depth]",
+  "forks": "plain headers and a band word, number stays / gloss only on the front door / a toggle",
+  "consequences": "the number stays visible, so regulars lose nothing and the band word is derived from the tier rather than a second vocabulary.",
+  "decision": "headers glossed in place per n3.2; the band word rides under the score; the axis keeps `informed / accepted / now` with its cap saying `days quiet`; drift is headed `move since public`."
+ },
+ {
+  "id": "n5",
+  "title": "Company page for a stranger · page · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "The page opens on a 112px name, a giant score and a giant lag figure with no sentence saying what the company did [conv] · The existing `signal` line is that sentence and it is sourced; the problem is hierarchy, not missing copy [guess] · Evidence, components and notes stay dense below for regulars [conv]",
+  "forks": "a plain line above the scores — risk: duplication with the wire / replace the poster numbers — risk: loses the poster's force",
+  "consequences": "the line has to survive an issuer with several signals; it quotes the strongest and counts the others.",
+  "decision": "the poster gains the sourced signal line above the scores, at 16px, and the signal count says how many others sit beneath. The scores are relabelled `days quiet` and `signal score`."
+ },
+ {
+  "id": "n5.1",
+  "title": "Several signals · copy",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n5",
+  "read": "A company can carry twenty signals; the poster cannot quote twenty [conv] · The strongest is what the ranking already surfaced [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "the line quotes the top signal, then `+ N more` in ash, linking to the evidence table anchor. No signal reads `no current signal`, which is a state, not a blank."
+ },
+ {
+  "id": "n6",
+  "title": "What must not break · constraint · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "Colour stays data-only, no cards, radii or shadows [conv] · A rounded widget front door would split the desk in two [conv] · Sentence case, lowercase labels, no eyebrow labels survive [conv] · Empty and error states are where a stranger gives up and are currently written for the operator [conv]",
+  "forks": "keep the grammar including the front door — risk: no copy means no door / let the door break it — risk: two languages",
+  "consequences": "the probe suite gains the new routes and keeps the theme and width matrix.",
+  "decision": "the grammar holds everywhere. The front door is a measurement page with one sentence, not a card board."
+ },
+ {
+  "id": "n6.1",
+  "title": "Empty and error voice · copy",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n6",
+  "read": "`Run pnpm ingest to poll EDGAR` is an instruction to the operator, not to a reader [conv] · Hiding the command loses the recovery path on a local desk where the reader often is the operator [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "plain sentence first, command as a mono tail in ash. Same for a failed route: what failed, then retry."
+ },
+ {
+  "id": "n6.2",
+  "title": "Probe coverage · constraint",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n6",
+  "read": "The probe walks every route at two themes and widths; a new route that is not in it is unverified [conv]",
+  "forks": "",
+  "consequences": "",
+  "decision": "`ui:probe` gains home, and keeps every renamed route under its new name plus the alias check."
+ },
+ {
+  "id": "n7",
+  "title": "Explanation surfaces · page · ◼ settled",
+  "depth": 1,
+  "state": "settled",
+  "parent": null,
+  "read": "`Methodology` is written for a scorer: formulas, thresholds, versions [conv] · A reader asking what a score means is served by neither About (purpose) nor Methodology (formula) [guess] · One page naming every term in plain words is the honest version of \"no tips everywhere\" [guess]",
+  "forks": "a plain how-it-works page beside methodology — risk: overlap / rewrite methodology — risk: the formula's reader loses the reference / a term list in every footer — risk: long footer",
+  "consequences": "the front door and every gloss point at the same page.",
+  "decision": "a `How it works` page: what the desk reads, what each number means, what it does not do. `Methodology` keeps the formula and is linked from it."
+ },
+ {
+  "id": "n7.1",
+  "title": "Contents · page",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n7",
+  "read": "The page is the only place a definition may live in full, so it must be complete or the glosses point at nothing [conv]",
+  "forks": "",
+  "consequences": "",
+  "decision": "four sections in the desk's own words: what the desk looks for, what each score and column means, what a lens is and why four exist, and what the desk does not do. Every gloss links into its definition by anchor."
+ },
+ {
+  "id": "n7.2",
+  "title": "Voice · copy",
+  "depth": 2,
+  "state": "settled",
+  "parent": "n7",
+  "read": "Plain is not the same as casual; the desk's register is dry [conv] · A page written as reassurance reads as marketing next to the tape [guess]",
+  "forks": "",
+  "consequences": "",
+  "decision": "second person, present tense, short declaratives, no exclamation, no \"simply\"."
+ }
+]
+const stage = document.getElementById('stage')
+const INK = 0x1a1a19
+const readout = document.getElementById('readout')
+const detail = document.getElementById('detail')
+
+const showNode = (node) => {
+  document.getElementById('detail-id').textContent = node.id
+  document.getElementById('detail-title').textContent = node.title
+  document.getElementById('detail-state').textContent = node.state
+  const body = document.getElementById('detail-body')
+  body.innerHTML = ''
+  const add = (label, value, className) => {
+    if (!value) return
+    const section = document.createElement('section')
+    const heading = document.createElement('h3')
+    heading.textContent = label
+    const p = document.createElement('p')
+    if (className) p.className = className
+    p.textContent = value
+    section.append(heading, p)
+    body.append(section)
+  }
+  add('what this entails', node.read)
+  const forks = (node.forks || '').split(/\s+\/\s+/u).filter(Boolean)
+  if (forks.length > 1) {
+    const section = document.createElement('section')
+    const heading = document.createElement('h3')
+    heading.textContent = 'forks'
+    const list = document.createElement('ul')
+    for (const fork of forks) {
+      const item = document.createElement('li')
+      item.textContent = fork.trim()
+      list.append(item)
+    }
+    section.append(heading, list)
+    body.append(section)
+  }
+  if (node.consequences) {
+    const section = document.createElement('section')
+    const heading = document.createElement('h3')
+    heading.textContent = 'consequence'
+    const card = document.createElement('p')
+    card.className = 'card'
+    card.textContent = node.consequences
+    section.append(heading, card)
+    body.append(section)
+  }
+  if (node.decision) {
+    const section = document.createElement('section')
+    const heading = document.createElement('h3')
+    heading.textContent = 'decision'
+    const card = document.createElement('p')
+    card.className = 'card decision'
+    card.textContent = node.decision
+    section.append(heading, card)
+    body.append(section)
+  }
+  detail.classList.add('open')
+}
+document.getElementById('detail-close').onclick = () => detail.classList.remove('open')
+
+const draw = async () => {
+  const THREE = await import('three')
+  const { OrbitControls } = await import('three/addons/controls/OrbitControls.js')
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0xeaeae8)
+  scene.fog = new THREE.Fog(0xeaeae8, 60, 130)
+  const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 400)
+  const renderer = new THREE.WebGLRenderer({ antialias: true })
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  renderer.setSize(innerWidth, innerHeight)
+  stage.append(renderer.domElement)
+  const controls = new OrbitControls(camera, renderer.domElement)
+  controls.enableDamping = true
+  controls.minDistance = 8
+  controls.maxDistance = 80
+  scene.add(new THREE.AmbientLight(0xffffff, 0.85))
+  const key = new THREE.DirectionalLight(0xffffff, 0.7)
+  key.position.set(10, 24, 16)
+  scene.add(key)
+
+  const byDepth = new Map()
+  for (const node of NODES) byDepth.set(node.depth, [...(byDepth.get(node.depth) ?? []), node])
+  const spot = new Map()
+  for (const [depth, row] of [...byDepth].sort((a, b) => a[0] - b[0])) {
+    // Top branches share a ring rather than a single point, or they stack.
+    const radius = depth === 1 ? 7.5 + row.length * 0.9 : 8 + depth * 6.5
+    row.forEach((node, index) => {
+      const angle = (index / row.length) * Math.PI * 2 + depth * 0.8
+      spot.set(node.id, new THREE.Vector3(
+        Math.cos(angle) * radius,
+        12 - depth * 7,
+        Math.sin(angle) * radius,
+      ))
+    })
+  }
+
+  const label = (text) => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    const font = '26px ServerMono, ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace'
+    ctx.font = font
+    const wide = Math.ceil(ctx.measureText(text).width) + 10
+    canvas.width = wide
+    canvas.height = 34
+    ctx.font = font
+    ctx.fillStyle = '#1a1a19'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(text, 0, 18)
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
+    }))
+    sprite.scale.set(wide / 26, 34 / 26, 1)
+    return sprite
+  }
+
+  const shadow = () => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    const gradient = ctx.createRadialGradient(64, 64, 4, 64, 64, 62)
+    gradient.addColorStop(0, 'rgba(26,26,25,0.28)')
+    gradient.addColorStop(1, 'rgba(26,26,25,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 128, 128)
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: new THREE.CanvasTexture(canvas), transparent: true, depthWrite: false,
+    }))
+    sprite.scale.set(3.6, 3.6, 1)
+    return sprite
+  }
+
+  const geo = new THREE.SphereGeometry(0.62, 24, 18)
+  const meshes = []
+  const labels = []
+  NODES.forEach((node, index) => { node._index = index })
+  for (const node of NODES) {
+    const sphere = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      color: node.state === 'vetoed' ? 0x8e8e8c : INK,
+      roughness: 0.62, metalness: 0.04,
+      transparent: node.state === 'vetoed', opacity: node.state === 'vetoed' ? 0.55 : 1,
+    }))
+    sphere.position.copy(spot.get(node.id))
+    sphere.scale.setScalar(node.depth === 1 ? 1.35 : 1)
+    sphere.userData = node
+    scene.add(sphere)
+    meshes.push(sphere)
+
+    const halo = shadow()
+    halo.position.copy(sphere.position).add(new THREE.Vector3(0, -0.55, 0))
+    scene.add(halo)
+
+    const text = label(node.id + '  ' + node.title)
+    // Clear of the sphere; alternate above and below so nearby labels do not collide.
+    const gap = (0.62 * sphere.scale.x) + 0.85
+    const above = node._index % 2 === 1
+    text.position.copy(sphere.position).add(new THREE.Vector3(0, above ? gap : -gap, 0))
+    if (above) text.center.set(0.5, 0)
+    scene.add(text)
+    labels.push(text)
+    node._base = sphere.scale.x
+  }
+
+  for (const node of NODES) {
+    if (node.parent === null || !spot.has(node.parent)) continue
+    const from = spot.get(node.parent)
+    const to = spot.get(node.id)
+    const curve = new THREE.QuadraticBezierCurve3(from, from.clone().lerp(to, 0.5).add(new THREE.Vector3(0, 1.5, 0)), to)
+    const material = node.state === 'vetoed'
+      ? new THREE.LineDashedMaterial({ color: 0xb4b4b2, dashSize: 0.45, gapSize: 0.4 })
+      : new THREE.LineBasicMaterial({ color: 0xcfcfcd, transparent: true, opacity: 0.9 })
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(26)), material)
+    if (node.state === 'vetoed') line.computeLineDistances()
+    scene.add(line)
+  }
+
+  const bounds = new THREE.Box3()
+  for (const mesh of meshes) bounds.expandByPoint(mesh.position)
+  const center = bounds.getCenter(new THREE.Vector3())
+  const span = Math.max(bounds.getSize(new THREE.Vector3()).length(), 14)
+  controls.target.copy(center)
+  camera.position.copy(center).add(new THREE.Vector3(0, span * 0.24, span * 1.02))
+  camera.updateProjectionMatrix()
+
+  const ray = new THREE.Raycaster()
+  const cursor = new THREE.Vector2()
+  let hovered
+  renderer.domElement.addEventListener('pointermove', (event) => {
+    const rect = renderer.domElement.getBoundingClientRect()
+    cursor.x = ((event.clientX - rect.left) / rect.width) * 2 - 1
+    cursor.y = -((event.clientY - rect.top) / rect.height) * 2 + 1
+    ray.setFromCamera(cursor, camera)
+    const hit = ray.intersectObjects(meshes)[0]
+    const next = hit === undefined ? undefined : hit.object
+    if (next === hovered) return
+    if (hovered !== undefined) hovered.scale.setScalar(hovered.userData._base)
+    hovered = next
+    if (hovered !== undefined) {
+      hovered.scale.setScalar(hovered.userData._base * 1.22)
+      readout.textContent = hovered.userData.id + ' · ' + hovered.userData.title
+    } else {
+      readout.textContent = 'drag to orbit · scroll to zoom · click a node for its entry'
+    }
+    renderer.domElement.style.cursor = hovered === undefined ? 'grab' : 'pointer'
+  })
+  renderer.domElement.addEventListener('click', () => {
+    if (hovered === undefined) {
+      detail.classList.remove('open')
+      return
+    }
+    showNode(hovered.userData)
+    history.replaceState(null, '', '#' + hovered.userData.id)
+  })
+  const openFromHash = () => {
+    const node = NODES.find((candidate) => candidate.id === location.hash.slice(1))
+    if (node !== undefined) showNode(node)
+  }
+  openFromHash()
+  addEventListener('hashchange', openFromHash)
+
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight
+    camera.updateProjectionMatrix()
+    renderer.setSize(innerWidth, innerHeight)
+  })
+
+  const clock = new THREE.Clock()
+  renderer.setAnimationLoop(() => {
+    const t = clock.getElapsedTime()
+    for (const mesh of meshes) mesh.rotation.y = t * 0.1
+    for (const text of labels) text.material.opacity = 0.92
+    controls.update()
+    renderer.render(scene, camera)
+  })
+}
+
+draw().catch((error) => {
+  readout.textContent = 'graph unavailable — ' + (error.message || 'WebGL or CDN')
+})
+</script>
+</body>
+</html>

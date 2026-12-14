@@ -48,7 +48,7 @@ function demoPage() {
       el("span", {}, "demo")),
     empty("Demo mode has no ledger",
       "The demo desk carries authored signals only. The forward ledger exists on the live desk, where real Form 4 filings open paper cohorts after the first ingest night.",
-      el("a", { class: "act", href: "#/methodology" }, "Read the live method")));
+      el("a", { class: "act", href: "#/how-it-works" }, "Read the live method")));
 }
 
 function healthStrip(status) {
@@ -170,7 +170,7 @@ function positionsTable(book) {
   ], book.positions.map((position) => ({
     cells: [
       el("span", { class: "rank" }, `#${position.rank}`),
-      el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(position.ticker)}` }, position.ticker),
+      el("a", { class: "tick", href: `#/company/${encodeURIComponent(position.ticker)}` }, position.ticker),
       stateText(position.label),
       String(position.aix),
       position.entry_date ? `${position.entry_date}${position.entry_close == null ? "" : ` at ${fmt.price(position.entry_close)}`}${position.unpriced_reason ? ` · ${position.unpriced_reason}` : ""}` : "—",
@@ -220,7 +220,7 @@ function cohortsSection(cohorts) {
         { label: "excess", class: "num" }
       ], cohorts.cohorts.map((row) => ({
         cells: [
-          el("a", { class: "tick", href: `#/issuer/${encodeURIComponent(row.ticker)}` }, row.ticker),
+          el("a", { class: "tick", href: `#/company/${encodeURIComponent(row.ticker)}` }, row.ticker),
           stateText(row.label),
           `${row.horizon_days}d`,
           row.aix == null ? "—" : String(row.aix),
