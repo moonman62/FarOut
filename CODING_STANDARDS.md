@@ -24,7 +24,7 @@ Read during review, not implementation.
 - Deleting a helper means deleting its CSS and call sites in the same commit.
 - A new hook needs a caller test. A new refetch or replay path needs an idempotency test.
 - A ticket's status and checkboxes move in the commit that lands the work.
-- A source ticket is not done until one run against the real host is recorded in the ticket, with the probe line showing what answered. Green fixtures are not evidence that the host works.
+- A source ticket is not done until one run against the real host is recorded in the ticket under a `## Live run` heading: the command, then the probe line showing what answered. Green fixtures are not evidence that the host works, and review checks the heading exists.
 
 ## Unknowns
 
@@ -34,7 +34,7 @@ Read during review, not implementation.
 
 - External shapes are fixtures: capture one real sample before trusting a parser, and keep a read-only probe (`members:probe`, `house:probe`).
 - Test through the real seam. A hand-built parse object is evidence for the store and never for the parser.
-- A threshold lands with its observed distribution in the spec (days sampled, observed range) and the probe prints the live ratio, so a wrong number shows on the first run.
+- A threshold lands with its observed distribution in the spec **and in its ticket** (samples taken, observed range), and the probe prints the live ratio, so a wrong number shows on the first run.
 - Encoding is checkable: no BOM, no double-encoded punctuation.
 
 
