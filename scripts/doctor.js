@@ -55,6 +55,7 @@ try {
   }
 
   if (health.newestReport) console.log(`cohort report ${health.newestReport}, ${health.marketsSeen.length} market(s) seen`);
+  if (facts.scans) console.log(`scans waiting for OCR ${facts.scans}${facts.ocrTools ? "" : " (no OCR tools installed)"}`);
 
   const last = facts.lastRun;
   console.log(`universe ${facts.active} active, aliases ${facts.aliases}, floats ${coverage}%, unresolved ${facts.queued}`);

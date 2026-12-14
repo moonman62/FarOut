@@ -12,6 +12,7 @@ import { etDate } from "../market-calendar.js";
 import { houseDocumentUrl, normalizeName, parseHouseIndex } from "../house.js";
 import { parsePtrPages } from "../house-ptr.js";
 import { extractPdfText } from "../document-text.js";
+import { ocrPdf } from "../ocr.js";
 import { ensurePriceHistory, isTradingDay } from "../prices.js";
 import { ensureMembers } from "../members.js";
 import { ensureFilerActor, matchMember } from "../identity.js";
@@ -329,7 +330,35 @@ export async function parse(bytes, item, context = {}) {
     const code = err?.code === "encrypted_pdf" ? "encrypted_pdf" : "malformed_pdf";
     return rejection(code, err?.message ?? "The PTR PDF could not be read.");
   }
-  const result = parsePtrPages(extracted.pages, { docId: String(item.external_id) });
+  const firstPass = parsePtrPages(extracted.pages, { docId: String(item.external_id) });
+  // No text layer at all, or a text layer the rows cannot be found in: look again by OCR either way.
+  const scannable = extracted.pages.every((page) => !page.items?.length) || firstPass.rejection?.code === "no_rows";
+  if (scannable) {
+    const read = context.ocr ?? ocrPdf;
+    try {
+      const scanned = await read(bytes);
+      const result = parsePtrPages(scanned.pages, { docId: String(item.external_id) });
+      if (result.ok) {
+        for (const row of result.document.rows) row.external_id = candidateKey(item, row.row_index);
+        return { ...result, ocr: true, confidence: scanned.confidence };
+      }
+      return {
+        ok: false,
+        needsOcr: true,
+        rejection: {
+          code: "ocr_no_rows",
+          message: `OCR read ${scanned.pages.length} page(s) at confidence ${scanned.confidence.toFixed(0)} but found no transaction row.`
+        }
+      };
+    } catch (err) {
+      if (err?.code === "ocr_unavailable") {
+        return { ok: false, needsOcr: true, rejection: { code: "needs_ocr", message: err.message } };
+      }
+      return rejection("ocr_failed", err.message);
+    }
+  }
+
+  const result = firstPass;
   // The source's one row-identity helper, rather than a second format string in the parser.
   if (result.ok) {
     for (const row of result.document.rows) row.external_id = candidateKey(item, row.row_index);

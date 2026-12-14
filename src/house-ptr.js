@@ -89,6 +89,64 @@ function labelValue(items, label) {
   return value?.text ?? null;
 }
 
+/**
+ * A fuzzy header for a scanned page. OCR mangles the labels ("ASSET" survives, "Transaction" arrives as
+ * "TRANS"), so match a normalised prefix over a small vocabulary instead of an exact word. The items are
+ * still the page's own, so the bands keep the printed geometry.
+ */
+// A scanned page has no reliable header line. The PTR is one fixed form, so the column bands fall at
+// fixed fractions of the page width; the parser still anchors rows on the printed dates.
+// Bands hang off each row's own date anchor instead of a page fraction: OCR puts the header on three
+// lines and misplaces two of its labels, so a single header row is not available to measure from.
+function ocrBands(anchor, width) {
+  return {
+    id: [0, width * 0.1],
+    owner: [width * 0.1, width * 0.2],
+    asset: [width * 0.2, anchor.x - 170],
+    type: [anchor.x - 170, anchor.x - 24],
+    date: [anchor.x - 24, anchor.x + 130],
+    notification: [anchor.x + 130, anchor.x + 280],
+    amount: [anchor.x + 280, width]
+  };
+}
+
+const HEADER_TOKENS = {
+  owner: ["OWNER", "OFFER", "OWN"],
+  asset: ["ASSET", "ASS"],
+  id: ["ID"],
+  type: ["TRANSACTION", "TRANS", "TYPE"],
+  date: ["DATE"],
+  notification: ["NOTIFICATION", "NOTIF", "NOTIFIED", "NOTI"],
+  amount: ["AMOUNT", "AMOU", "AMO"]
+};
+
+const normalised = (text) => String(text ?? "").toUpperCase().replace(/[^A-Z]/g, "");
+
+function fuzzyHeaderColumns(items) {
+  for (const owner of items) {
+    const label = normalised(owner.text);
+    if (!HEADER_TOKENS.owner.some((token) => label.startsWith(token))) continue;
+    const row = items.filter((item) => sameRow(item, owner));
+    const pick = (name, { right = false } = {}) => row
+      .filter((item) => HEADER_TOKENS[name].some((token) => normalised(item.text).startsWith(token)))
+      .filter((item) => !right || item.x > owner.x)
+      .sort((a, b) => a.x - b.x)[0];
+    const found = {
+      y: owner.y,
+      owner,
+      asset: pick("asset"),
+      id: pick("id"),
+      type: pick("type"),
+      date: pick("date", { right: true }),
+      notification: pick("notification"),
+      amount: pick("amount"),
+      cap: row.filter((item) => normalised(item.text).startsWith("CAP")).sort((a, b) => a.x - b.x)[0] ?? null
+    };
+    if (found.asset && found.id && found.type && found.date && found.notification && found.amount) return found;
+  }
+  return null;
+}
+
 function headerColumns(items) {
   for (const owner of items.filter((item) => item.text === "Owner")) {
     const asset = items.find((item) => item.text === "Asset" && sameRow(item, owner));
@@ -270,7 +328,7 @@ export function parsePtrPages(pages, { docId } = {}) {
     if (!columns) continue;
     const bands = bandsOf(columns);
     const anchors = page.items
-      .filter((item) => inBand(item, bands.date) && DATE.test(item.text))
+      .filter((item) => DATE.test(item.text) && (columns ? inBand(item, bands.date) : true))
       .sort((a, b) => b.y - a.y || a.x - b.x);
     // The asterisk footnote line closes the last row's description; its URL sits in the asset band.
     const footerY = page.items.find((item) => item.text.startsWith("* For the complete list"))?.y ?? -Infinity;
@@ -281,7 +339,9 @@ export function parsePtrPages(pages, { docId } = {}) {
       const block = page.items
         .filter((item) => item.y > nextY && item.y >= anchor.y - 80 && item.y <= anchor.y + 3)
         .sort((a, b) => b.y - a.y || a.x - b.x);
-      const row = rowFrom({ block, anchor, columns, bands, index: rowIndex, docId, footerY, warnings });
+      const row = rowFrom({
+        block, anchor, columns, bands: bands ?? ocrBands(anchor, width), index: rowIndex, docId, footerY, warnings
+      });
       if (!row) continue;
       filings ??= row.filings;
       rows.push(row);

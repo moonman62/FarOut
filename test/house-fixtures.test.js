@@ -62,8 +62,14 @@ function transport(item) {
   };
 }
 
+const OCR_OFF = async () => {
+  const err = new Error("OCR needs tesseract and pdftoppm; missing tesseract.");
+  err.code = "ocr_unavailable";
+  throw err;
+};
+
 const ingest = (db, item) => intakeCandidate({
-  db, source: getSource(SOURCE), transport: transport(item), at: AT, rawDir: null,
+  db, source: getSource(SOURCE), transport: transport(item), at: AT, rawDir: null, ocr: OCR_OFF,
   extractText: item.pages ? () => ({ pages: item.pages() }) : undefined
 }, candidate(item));
 

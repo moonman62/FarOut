@@ -80,8 +80,15 @@ function transportFor(files) {
   };
 }
 
+const OCR_OFF = async () => {
+  const err = new Error("OCR needs tesseract and pdftoppm; missing tesseract.");
+  err.code = "ocr_unavailable";
+  throw err;
+};
+
+// The scanner is off by default here, so the store's own states are what is under test.
 const ingest = (db, transport, item, over = {}) => intakeCandidate({
-  db, source: source(), transport, at: AT, rawDir: null, ...over
+  db, source: source(), transport, at: AT, rawDir: null, ocr: OCR_OFF, ...over
 }, item);
 
 const signals = (db, sourceId = SOURCE) =>
@@ -163,7 +170,7 @@ test("a scan stores needs_ocr and a malformed document stores a typed rejection"
     assert.deepEqual(scan.row_keys, []);
     const scanRow = db.prepare("SELECT * FROM filings_inbox WHERE accession = '9116257'").get();
     assert.equal(scanRow.state, "needs_ocr");
-    assert.match(scanRow.reject_reason, /text layer/i);
+    assert.match(scanRow.reject_reason, /tesseract/);
 
     const bad = await ingest(db, transportFor({ "20035807": PDF.malformed }), candidate("20035807"));
     assert.equal(bad.outcome, "rejected");

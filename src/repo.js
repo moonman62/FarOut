@@ -1183,6 +1183,20 @@ export function sourceCursor(db, sourceId, subject) {
     .get(String(sourceId), String(subject)) ?? null;
 }
 
+/** One more OCR attempt on a scan. */
+export function bumpOcrAttempts(db, accession, sourceId = null) {
+  const where = sourceId ? "accession = ? AND source_id = ?" : "accession = ?";
+  const args = sourceId ? [accession, sourceId] : [accession];
+  db.prepare(`UPDATE filings_inbox SET ocr_attempts = COALESCE(ocr_attempts, 0) + 1 WHERE ${where}`).run(...args);
+}
+
+/** The scans waiting for OCR, oldest first, under the attempt budget. */
+export function ocrQueue(db, { limit = 10, maxAttempts = 2 } = {}) {
+  return db.prepare(`SELECT accession, ocr_attempts AS attempts FROM filings_inbox
+    WHERE state = 'needs_ocr' AND source_id = 'house-ptr' AND COALESCE(ocr_attempts, 0) < ?
+    ORDER BY fetched_at LIMIT ?`).all(maxAttempts, limit).map((row) => ({ ...row }));
+}
+
 /** Advance a source cursor forward only; a late older acceptance never winds it back. */
 export function advanceSourceCursor(db, sourceId, subject, { externalId, accepted_at, at }) {
   db.prepare(`
