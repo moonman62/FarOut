@@ -92,6 +92,18 @@ test("a named source is read even on a closed market and without a universe", ()
   }
 });
 
+test("--source repeats as well as commas", () => {
+  const file = fileFor("ingest-cli-multi");
+  try {
+    const out = run(file, ["--source=comex-notices", "--source=comex-registrar", "--dry-run"]);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /COMEX-STOCKS/);
+    assert.match(out.stdout, /COMEX-NOTICES/);
+  } finally {
+    cleanup(file);
+  }
+});
+
 test("a malformed --date is a usage error", () => {
   const file = fileFor("ingest-cli-date");
   try {

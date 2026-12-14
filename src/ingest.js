@@ -39,12 +39,15 @@ function parseOptions(argv) {
       quiet: { type: "boolean", default: false },
       "log-file": { type: "string" },
       date: { type: "string" },
-      source: { type: "string" }
+      source: { type: "string", multiple: true }
     },
     allowPositionals: false
   });
   if (values.date && !DATE.test(values.date)) throw new Error(`--date needs YYYY-MM-DD, got "${values.date}".`);
-  const only = values.source ? values.source.split(",").map((id) => id.trim()).filter(Boolean) : null;
+  // `--source=a --source=b` and `--source=a,b` both read; the flag may repeat.
+  const only = values.source?.length
+    ? values.source.flatMap((value) => value.split(",")).map((id) => id.trim()).filter(Boolean)
+    : null;
   for (const id of only ?? []) {
     if (!getSource(id)) throw new Error(`--source names no registered source: "${id}".`);
   }
