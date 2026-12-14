@@ -13,3 +13,17 @@ export function usDate(value) {
 export function daysBetween(from, to) {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
+
+/**
+ * A New York wall-clock time on a day, as an ISO UTC instant. The offset is read from the zone itself,
+ * so a summer publication is not stamped an hour late.
+ */
+export function nyToUtc(day, time) {
+  const probe = new Date(`${day}T${time}:00Z`);
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", timeZoneName: "shortOffset" })
+    .formatToParts(probe).find((part) => part.type === "timeZoneName")?.value ?? "GMT-5";
+  const match = /GMT([+-])(\d{1,2})(?::(\d{2}))?/.exec(offset);
+  const sign = match?.[1] === "-" ? -1 : 1;
+  const minutes = match ? sign * (Number(match[2]) * 60 + Number(match[3] ?? 0)) : -300;
+  return new Date(probe.getTime() - minutes * 60_000).toISOString();
+}

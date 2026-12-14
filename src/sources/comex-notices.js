@@ -17,7 +17,7 @@ import { extractPdfText } from "../document-text.js";
 import { parseNoticePages } from "../notices.js";
 import { contractName, firstNoticeDay } from "../contracts.js";
 import {
-  contractOpenInterest, contractStub, ingestSignal, noticeSeries, upsertContractStub, upsertDeliveryNotice, upsertInboxRow
+  contractStub, ingestSignal, noticeSeries, openInterestOn, upsertContractStub, upsertDeliveryNotice, upsertInboxRow
 } from "../repo.js";
 import { insideDeliveryWindow, queueBuildSignal, unstoppedSignal } from "../physicals.js";
 import { physicalSignal } from "../physical-signal.js";
@@ -165,7 +165,7 @@ export function store(db, record) {
       suppressed += 1;
       continue;
     }
-    const openInterest = contractOpenInterest(db, row.contract);
+    const openInterest = openInterestOn(db, row.root, day);
     // Queue building is a day-one read: after the first notice day of a contract's life the count is a
     // running total, not a queue being opened.
     const factsList = [unstoppedSignal(row)];

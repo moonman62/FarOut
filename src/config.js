@@ -174,7 +174,10 @@ export const KINDS = {
   registered_cover_low:  { lens: "futures",     halfLife: 10, expected: 0.08, label: "Registered cover low" },
   registered_withdrawal_surge:  { lens: "futures",     halfLife: 12, expected: 0.06, label: "Registered withdrawal surge" },
   notice_unstopped:      { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Unowned delivery notices" },
-  notice_queue_build:    { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Delivery queue building" }
+  notice_queue_build:    { lens: "futures",     halfLife: 6,  expected: 0.09, label: "Delivery queue building" },
+  dealer_net_short_extreme:        { lens: "futures", halfLife: 14, expected: 0.07, label: "Swap dealer net short extreme" },
+  managed_money_net_long_extreme:  { lens: "futures", halfLife: 14, expected: 0.06, label: "Managed money net long extreme" },
+  open_interest_surge:             { lens: "futures", halfLife: 10, expected: 0.06, label: "Open interest surge" }
 };
 
 export const DIRECTIONS = ["bullish", "bearish", "neutral"];
@@ -330,6 +333,32 @@ export const FUTURES_QUEUE_BUILD_SHARE = 0.02;
 /** Notice kinds fire only this many days before the contract's first notice day. */
 export const FUTURES_DELIVERY_WINDOW_DAYS = 30;
 export const FUTURES_RATIO_TIERS = Object.freeze([1, 1.5, 2, 3, 4]);
+
+// The cohort report. A threshold typed by hand guesses at a market's own distribution; a percentile of
+// its last three years measures that distribution instead. The floor stops a kind firing off a short,
+// unrepresentative sample.
+export const COT_PERCENTILE = 0.9;
+export const COT_MIN_OBSERVATIONS = 100;
+export const COT_BASELINE_YEARS = 3;
+export const COT_RATIO_TIERS = Object.freeze([1, 1.25, 1.5, 2, 3]);
+export const COT_API_URL = "https://www.cftc.gov/files/dea/history";
+export const COT_USER_AGENT = "FarOut/0.2 (personal non-commercial desk)";
+export const COT_PACE_MS = 1000;
+/**
+ * How far open interest must rise over four weeks, on a base this thick, to count as a surge. Measured
+ * over 45 four-week changes per market in the 2026 archive: p90 runs 7.1–11.9%, p95 8.6–14.3%, the
+ * maximum 13–19%. Twelve percent sits near p95 and fires a handful of times a year per market; a typed
+ * 25% would almost never fire.
+ */
+export const COI_SURGE_RATIO = 0.12;
+export const COI_SURGE_WEEKS = 4;
+export const COI_MIN_BASE = 20_000;
+/** The three markets, exactly as the report names them. */
+export const COT_MARKETS = Object.freeze({
+  GC: "GOLD - COMMODITY EXCHANGE INC.",
+  SI: "SILVER - COMMODITY EXCHANGE INC.",
+  HG: "COPPER- #1 - COMMODITY EXCHANGE INC."
+});
 // COMEX publishes the physical reports the lens reads. The host 403s this machine by egress IP, so
 // the archive is a first-class route, not an emergency one — but a snapshot older than the bound is
 // refused rather than stored as if it were today's.

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { openDb } from "../src/db.js";
 import { store as storeStock, descriptor as stockDescriptor } from "../src/sources/comex-registrar.js";
 import { store as storeNotices, descriptor as noticeDescriptor } from "../src/sources/comex-notices.js";
-import { signalByRowKey, upsertContractStub, upsertRegisteredStock } from "../src/repo.js";
+import { signalByRowKey, upsertContractStub, upsertOpenInterest, upsertRegisteredStock } from "../src/repo.js";
 
 const source = (descriptor) => ({ ...descriptor });
 
@@ -40,7 +40,8 @@ test("a thin cover fires only when paper interest is known, and is stamped antic
     storeStock(db, stockRecord("GCZ26", "GC", "2026-11-10", 100, 0));
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM signals").get().n, 0, "no paper interest, no cover signal");
 
-    db.prepare("UPDATE issuers SET contract_open_interest = 1000 WHERE ticker = 'GCZ26'").run();
+    upsertOpenInterest(db, "GC", "2026-11-11", 1000);
+    upsertOpenInterest(db, "GC", "2026-11-10", 1000);
     storeStock(db, stockRecord("GCZ26", "GC", "2026-11-11", 40, 0));
     const signal = signalByRowKey(db, "registered_cover_low|GCZ26|2026-11-11");
     assert.ok(signal, "0.04 days of cover against a 3 day floor fires");
@@ -59,7 +60,7 @@ test("the drain leg compares ten sessions back and fires at the full share", () 
     upsertContractStub(db, { ticker: "SIZ26", name: "Silver December 2026", root: "SI", month: "Z26" });
     const base = Date.parse("2026-11-01T00:00:00Z");
     const day = (n) => new Date(base + n * 86_400_000).toISOString().slice(0, 10);
-    for (let index = 0; index < 10; index++) upsertRegisteredStock(db, "SIZ26", day(index), { registered: 100, withdrawn: 0 });
+    for (let index = 0; index < 10; index++) upsertRegisteredStock(db, "SI", day(index), { registered: 100, withdrawn: 0 });
     storeStock(db, stockRecord("SIZ26", "SI", day(10), 69, 0));
     assert.ok(signalByRowKey(db, `registered_cover_low|SIZ26|${day(10)}`), "31% down over ten sessions fires");
 
@@ -116,6 +117,33 @@ test("queue building stays silent without paper interest", () => {
     storeNotices(db, noticeRecord("2026-11-20", [{ contract: "GCZ26", root: "GC", month: "Z26", notices: 5, stopped: 1 }]));
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM signals WHERE kind = 'notice_queue_build'").get().n, 0);
     assert.ok(db.prepare("SELECT COUNT(*) AS n FROM delivery_notice").get().n > 0, "the tape is still stored");
+  } finally {
+    db.close();
+  }
+});
+
+test("a root cover fires once per day, on the front month, never on the back month", () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    upsertContractStub(db, { ticker: "GCZ26", name: "Gold December 2026", root: "GC", month: "Z26", firstNoticeDay: "2026-11-30" });
+    upsertContractStub(db, { ticker: "GCG27", name: "Gold February 2027", root: "GC", month: "G27", firstNoticeDay: "2027-01-29" });
+    upsertOpenInterest(db, "GC", "2026-12-01", 1000);
+    storeStock(db, stockRecord("GCZ26", "GC", "2026-12-01", 10, 0));
+    const rows = db.prepare("SELECT ticker FROM signals WHERE kind = 'registered_cover_low'").all();
+    assert.deepEqual(rows.map((row) => row.ticker), ["GCZ26"], "the front month carries the root read");
+  } finally {
+    db.close();
+  }
+});
+
+test("a report with no stub yet creates its own month and reads land on it", () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    upsertOpenInterest(db, "GC", "2026-12-01", 1000);
+    storeStock(db, stockRecord("GCZ26", "GC", "2026-12-01", 10, 50));
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM signals").get().n, 2, "cover and withdrawal both read the root");
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM metal_registered_stock").get().n, 1, "the series stores by root");
+    assert.equal(db.prepare("SELECT ticker FROM signals LIMIT 1").get().ticker, "GCZ26");
   } finally {
     db.close();
   }

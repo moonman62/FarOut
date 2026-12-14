@@ -12,7 +12,7 @@ import { readXlsSheets } from "../xls.js";
 import { parseStockSheets } from "../registrar.js";
 import { contractName, CONTRACT_ROOTS, firstNoticeDay } from "../contracts.js";
 import {
-  advanceSourceCursor, contractOpenInterest, ingestSignal, registeredRowBefore, upsertContractStub,
+  advanceSourceCursor, frontContract, ingestSignal, registeredRowBefore, openInterestOn, upsertContractStub,
   upsertInboxRow, upsertRegisteredStock
 } from "../repo.js";
 import {
@@ -132,29 +132,32 @@ export function store(db, record) {
     month: document.contract.slice(2),
     firstNoticeDay: firstNoticeDay(document.contract, { previousTradingDay })
   });
-  upsertRegisteredStock(db, document.contract, day, document);
+  upsertRegisteredStock(db, document.root, day, document);
   advanceSourceCursor(db, record.source.id, item.subject, {
     externalId: day, accepted_at: item.accepted_at ?? null, at: record.fetchedAt
   });
 
-  // Both kinds read the stack before any delivery has to happen, so both are anticipatory.
-  const openInterest = contractOpenInterest(db, document.contract);
-  const prior = registeredRowBefore(db, document.contract, day, FUTURES_REGISTERED_DRAIN_SESSIONS);
+  // Both kinds read the stack before any delivery has to happen, so both are anticipatory. The stack
+  // and its denominator are both metal-wide, so the read hangs off the root's front contract.
+  const openInterest = openInterestOn(db, document.root, day);
+  const prior = registeredRowBefore(db, document.root, day, FUTURES_REGISTERED_DRAIN_SESSIONS);
   const cover = coverSignal({ registered: document.registered, openInterest });
   const drain = drainSignal(document.registered, prior);
   const strongest = [cover, drain].filter(Boolean).sort((a, b) => b.ratio - a.ratio)[0] ?? null;
   const metal = CONTRACT_ROOTS[document.root];
+  const ticker = frontContract(db, document.root, day);
   // The report dates itself; the candidate day is only when we asked.
   const observedAt = `${document.report_date}T22:00:00.000Z`;
   const emitted = [];
 
-  if (strongest) {
+  // A root with no listed month has nothing to hang a read on; the series still stores.
+  if (strongest && ticker) {
     const legs = [];
     if (cover) legs.push(`cover ${cover.cover.days.toFixed(2)} days`);
     if (drain) legs.push(`registered down ${(drain.change * 100).toFixed(1)}% over ${FUTURES_REGISTERED_DRAIN_SESSIONS} sessions`);
-    const paper = openInterest == null ? "unknown paper interest" : `${openInterest} open contracts`;
+    const paper = openInterest == null ? "cover unavailable" : `${openInterest} open contracts`;
     const signal = physicalSignal({
-      source: record.source, facts: strongest, contract: document.contract, day,
+      source: record.source, facts: strongest, contract: ticker, day,
       observedAt, publication: document.report_date, informedAt: day, anticipatory: 1,
       sourceKind: "comex_registrar", sourceUrl: record.sourceUrl,
       title: `Registered ${metal} cover thin`,
@@ -167,9 +170,9 @@ export function store(db, record) {
   }
 
   const withdrawal = withdrawalSignal(document);
-  if (withdrawal) {
+  if (withdrawal && ticker) {
     const signal = physicalSignal({
-      source: record.source, facts: withdrawal, contract: document.contract, day,
+      source: record.source, facts: withdrawal, contract: ticker, day,
       observedAt, publication: document.report_date, informedAt: day, anticipatory: 1,
       sourceKind: "comex_registrar", sourceUrl: record.sourceUrl,
       title: `Registered ${metal} withdrawn`,
@@ -183,10 +186,11 @@ export function store(db, record) {
 
   upsertInboxRow(db, base, "parsed", {
     note: `${metal} as of ${day}: ${document.registered} registered, ${document.withdrawn} withdrawn, `
-      + `${emitted.length} signal(s), via ${route}${late}.`,
+      + `${openInterest == null ? "no open interest" : `open interest ${openInterest}`}, `
+      + `${emitted.length} signal(s)${ticker ? "" : ", no live contract"}, via ${route}${late}.`,
     periodOfReport: day
   });
-  return { state: "parsed", rejection: null, row_keys: emitted, alert_days: [{ ticker: document.contract, day }] };
+  return { state: "parsed", rejection: null, row_keys: emitted, alert_days: ticker ? [{ ticker, day }] : [] };
 }
 
 export function documentUrl(item) {

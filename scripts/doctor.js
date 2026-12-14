@@ -35,17 +35,26 @@ try {
       && !/^\d{4}-\d{2}-\d{2}$/.test(row.contract_first_notice_day));
     if (malformed.length) hard.push(`${malformed.length} contracts have a non-ISO first notice day`);
 
-    const stranded = health.contracts.filter((row) => !health.stocked.has(row.ticker));
-    if (stranded.length) warn.push(`${stranded.length} contracts have no registered stock row`);
+    const stranded = health.contracts.filter((row) => !health.stocked.has(row.contract_root));
+    if (stranded.length) warn.push(`${stranded.length} contracts belong to a root with no registered stock`);
 
     const today = new Date().toISOString().slice(0, 10);
     for (const root of health.newestByRoot) {
       const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.d}T00:00:00Z`)) / 86_400_000);
       if (age > 4) warn.push(`registered ${root.root} series is ${age} days old`);
     }
-    const unpriced = health.contracts.filter((row) => !health.priced.has(row.ticker));
-    console.log(`contracts ${health.contracts.length}, ${unpriced.length} without paper interest (cover unavailable)`);
+    // Stock without paper interest is a cover nobody can compute; name it rather than showing a number.
+    for (const root of health.newestOi) {
+      const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.d}T00:00:00Z`)) / 86_400_000);
+      if (age > 10) warn.push(`open interest for ${root.root} is ${age} days old (the report is weekly)`);
+    }
+    const unpriced = [...health.stocked].filter((root) => !health.priced.has(root));
+    // A reported cover with no open interest behind it is a number nobody can divide.
+    if (unpriced.length) hard.push(`${unpriced.length} root(s) have registered stock and no open interest`);
+    console.log(`contracts ${health.contracts.length}, ${unpriced.length} root(s) without paper interest`);
   }
+
+  if (health.newestReport) console.log(`cohort report ${health.newestReport}, ${health.marketsSeen.length} market(s) seen`);
 
   const last = facts.lastRun;
   console.log(`universe ${facts.active} active, aliases ${facts.aliases}, floats ${coverage}%, unresolved ${facts.queued}`);

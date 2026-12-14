@@ -34,10 +34,10 @@ test("a contract dossier carries its delivery facts and both series", () => {
   assert.equal(payload.lens_counts.futures, payload.signals.length);
 });
 
-test("the seeded squeeze shows on the contract page as two futures signals", () => {
+test("the seeded squeeze shows on the contract page across the physical and cohort kinds", () => {
   const payload = dossier(silver);
   const kinds = payload.signals.map((signal) => signal.kind).sort();
-  assert.deepEqual(kinds, ["notice_queue_build", "notice_unstopped", "registered_cover_low"]);
+  assert.deepEqual(kinds, ["dealer_net_short_extreme", "notice_queue_build", "notice_unstopped", "registered_cover_low"]);
   assert.ok(payload.signals.every((signal) => signal.lens === "futures"));
 });
 
