@@ -142,9 +142,11 @@ export function parse(bytes, item, context = {}) {
     return { ok: false, rejection: { code: "malformed_archive", message: err.message } };
   }
   const db = context.db ?? null;
+  // A replay reads every week it holds, so signals can be regenerated after a rule change.
+  const replay = item?.refetch === true;
   return parseDisagg(text, {
     markets: COT_MARKETS,
-    latestFor: (root) => (db ? latestCotReport(db, root) : null)
+    latestFor: (root) => (replay || !db ? null : latestCotReport(db, root))
   });
 }
 

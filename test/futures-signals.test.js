@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { openDb } from "../src/db.js";
 import { store as storeStock, descriptor as stockDescriptor } from "../src/sources/comex-registrar.js";
 import { store as storeNotices, descriptor as noticeDescriptor } from "../src/sources/comex-notices.js";
-import { signalByRowKey, upsertContractStub, upsertRegisteredStock } from "../src/repo.js";
+import { signalByRowKey, upsertContractStub, upsertOpenInterest, upsertRegisteredStock } from "../src/repo.js";
 
 const source = (descriptor) => ({ ...descriptor });
 
@@ -40,7 +40,8 @@ test("a thin cover fires only when paper interest is known, and is stamped antic
     storeStock(db, stockRecord("GCZ26", "GC", "2026-11-10", 100, 0));
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM signals").get().n, 0, "no paper interest, no cover signal");
 
-    db.prepare("UPDATE issuers SET contract_open_interest = 1000 WHERE ticker = 'GCZ26'").run();
+    upsertOpenInterest(db, "GC", "2026-11-11", 1000);
+    upsertOpenInterest(db, "GC", "2026-11-10", 1000);
     storeStock(db, stockRecord("GCZ26", "GC", "2026-11-11", 40, 0));
     const signal = signalByRowKey(db, "registered_cover_low|GCZ26|2026-11-11");
     assert.ok(signal, "0.04 days of cover against a 3 day floor fires");
@@ -59,7 +60,7 @@ test("the drain leg compares ten sessions back and fires at the full share", () 
     upsertContractStub(db, { ticker: "SIZ26", name: "Silver December 2026", root: "SI", month: "Z26" });
     const base = Date.parse("2026-11-01T00:00:00Z");
     const day = (n) => new Date(base + n * 86_400_000).toISOString().slice(0, 10);
-    for (let index = 0; index < 10; index++) upsertRegisteredStock(db, "SIZ26", day(index), { registered: 100, withdrawn: 0 });
+    for (let index = 0; index < 10; index++) upsertRegisteredStock(db, "SI", day(index), { registered: 100, withdrawn: 0 });
     storeStock(db, stockRecord("SIZ26", "SI", day(10), 69, 0));
     assert.ok(signalByRowKey(db, `registered_cover_low|SIZ26|${day(10)}`), "31% down over ten sessions fires");
 

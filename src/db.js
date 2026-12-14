@@ -97,8 +97,7 @@ const ISSUER_COLUMNS = {
   subject_class: "TEXT NOT NULL DEFAULT 'issuer'",
   contract_root: "TEXT",
   contract_month: "TEXT",
-  contract_first_notice_day: "TEXT",
-  contract_open_interest: "REAL"
+  contract_first_notice_day: "TEXT"
 };
 
 const QUEUE_COLUMNS = {

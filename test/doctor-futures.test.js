@@ -40,10 +40,10 @@ test("a contract with no first notice day fails the doctor", () => {
   assert.match(result.out, /1 contracts have no first notice day/);
 });
 
-test("a non-ISO first notice day fails, and a healthy desk reports the unavailable cover", () => {
+test("a non-ISO first notice day fails, and a healthy desk reports the paper-interest gap", () => {
   const broken = withDb((db) => db.prepare("UPDATE issuers SET contract_first_notice_day = 'soon' WHERE ticker = 'HGF27'").run());
   assert.match(broken.out, /non-ISO first notice day/);
 
   const healthy = withDb(() => {});
-  assert.match(healthy.out, /without paper interest \(cover unavailable\)/);
+  assert.match(healthy.out, /root\(s\) without paper interest/);
 });

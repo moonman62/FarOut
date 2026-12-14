@@ -35,16 +35,18 @@ try {
       && !/^\d{4}-\d{2}-\d{2}$/.test(row.contract_first_notice_day));
     if (malformed.length) hard.push(`${malformed.length} contracts have a non-ISO first notice day`);
 
-    const stranded = health.contracts.filter((row) => !health.stocked.has(row.ticker));
-    if (stranded.length) warn.push(`${stranded.length} contracts have no registered stock row`);
+    const stranded = health.contracts.filter((row) => !health.stocked.has(row.contract_root));
+    if (stranded.length) warn.push(`${stranded.length} contracts belong to a root with no registered stock`);
 
     const today = new Date().toISOString().slice(0, 10);
     for (const root of health.newestByRoot) {
       const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.d}T00:00:00Z`)) / 86_400_000);
       if (age > 4) warn.push(`registered ${root.root} series is ${age} days old`);
     }
-    const unpriced = health.contracts.filter((row) => !health.priced.has(row.ticker));
-    console.log(`contracts ${health.contracts.length}, ${unpriced.length} without paper interest (cover unavailable)`);
+    // Stock without paper interest is a cover nobody can compute; name it rather than showing a number.
+    const unpriced = [...health.stocked].filter((root) => !health.priced.has(root));
+    if (unpriced.length) warn.push(`${unpriced.length} root(s) have registered stock and no open interest (cover unavailable)`);
+    console.log(`contracts ${health.contracts.length}, ${unpriced.length} root(s) without paper interest`);
   }
 
   const last = facts.lastRun;

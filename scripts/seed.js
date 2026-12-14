@@ -301,14 +301,13 @@ function seedFutures(db, now) {
   const firstNotice = day(-5);
   const contracts = { SI: "Silver", GC: "Gold", HG: "Copper" };
 
-  const stub = (root, openInterest) => {
+  const stub = (root) => {
     const key = `${root}${month}`;
     db.prepare(`INSERT INTO issuers(ticker,name,sector,industry,cik,market_cap,float_shares,avg_volume,
-        price,price_5d_ago,description,subject_class,contract_root,contract_month,contract_first_notice_day,
-        contract_open_interest)
-      VALUES(?,?,'Futures',?,'',0,0,0,0,0,'A COMEX delivery month, not an issuer.','contract',?,?,?,?)`)
+        price,price_5d_ago,description,subject_class,contract_root,contract_month,contract_first_notice_day)
+      VALUES(?,?,'Futures',?,'',0,0,0,0,0,'A COMEX delivery month, not an issuer.','contract',?,?,?)`)
       .run(key, `${contracts[root]} ${delivery.toLocaleString("en-US", { month: "long", timeZone: "UTC" })} ${delivery.getUTCFullYear()}`,
-        contracts[root], root, month, firstNoticeDay(key, { previousTradingDay }), openInterest);
+        contracts[root], root, month, firstNoticeDay(key, { previousTradingDay }));
     return key;
   };
 
@@ -327,17 +326,20 @@ function seedFutures(db, now) {
         sourceKind === "comex_registrar" ? 1 : 0);
   };
 
-  const series = (ticker, rows) => {
+  // The stack and its denominator are both metal-wide, so both series are keyed by root.
+  const series = (root, rows, openInterest) => {
     for (const [offset, registered, withdrawn] of rows) {
-      db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
-        .run(ticker, day(offset), registered, withdrawn);
+      db.prepare("INSERT INTO metal_registered_stock(root,d,registered,withdrawn) VALUES(?,?,?,?)")
+        .run(root, day(offset), registered, withdrawn);
+      db.prepare("INSERT OR REPLACE INTO metal_open_interest(root,d,oi) VALUES(?,?,?)")
+        .run(root, day(offset), openInterest);
     }
   };
 
   // Silver: 35% of the stack gone in ten sessions, and the notices get left on the table.
-  const silver = stub("SI", 40000);
+  const silver = stub("SI");
   const drain = [1200000, 1180000, 1150000, 1120000, 1090000, 1050000, 1000000, 950000, 880000, 820000, 780000];
-  series(silver, drain.map((stock, index) => [drain.length - 1 - index, stock, Math.round(stock * 0.03)]));
+  series("SI", drain.map((stock, index) => [drain.length - 1 - index, stock, Math.round(stock * 0.03)]), 40000);
   // The first notice day opens the queue: 1,200 notices on day one, three percent of paper interest.
   db.prepare("INSERT INTO delivery_notice(ticker,d,notices,stopped) VALUES(?,?,?,?)")
     .run(silver, day(5), 1200, 300);
@@ -366,18 +368,12 @@ function seedFutures(db, now) {
   });
 
   // Gold: the quiet one.
-  const gold = stub("GC", 380000);
-  for (let back = 20; back >= 0; back--) {
-    db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
-      .run(gold, day(back), 2600000, 0);
-  }
+  stub("GC");
+  series("GC", Array.from({ length: 21 }, (_, index) => [20 - index, 2600000, 0]), 380000);
 
   // Copper: no notices, but a quarter of the stack was withdrawn in one session.
-  const copper = stub("HG", 120000);
-  for (let back = 20; back >= 0; back--) {
-    db.prepare("INSERT INTO registered_stock(ticker,d,registered,withdrawn) VALUES(?,?,?,?)")
-      .run(copper, day(back), 450000, back === 0 ? 112500 : 0);
-  }
+  const copper = stub("HG");
+  series("HG", Array.from({ length: 21 }, (_, index) => [20 - index, 450000, index === 0 ? 112500 : 0]), 120000);
   save(copper, {
     kind: "registered_withdrawal_surge", day: day(0), ratio: 0.25 / 0.2,
     title: "Registered Copper withdrawn",
@@ -420,7 +416,8 @@ export function seed(db, { now = NOW } = {}) {
   const rowsSeen = [];
 
   transaction(db, () => {
-    for (const table of ["alerts", "watchlist", "notes", "signals", "price_points", "universe", "issuers", "actors", "meta"]) {
+    for (const table of ["alerts", "watchlist", "notes", "signals", "price_points", "universe", "issuers", "actors", "meta",
+      "delivery_notice", "metal_registered_stock", "metal_open_interest", "cot_observation", "registered_stock"]) {
       db.exec(`DELETE FROM ${table}`);
     }
     db.exec("DELETE FROM member_committees");

@@ -4,7 +4,7 @@ import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
   actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer,
-  contractOpenInterest, noticeSeries, registeredSeries
+  noticeSeries, registeredSeries, rootOpenInterest
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 import { coverText, ratioText } from "../public/ui.js";
@@ -46,9 +46,9 @@ function enrich(signal, actorById, issuer, now, { version, peers }) {
  * The physical facts behind a contract. Series run oldest first so a table reads like a tape; the
  * cover carries its own state because the reports do not supply paper interest.
  */
-function contractFacts(db, issuer) {
-  const openInterest = contractOpenInterest(db, issuer.ticker);
-  const series = registeredSeries(db, issuer.ticker, { days: 30 });
+function contractFacts(db, issuer, now) {
+  const openInterest = rootOpenInterest(db, issuer.contract_root, now.toISOString().slice(0, 10));
+  const series = registeredSeries(db, issuer.contract_root, { days: 30 });
   const latest = series[0] ?? null;
   const cover = latest ? registeredCover(latest.registered, openInterest) : { days: null, state: "unavailable" };
   return {
@@ -97,7 +97,7 @@ export function buildDossier(db, ticker, now = new Date()) {
         unpricedDays: countUnpricedDays(db, issuer.ticker),
         belowFloor: actorsBelowCohortFloor(db, issuer.ticker, AIX2.alphaUsableCohorts)
       };
-  const contract = issuer.subject_class === "contract" ? contractFacts(db, issuer) : null;
+  const contract = issuer.subject_class === "contract" ? contractFacts(db, issuer, now) : null;
 
   const brief = buildBrief({
     db, issuer, score, signals, counters, notes, now, meta, excluded, superseded, withdrawn,

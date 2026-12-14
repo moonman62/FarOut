@@ -746,10 +746,9 @@ export function contractStub(db, ticker) {
     .get(String(ticker).toUpperCase()) ?? null;
 }
 
-/** Paper interest if anything has supplied it; the COMEX reports do not, so it is usually null. */
-export function contractOpenInterest(db, ticker) {
-  const value = db.prepare("SELECT contract_open_interest FROM issuers WHERE ticker = ?").get(String(ticker).toUpperCase())?.contract_open_interest;
-  return Number.isFinite(value) && value > 0 ? value : null;
+/** Open interest for a root on a day, or the newest print at or before it. */
+export function rootOpenInterest(db, root, day) {
+  return openInterestOn(db, root, day);
 }
 
 /** One cohort observation: a category's long and short book against the report's open interest. */
@@ -765,6 +764,11 @@ export function upsertCotObservation(db, root, reportDate, category, { long, sho
 export function upsertOpenInterest(db, root, day, oi) {
   db.prepare(`INSERT INTO metal_open_interest(root, d, oi) VALUES(?,?,?)
     ON CONFLICT(root, d) DO UPDATE SET oi = excluded.oi`).run(String(root).toUpperCase(), day, Number(oi));
+}
+
+/** How many observations a root holds for a category, for the floor check. */
+export function cotObservationCount(db, root) {
+  return db.prepare("SELECT COUNT(*) AS n FROM cot_observation WHERE root = ?").get(String(root).toUpperCase()).n;
 }
 
 /** The report a root already holds, so a re-fetch of the same week stores nothing new. */
@@ -832,9 +836,9 @@ export function signalByRowKey(db, rowKey) {
 }
 
 /** The registered row `sessions` sessions before `day`, for the drain comparison. */
-export function registeredRowBefore(db, ticker, day, sessions) {
-  return db.prepare(`SELECT d, registered, withdrawn FROM registered_stock WHERE ticker = ? AND d < ?
-    ORDER BY d DESC LIMIT 1 OFFSET ?`).get(String(ticker).toUpperCase(), day, sessions - 1) ?? null;
+export function registeredRowBefore(db, root, day, sessions) {
+  return db.prepare(`SELECT d, registered, withdrawn FROM metal_registered_stock WHERE root = ? AND d < ?
+    ORDER BY d DESC LIMIT 1 OFFSET ?`).get(String(root).toUpperCase(), day, sessions - 1) ?? null;
 }
 
 /** The notice tape, one row per contract and day. The series lands before any signal derives from it. */
@@ -845,12 +849,12 @@ export function upsertDeliveryNotice(db, ticker, day, { notices, stopped }) {
     .run(String(ticker).toUpperCase(), day, Number(notices), Number(stopped));
 }
 
-/** The registered and cancelled lots, one row per contract and day. */
-export function upsertRegisteredStock(db, ticker, day, { registered, withdrawn }) {
+/** The registered and withdrawn lots, one row per root and day. The exchange reports metal, not months. */
+export function upsertRegisteredStock(db, root, day, { registered, withdrawn }) {
   db.prepare(`
-    INSERT INTO registered_stock(ticker, d, registered, withdrawn) VALUES(?, ?, ?, ?)
-    ON CONFLICT(ticker, d) DO UPDATE SET registered = excluded.registered, withdrawn = excluded.withdrawn`)
-    .run(String(ticker).toUpperCase(), day, Number(registered), Number(withdrawn));
+    INSERT INTO metal_registered_stock(root, d, registered, withdrawn) VALUES(?, ?, ?, ?)
+    ON CONFLICT(root, d) DO UPDATE SET registered = excluded.registered, withdrawn = excluded.withdrawn`)
+    .run(String(root).toUpperCase(), day, Number(registered), Number(withdrawn));
 }
 
 export function deliveryNotice(db, ticker, day) {
@@ -858,9 +862,9 @@ export function deliveryNotice(db, ticker, day) {
   return row ? { notices: row.notices, stopped: row.stopped } : null;
 }
 
-export function registeredSeries(db, ticker, { days = 30 } = {}) {
-  return db.prepare("SELECT d, registered, withdrawn FROM registered_stock WHERE ticker = ? ORDER BY d DESC LIMIT ?")
-    .all(String(ticker).toUpperCase(), days);
+export function registeredSeries(db, root, { days = 30 } = {}) {
+  return db.prepare("SELECT d, registered, withdrawn FROM metal_registered_stock WHERE root = ? ORDER BY d DESC LIMIT ?")
+    .all(String(root).toUpperCase(), days).map((row) => ({ ...row }));
 }
 
 export function noticeSeries(db, ticker, { days = 30 } = {}) {
@@ -890,11 +894,9 @@ export function doctorFacts(db) {
 export function contractHealth(db) {
   const contracts = db.prepare(`SELECT ticker, contract_root, contract_first_notice_day
     FROM issuers WHERE subject_class = 'contract' ORDER BY ticker`).all();
-  const newestByRoot = db.prepare(`SELECT i.contract_root AS root, MAX(r.d) AS d FROM registered_stock r
-    JOIN issuers i ON i.ticker = r.ticker GROUP BY i.contract_root`).all();
-  const stocked = new Set(db.prepare("SELECT DISTINCT ticker FROM registered_stock").all().map((row) => row.ticker));
-  const priced = new Set(db.prepare("SELECT ticker FROM issuers WHERE COALESCE(contract_open_interest, 0) > 0")
-    .all().map((row) => row.ticker));
+  const newestByRoot = db.prepare("SELECT root, MAX(d) AS d FROM metal_registered_stock GROUP BY root").all();
+  const stocked = new Set(db.prepare("SELECT DISTINCT root FROM metal_registered_stock").all().map((row) => row.root));
+  const priced = new Set(db.prepare("SELECT DISTINCT root FROM metal_open_interest").all().map((row) => row.root));
   return { contracts, newestByRoot, stocked, priced };
 }
 

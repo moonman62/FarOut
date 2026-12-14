@@ -27,9 +27,7 @@ CREATE TABLE IF NOT EXISTS issuers (
   subject_class TEXT NOT NULL DEFAULT 'issuer',
   contract_root TEXT,
   contract_month TEXT,
-  contract_first_notice_day TEXT,
-  -- Paper interest, when a source can supply it; cover stays unavailable until then.
-  contract_open_interest REAL
+  contract_first_notice_day TEXT
 );
 
 -- Cohort positions per metal root, from the CFTC report. Report-wide figures only: the old/other
@@ -54,7 +52,18 @@ CREATE TABLE IF NOT EXISTS metal_open_interest (
   PRIMARY KEY (root, d)
 );
 
--- The physical series behind a contract, written before any classification so signals rebuild.
+-- The physical series behind a root. The exchange reports stocks per metal, never per month, so this is
+-- the correct key for it; a delivery month's notices come from delivery_notice.
+CREATE TABLE IF NOT EXISTS metal_registered_stock (
+  root TEXT NOT NULL,
+  d TEXT NOT NULL,
+  registered REAL NOT NULL,
+  withdrawn REAL NOT NULL,
+  PRIMARY KEY (root, d)
+);
+
+-- The retired per-contract series. Dormant: nothing writes it now, and an existing database keeps its
+-- rows rather than paying a rename on every open.
 CREATE TABLE IF NOT EXISTS registered_stock (
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
   d TEXT NOT NULL,

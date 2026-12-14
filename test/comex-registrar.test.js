@@ -57,7 +57,7 @@ test("the store keys on the workbook's own activity date and advances the cursor
   const db = openDb(":memory:", { mode: "live" });
   try {
     store(db, record(db, parse(GOLD, { root: "GC" })));
-    const series = registeredSeries(db, "GCZ26");
+    const series = registeredSeries(db, "GC");
     assert.equal(series.length, 1);
     assert.equal(series[0].d, "2026-12-10");
     assert.ok(series[0].registered > 0);
@@ -66,7 +66,7 @@ test("the store keys on the workbook's own activity date and advances the cursor
 
     // A second run the same day rewrites the one key instead of adding a second row.
     store(db, record(db, parse(GOLD, { root: "GC" })));
-    assert.equal(registeredSeries(db, "GCZ26").length, 1);
+    assert.equal(registeredSeries(db, "GC").length, 1);
   } finally {
     db.close();
   }
