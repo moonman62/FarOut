@@ -939,8 +939,8 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
   db.prepare(`
     INSERT INTO filings_inbox(source_id, accession, cik, subject, ticker, form_type, filed_at, fetched_at,
       state, provenance_floor, reject_reason, note, raw_path, raw_sha256, document_url, period_of_report,
-      original_submission_date, deleted_at, amendment_of)
-    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      original_submission_date, deleted_at, amendment_of, ocr_confidence)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(source_id, accession) DO UPDATE SET
       cik = COALESCE(excluded.cik, filings_inbox.cik),
       subject = COALESCE(excluded.subject, filings_inbox.subject),
@@ -958,13 +958,15 @@ export function upsertInboxRow(db, filing, state, extra = {}) {
       original_submission_date = COALESCE(excluded.original_submission_date, filings_inbox.original_submission_date),
       deleted_at = excluded.deleted_at,
       provenance_floor = COALESCE(excluded.provenance_floor, filings_inbox.provenance_floor),
-      amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of)`)
+      amendment_of = COALESCE(excluded.amendment_of, filings_inbox.amendment_of),
+      ocr_confidence = COALESCE(excluded.ocr_confidence, filings_inbox.ocr_confidence)`)
     .run(
       filing.sourceId ?? "sec-form4", filing.accession, filing.cik ?? null, filing.subject ?? null,
       filing.ticker ?? null, filing.formType ?? "4", filing.filedAt ?? null, filing.fetchedAt, state,
       filing.provenanceFloor ?? null, extra.rejectReason ?? null, extra.note ?? null,
       filing.rawPath ?? null, filing.rawSha256 ?? null, filing.sourceUrl ?? null, extra.periodOfReport ?? null,
-      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null
+      extra.originalSubmissionDate ?? null, extra.deletedAt ?? null, extra.amendmentOf ?? null,
+      extra.ocrConfidence ?? null
     );
 }
 
@@ -1191,10 +1193,15 @@ export function bumpOcrAttempts(db, accession, sourceId = null) {
 }
 
 /** The scans waiting for OCR, oldest first, under the attempt budget. */
-export function ocrQueue(db, { limit = 10, maxAttempts = 2 } = {}) {
+export function ocrQueue(db, { limit = 10, maxAttempts = 2, sourceId = "house-ptr" } = {}) {
   return db.prepare(`SELECT accession, ocr_attempts AS attempts FROM filings_inbox
-    WHERE state = 'needs_ocr' AND source_id = 'house-ptr' AND COALESCE(ocr_attempts, 0) < ?
-    ORDER BY fetched_at LIMIT ?`).all(maxAttempts, limit).map((row) => ({ ...row }));
+    WHERE state = 'needs_ocr' AND source_id = ? AND ocr_attempts < ?
+    ORDER BY fetched_at LIMIT ?`).all(sourceId, maxAttempts, limit).map((row) => ({ ...row }));
+}
+
+/** Give a document its attempts back, so `--force` retries what the budget already spent. */
+export function resetOcrAttempts(db, accession, sourceId = "house-ptr") {
+  db.prepare("UPDATE filings_inbox SET ocr_attempts = 0 WHERE accession = ? AND source_id = ?").run(accession, sourceId);
 }
 
 /** Advance a source cursor forward only; a late older acceptance never winds it back. */
@@ -1239,7 +1246,8 @@ export function inboxState(db, accession, sourceId = null) {
  */
 export function retryRejectedFiling(db, accession, { at, note, sourceId = null }) {
   const row = inboxRow(db, accession, sourceId);
-  if (!row || row.state !== "rejected") return null;
+  // A scan is reopened too: the OCR pass is the second attempt it was stored waiting for.
+  if (!row || (row.state !== "rejected" && row.state !== "needs_ocr")) return null;
   db.prepare("UPDATE filings_inbox SET state = 'fetched', reject_reason = NULL, note = ? WHERE id = ?")
     .run(note, row.id);
   const subject = row.subject ?? row.cik;

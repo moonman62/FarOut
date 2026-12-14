@@ -491,12 +491,15 @@ export function store(db, record) {
     : null;
   const superseder = document.amended ? sup?.superseder ?? null : existing?.superseded_by ?? null;
   const inboxState = superseder ? "superseded" : "parsed";
-  const note = parsed.document.warnings.map((warning) => warning.message).join(" ") || null;
+  // An OCR row is second-hand text: say so, and how sure the reading was.
+  const ocrNote = parsed.ocr ? `Read by OCR at confidence ${Math.round(parsed.confidence ?? 0)}; not the filer's own text.` : "";
+  const note = [ocrNote, ...parsed.document.warnings.map((warning) => warning.message)].filter(Boolean).join(" ") || null;
 
   upsertInboxRow(db, base, inboxState, {
     rejectReason: null,
     note,
-    amendmentOf: sup?.original ?? null
+    amendmentOf: sup?.original ?? null,
+    ocrConfidence: parsed.ocr ? Math.round(parsed.confidence ?? 0) : null
   });
   // This amendment arrived after a newer one and loses the chain.
   if (superseder) setInboxSupersededBy(db, String(item.external_id), superseder, id);

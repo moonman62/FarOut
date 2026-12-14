@@ -30,8 +30,8 @@ named, and nothing else in the desk changes.
 ## Consequences
 
 An OCR-parsed row is second-hand text. Until now every row came from a text layer the filer printed; an
-OCR row can be misread, so a page's mean confidence is recorded and a low one is visible. The fixture
-that drives the scan path reads at confidence 65 and yields no row, which is honest about local quality.
+OCR row can be misread, so a page's mean confidence is recorded and a low one is visible. The fixture that drives the scan path reads at confidence 65 and yields no row, which is honest about
+local quality on a synthetic scan; real ones are the test.
 
 The parser gained a proportional-band fallback for pages marked `ocr`: a scan has no reliable header
 line, so column bands are measured from each row's own printed date instead.

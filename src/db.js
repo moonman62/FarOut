@@ -67,6 +67,7 @@ const INBOX_COLUMNS = {
   original_submission_date: "TEXT",
   deleted_at: "TEXT",
   ocr_attempts: "INTEGER NOT NULL DEFAULT 0",
+  ocr_confidence: "REAL",
   raw_pruned_at: "TEXT",
   source_id: "TEXT NOT NULL DEFAULT 'sec-form4'",
   provenance_floor: "REAL",
