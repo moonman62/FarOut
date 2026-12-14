@@ -1,29 +1,34 @@
 import { buildDossier } from "../dossier.js";
-import { allActorsWithEvidence, dataMeta, isWatched, issuerSignalGroups } from "../repo.js";
-import { rankIssuers } from "../scoring.js";
 import { sendJson, sendError, intParam, parseQuery } from "../http.js";
+import { rankedTape, watchState } from "../reads.js";
 
 export function register(router) {
   router.get("/api/v1/issuers", ({ db, res, url }) => {
-    const data = dataMeta(db);
     const q = parseQuery(url);
-    const actors = allActorsWithEvidence(db);
-    const now = new Date();
-    let ranked = rankIssuers(issuerSignalGroups(db, { today: now.toISOString().slice(0, 10) }), actors, now, { version: data.methodology_version });
-    if (q.q) {
-      const needle = q.q.toLowerCase();
-      ranked = ranked.filter((r) => r.issuer.ticker.toLowerCase().includes(needle) || r.issuer.name.toLowerCase().includes(needle));
-    }
-    if (q.sector) ranked = ranked.filter((r) => r.issuer.sector === q.sector);
     const limit = intParam(q.limit, 50, { min: 1, max: 100 });
     const offset = intParam(q.offset, 0, { min: 0, max: 10_000 });
+
+    const { data, total, rows } = rankedTape(db, {
+      limit, offset,
+      apply: (ranked) => {
+        let rows_ = ranked;
+        if (q.q) {
+          const needle = q.q.toLowerCase();
+          rows_ = rows_.filter((r) => r.issuer.ticker.toLowerCase().includes(needle) || r.issuer.name.toLowerCase().includes(needle));
+        }
+        if (q.sector) rows_ = rows_.filter((r) => r.issuer.sector === q.sector);
+        return rows_;
+      }
+    });
+
+    const watched = watchState(db);
     sendJson(res, 200, {
-      items: ranked.slice(offset, offset + limit).map(({ issuer, score }) => ({
+      items: rows.map(({ issuer, score }) => ({
         ticker: issuer.ticker, name: issuer.name, sector: issuer.sector, aix: score.aix,
         tier: score.tier, direction: score.direction, signal_count: score.eligible_count,
-        watched: isWatched(db, issuer.ticker)
+        watched: watched(issuer.ticker)
       })),
-      total: ranked.length,
+      total,
       ...data
     });
   });

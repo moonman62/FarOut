@@ -615,6 +615,18 @@ export function topSignalTitle(db, ticker) {
   return db.prepare("SELECT title FROM signals WHERE ticker = ? ORDER BY strength DESC, observed_at DESC LIMIT 1").get(String(ticker).toUpperCase())?.title ?? null;
 }
 
+/** The same title for many tickers in one statement, ordered so the first hit per ticker wins. */
+export function topSignalTitles(db, tickers) {
+  const keys = [...new Set(tickers.map((ticker) => String(ticker).toUpperCase()))];
+  if (!keys.length) return new Map();
+  const rows = db.prepare(`SELECT ticker, title FROM signals
+    WHERE ticker IN (${keys.map(() => "?").join(", ")})
+    ORDER BY ticker, strength DESC, observed_at DESC`).all(...keys);
+  const titles = new Map();
+  for (const row of rows) if (!titles.has(row.ticker)) titles.set(row.ticker, row.title);
+  return titles;
+}
+
 export function ingestSignal(db, signal) {
   db.prepare(`
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
