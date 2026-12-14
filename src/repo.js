@@ -897,7 +897,8 @@ export function contractHealth(db) {
   const newestByRoot = db.prepare("SELECT root, MAX(d) AS d FROM metal_registered_stock GROUP BY root").all();
   const stocked = new Set(db.prepare("SELECT DISTINCT root FROM metal_registered_stock").all().map((row) => row.root));
   const priced = new Set(db.prepare("SELECT DISTINCT root FROM metal_open_interest").all().map((row) => row.root));
-  return { contracts, newestByRoot, stocked, priced };
+  const newestOi = db.prepare("SELECT root, MAX(d) AS d FROM metal_open_interest GROUP BY root").all();
+  return { contracts, newestByRoot, stocked, priced, newestOi };
 }
 
 export function upsertActor(db, {

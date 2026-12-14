@@ -44,6 +44,10 @@ try {
       if (age > 4) warn.push(`registered ${root.root} series is ${age} days old`);
     }
     // Stock without paper interest is a cover nobody can compute; name it rather than showing a number.
+    for (const root of health.newestOi) {
+      const age = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${root.d}T00:00:00Z`)) / 86_400_000);
+      if (age > 10) warn.push(`open interest for ${root.root} is ${age} days old (the report is weekly)`);
+    }
     const unpriced = [...health.stocked].filter((root) => !health.priced.has(root));
     if (unpriced.length) warn.push(`${unpriced.length} root(s) have registered stock and no open interest (cover unavailable)`);
     console.log(`contracts ${health.contracts.length}, ${unpriced.length} root(s) without paper interest`);

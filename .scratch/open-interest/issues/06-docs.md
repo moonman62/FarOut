@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 Blocked by: 03, 04, 05
 
 # Docs: ADR and design

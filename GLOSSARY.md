@@ -24,9 +24,12 @@ Terms are normative. Code must use these names.
 | **As-of** | The timestamp at which a payload's prices and scores were true. Shown on every live response. |
 | **Lens** | Signal family: `insiders`, `disclosures`, `positioning`, `futures`. |
 | **Contract subject** | A futures contract named by exchange root and delivery month, `GC Z26`; what a futures signal hangs off instead of an issuer. Never a ticker. _Avoid_: future ticker, symbol. |
-| **Registered stock** | Deliverable tonnage or lots under warrant at one exchange on one date — the physical supply behind a contract. |
-| **Paper interest** | Open contracts stacked against that supply. Registered stock is read as a ratio to it, never as a bare count. _Avoid_: OI, volume. |
+| **Registered stock** | Deliverable tonnage or lots under warrant at one exchange on one date — the physical supply behind a root. Reported per metal, never per month. |
+| **Paper interest** | Open contracts stacked against that supply, reported by the cohort report per root. Registered stock is read as a ratio to it, never as a bare count. _Avoid_: OI, volume. |
 | **Registered cover** | Registered stock divided by paper interest, in days of what would settle. Small cover means the paper outruns the metal. |
+| **Net share** | A category's net position as a percentage of open interest; unitless, so markets of different size compare. |
+| **Percentile baseline** | The 90th percentile of a category's own net share over three years. The threshold, measured rather than typed. |
+| **Held observation** | A stored report the floor cannot yet judge: under 100 weeks nothing fires, and the inbox counts what was held. |
 | **Withdrawal** | Tonnage leaving a depository on the report day; COMEX publishes no cancellation column, so this is its stand-in. |
 | **Delivery notice** | A filed intent to deliver against one lot, and the **stop** that accepts it. Mechanism, not a trade. |
 | **Stop** | The receiving side of a notice. Notices that stay unmatched are shorts still hunting metal. |

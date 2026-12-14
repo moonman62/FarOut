@@ -289,7 +289,9 @@ const sourceUrl = (source, issuer, actor) => {
  */
 const FUTURES_PARAMS = {
   registered_cover_low: [10, 0.08], registered_withdrawal_surge: [12, 0.06],
-  notice_unstopped: [6, 0.09], notice_queue_build: [6, 0.09]
+  notice_unstopped: [6, 0.09], notice_queue_build: [6, 0.09],
+  dealer_net_short_extreme: [14, 0.07], managed_money_net_long_extreme: [14, 0.06],
+  open_interest_surge: [10, 0.06]
 };
 const earlyTiers = () => [1, 1.5, 2, 3, 4];
 
@@ -321,9 +323,22 @@ function seedFutures(db, now) {
       VALUES(?,?,'futures',?,'bullish',?,?,?,?,?,?,?,?,'{}',0.95,0.1,0,?,?,?, 'always',?,'snapshot','ratio_tiers',?,?,?,?,?)`)
       .run(`${kind}|${ticker}|${on}`, ticker, kind, title, detail, strength, on, `${on}T22:00:00.000Z`,
         sourceKind, `${ticker} ${on}`, "https://www.cmegroup.com/delivery_reports/", "demo", now.toISOString(),
-        sourceKind === "comex_notice" ? "comex-notices" : "comex-registrar", FUTURES_PARAMS[kind][1],
+        sourceKind === "comex_notice" ? "comex-notices" : sourceKind === "cftc_cot" ? "cftc-cot" : "comex-registrar", FUTURES_PARAMS[kind][1],
         FUTURES_PARAMS[kind][0], ratio, JSON.stringify(tiers), on,
-        sourceKind === "comex_registrar" ? 1 : 0);
+        sourceKind === "comex_registrar" || sourceKind === "cftc_cot" ? 1 : 0);
+  };
+
+  // Cohort history: a flat, mild book per root, weekly, old enough to be behind the authored signal.
+  // Fourteen percent of open interest is nothing special; the silver read below is twice that.
+  const cohortHistory = (root, oi) => {
+    for (let week = 120; week >= 20; week--) {
+      const on = day(week * 7);
+      for (const [category, long, short] of [["swap", 0.43, 0.57], ["m_money", 0.57, 0.43]]) {
+        db.prepare(`INSERT INTO cot_observation(root,report_date,category,long,short,oi,units)
+          VALUES(?,?,?,?,?,?,'contracts')`)
+          .run(root, on, category, Math.round(oi * long), Math.round(oi * short), oi);
+      }
+    }
   };
 
   // The stack and its denominator are both metal-wide, so both series are keyed by root.
@@ -338,6 +353,7 @@ function seedFutures(db, now) {
 
   // Silver: 35% of the stack gone in ten sessions, and the notices get left on the table.
   const silver = stub("SI");
+  cohortHistory("SI", 40000);
   const drain = [1200000, 1180000, 1150000, 1120000, 1090000, 1050000, 1000000, 950000, 880000, 820000, 780000];
   series("SI", drain.map((stock, index) => [drain.length - 1 - index, stock, Math.round(stock * 0.03)]), 40000);
   // The first notice day opens the queue: 1,200 notices on day one, three percent of paper interest.
@@ -361,6 +377,12 @@ function seedFutures(db, now) {
     sourceKind: "comex_notice"
   });
   save(silver, {
+    kind: "dealer_net_short_extreme", day: day(0), ratio: 1.4,
+    title: "Swap dealers net short extreme",
+    detail: `${silver}: open interest 40000, 71.4% net share against a 51.0% three-year 90th percentile.`,
+    sourceKind: "cftc_cot"
+  });
+  save(silver, {
     kind: "notice_unstopped", day: day(1), ratio: 10 / 12 / 0.5,
     title: "Delivery notices left unmatched",
     detail: `${silver}: 10 of 12 notices unmatched (83.3%), 2 stopped.`,
@@ -369,10 +391,12 @@ function seedFutures(db, now) {
 
   // Gold: the quiet one.
   stub("GC");
+  cohortHistory("GC", 380000);
   series("GC", Array.from({ length: 21 }, (_, index) => [20 - index, 2600000, 0]), 380000);
 
   // Copper: no notices, but a quarter of the stack was withdrawn in one session.
   const copper = stub("HG");
+  cohortHistory("HG", 120000);
   series("HG", Array.from({ length: 21 }, (_, index) => [20 - index, 450000, index === 0 ? 112500 : 0]), 120000);
   save(copper, {
     kind: "registered_withdrawal_surge", day: day(0), ratio: 0.25 / 0.2,

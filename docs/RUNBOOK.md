@@ -176,6 +176,19 @@ Wayback copy, refusing a snapshot older than four days rather than storing it as
 5. The report day is always a completed session; a missed night is caught up in order on the next run
    within the ten-day cap.
 
+### CFTC cohort source
+
+The cohort lens reads the CFTC archive. It is weekly, as of Tuesday and published Friday, so a quiet
+week is normal and an empty one is not an outage.
+
+1. Confirm the failing source in the strip or `sources[]`. A rejected archive holds the cursor; a 404 is
+a year with no archive.
+2. Run `pnpm cot:probe`. It reads the archive, prints the per market lines and writes nothing.
+3. Under a hundred stored weeks nothing fires by design and the inbox note says how many legs were held.
+Fill the floor once with `pnpm cot:backfill` (add `--force` to replay an already-stored year and
+regenerate its signals).
+4. The doctor warns when open interest is more than ten days old; that is two missed Fridays, not one.
+
 ## 6. Parser failures and the reject path
 
 A rejection is not a crash: the accession stays in the inbox with a stable reason and the run

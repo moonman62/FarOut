@@ -15,6 +15,8 @@ pnpm house:probe  # read-only index + one PTR parse
 pnpm finra:probe  # read-only FINRA cycle fetch and hash
 pnpm occ:probe    # read-only OCC volume + series parse for one symbol
 pnpm comex:probe  # read-only COMEX stock workbook + notice report parse
+pnpm cot:probe     # read-only CFTC archive with the cohort lines it implies
+pnpm cot:backfill  # prior years of the cohort archive, until the observation floor is met
 pnpm contact --email=you@example.com
 pnpm universe     # live first: resolve universe + watchlist to CIKs
 pnpm ingest       # polite EDGAR pass, then prices, snapshot and ledger
