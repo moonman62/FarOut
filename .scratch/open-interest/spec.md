@@ -65,7 +65,9 @@ Both are written before any classification and rebuild into signals.
 |---|---|---|---|---|
 | `dealer_net_short_extreme` | bullish | 14 | 0.07 | swap dealer net short share ≥ 90th percentile of three years |
 | `managed_money_net_long_extreme` | bullish | 14 | 0.06 | managed money net long share ≥ 90th percentile of three years |
-| `open_interest_surge` | bullish | 10 | 0.06 | open interest up 25% on four weeks back, on a base of at least 20,000 contracts |
+| `open_interest_surge` | bullish | 10 | 0.06 | open interest up 12% on four weeks back, on a base of at least 20,000 contracts |
+
+The surge threshold is measured, not typed: over 45 four-week changes per market in the 2026 archive the 90th percentile runs 7.1–11.9%, the 95th 8.6–14.3% and the maximum 13–19%, so 12% sits near p95 and fires a handful of times a year. The 20,000 base is the smallest open interest the three markets have traded in that sample (96,932).
 
 Net share is `|net| / oi` in percent. A kind needs 100 weekly observations of its own before it can
 fire; under that the observation stores and no signal is emitted, and the inbox note counts the

@@ -25,3 +25,7 @@ Recon, deterministic fixtures and go-live health for the cohort lens.
 - The probe prints a full table for three markets and writes no file.
 - `pnpm seed` twice is byte-identical and crosses the observation floor.
 - Doctor fails on a contract with `reported` cover and no OI row.
+
+## Live run
+
+2026-12-14: pnpm cot:probe against the live archive printed GC/SI/HG with net shares against a held baseline and a zero fire count; pnpm doctor reported contracts 3, 0 root(s) without paper interest and passed.

@@ -94,7 +94,7 @@ async function backfill({ window, now }) {
       subject: publication,
       groups: [{ candidates: [{
         source_id: descriptor.id, external_id: publication, subject: publication,
-        form: "CFTC-COT", accepted_at: `${publication}T20:30:00.000Z`, as_of, prior_only: false
+        form: "CFTC-COT", accepted_at: `${publication}T20:30:00.000Z`, as_of
       }] }]
     });
     day = iso(Date.parse(`${day}T00:00:00Z`) + 7 * DAY_MS);
@@ -199,19 +199,19 @@ export function store(db, record) {
     const priorOi = openInterestBefore(db, row.root, row.report_date, COI_SURGE_WEEKS);
     const { facts, held: heldHere } = classifyCohort({ row, histories, priorOi });
     held += heldHere;
-    for (const facts_ of facts) {
+    for (const fact of facts) {
       const signal = physicalSignal({
-        source: record.source, facts: facts_, contract: ticker, day: row.report_date,
+        source: record.source, facts: fact, contract: ticker, day: row.report_date,
         informedAt: row.report_date, observedAt: `${publication}T20:30:00.000Z`, publication,
         anticipatory: 1, sourceKind: "cftc_cot", sourceUrl: record.sourceUrl,
-        title: facts_.kind === "open_interest_surge"
+        title: fact.kind === "open_interest_surge"
           ? "Open interest surged"
-          : facts_.kind === "dealer_net_short_extreme" ? "Swap dealers net short extreme" : "Managed money net long extreme",
+          : fact.kind === "dealer_net_short_extreme" ? "Swap dealers net short extreme" : "Managed money net long extreme",
         detail: `${row.root}: open interest ${row.oi}, `
-          + (facts_.kind === "open_interest_surge"
-            ? `up ${(facts_.surge * 100).toFixed(1)}% over ${COI_SURGE_WEEKS} reports.`
-            : `${(facts_.share).toFixed(1)}% net share against a ${facts_.percentile.toFixed(1)}% three-year 90th percentile.`),
-        excerpt: { root: row.root, report_date: row.report_date, oi: row.oi, share: facts_.share ?? null, percentile: facts_.percentile ?? null }
+          + (fact.kind === "open_interest_surge"
+            ? `up ${(fact.surge * 100).toFixed(1)}% over ${COI_SURGE_WEEKS} reports.`
+            : `${(fact.share).toFixed(1)}% net share against a ${fact.percentile.toFixed(1)}% three-year 90th percentile.`),
+        excerpt: { root: row.root, report_date: row.report_date, oi: row.oi, share: fact.share ?? null, percentile: fact.percentile ?? null }
       });
       ingestSignal(db, signal);
       emitted.push(signal);
@@ -219,11 +219,13 @@ export function store(db, record) {
   }
 
   const markets = [...new Set(document.rows.map((row) => row.root))];
+  const skippedParts = Object.entries(document.skipped ?? {}).filter(([, count]) => count).map(([why, count]) => `${count} ${why}`);
   const note = `${markets.length} tracked market(s) over ${new Set(document.rows.map((row) => row.report_date)).size} report(s), `
     + `${observations} observation(s), ${emitted.length} signal(s)`
     + `${held ? `, ${held} leg(s) held under the ${COT_MIN_OBSERVATIONS}-observation floor` : ""}`
     + `${homeless ? `, ${homeless} row(s) with no live contract` : ""}`
     + `${markets.length ? `: ${markets.join(", ")}` : ""}`
+    + `${skippedParts.length ? `; skipped ${skippedParts.join(", ")}` : ""}`
     + `${document.untracked.length ? `; ${document.untracked.length} untracked market(s)` : ""}.`;
   upsertInboxRow(db, base, "parsed", { note, periodOfReport: day });
   return {

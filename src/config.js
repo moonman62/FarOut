@@ -344,8 +344,13 @@ export const COT_RATIO_TIERS = Object.freeze([1, 1.25, 1.5, 2, 3]);
 export const COT_API_URL = "https://www.cftc.gov/files/dea/history";
 export const COT_USER_AGENT = "FarOut/0.2 (personal non-commercial desk)";
 export const COT_PACE_MS = 1000;
-/** How far open interest must rise over four weeks, on a base this thick, to count as a surge. */
-export const COI_SURGE_RATIO = 0.25;
+/**
+ * How far open interest must rise over four weeks, on a base this thick, to count as a surge. Measured
+ * over 45 four-week changes per market in the 2026 archive: p90 runs 7.1–11.9%, p95 8.6–14.3%, the
+ * maximum 13–19%. Twelve percent sits near p95 and fires a handful of times a year per market; a typed
+ * 25% would almost never fire.
+ */
+export const COI_SURGE_RATIO = 0.12;
 export const COI_SURGE_WEEKS = 4;
 export const COI_MIN_BASE = 20_000;
 /** The three markets, exactly as the report names them. */

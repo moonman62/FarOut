@@ -1,6 +1,7 @@
 // All SQL lives here. Routes never compose SQL.
 
 import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
+import { parseContractKey } from "./contracts.js";
 import { clamp, entryPrice, isPriced } from "./scoring.js";
 
 const mapIssuer = (r) => ({

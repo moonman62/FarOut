@@ -14,13 +14,13 @@ const side = (row, category) => (row.categories ?? row)[category] ?? null;
 // A history row is the category book itself, so the helpers take a book and its open interest.
 
 /** Positive means dealers hold a net short book. */
-const swapShort = (book, oi) => {
+export const swapShort = (book, oi) => {
   const share = netShare(book?.long, book?.short, oi);
   return share == null ? null : -share;
 };
 
 /** Positive means managed money holds a net long book. */
-const moneyLong = (book, oi) => netShare(book?.long, book?.short, oi);
+export const moneyLong = (book, oi) => netShare(book?.long, book?.short, oi);
 
 /**
  * Classify one report against its histories. `histories` maps `swap` and `m_money` to stored rows.
@@ -31,19 +31,18 @@ export function classifyCohort({ row, histories = {}, priorOi = null }) {
   let held = 0;
 
   const legs = [
-    { category: "swap", kind: "dealer_net_short_extreme", share: swapShort(side(row, "swap"), row.oi) },
-    { category: "m_money", kind: "managed_money_net_long_extreme", share: moneyLong(side(row, "m_money"), row.oi) }
+    { category: "swap", kind: "dealer_net_short_extreme", share: swapShort, history: swapShort },
+    { category: "m_money", kind: "managed_money_net_long_extreme", share: moneyLong, history: moneyLong }
   ];
 
   for (const leg of legs) {
-    if (leg.share == null) continue;
-    const shares = (histories[leg.category] ?? [])
-      .map((past) => (leg.category === "swap" ? swapShort(past, past.oi) : moneyLong(past, past.oi)))
-      .filter((value) => value != null);
+    const share = leg.share(side(row, leg.category), row.oi);
+    if (share == null) continue;
+    const shares = (histories[leg.category] ?? []).map((past) => leg.history(past, past.oi)).filter((value) => value != null);
     if (shares.length < COT_MIN_OBSERVATIONS) { held += 1; continue; }
-    const line = percentile(shares, COT_PERCENTILE);
-    if (!(line > 0) || leg.share < line) continue;
-    facts.push({ kind: leg.kind, share: leg.share, percentile: line, ratio: leg.share / line });
+    const baseline = percentile(shares, COT_PERCENTILE);
+    if (!(baseline > 0) || share < baseline) continue;
+    facts.push({ kind: leg.kind, share, percentile: baseline, ratio: share / baseline });
   }
 
   if (priorOi) {

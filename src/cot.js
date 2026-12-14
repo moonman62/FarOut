@@ -65,6 +65,7 @@ export function parseDisagg(text, { markets = COT_MARKETS, latestFor = () => nul
   const byName = new Map(Object.entries(markets).map(([root, name]) => [name.toUpperCase(), root]));
   const rows = [];
   const untracked = new Set();
+  const skipped = { undated: 0, no_open_interest: 0, no_categories: 0 };
 
   for (const line of lines.slice(1)) {
     const fields = splitCsv(line);
@@ -73,12 +74,12 @@ export function parseDisagg(text, { markets = COT_MARKETS, latestFor = () => nul
     if (!root) { untracked.add(name); continue; }
 
     const reportDate = String(fields[at["Report_Date_as_YYYY-MM-DD"]] ?? "").trim();
-    if (!ISO_DAY.test(reportDate)) continue;
+    if (!ISO_DAY.test(reportDate)) { skipped.undated += 1; continue; }
     const latest = latestFor(root);
     if (latest && reportDate <= latest) continue;
 
     const oi = number(fields[at.Open_Interest_All]);
-    if (!oi || oi <= 0) continue;
+    if (!oi || oi <= 0) { skipped.no_open_interest += 1; continue; }
 
     const categories = {};
     for (const [category, [longKey, shortKey]] of Object.entries(CATEGORIES)) {
@@ -87,13 +88,17 @@ export function parseDisagg(text, { markets = COT_MARKETS, latestFor = () => nul
       if (long == null || short == null) continue;
       categories[category] = { long, short };
     }
-    if (!Object.keys(categories).length) continue;
+    if (!Object.keys(categories).length) { skipped.no_categories += 1; continue; }
 
     rows.push({ root, report_date: reportDate, units: String(fields[at.Contract_Units] ?? "").trim() || null, oi, categories });
   }
 
   return {
     ok: true,
-    document: { rows: rows.sort((a, b) => a.report_date.localeCompare(b.report_date)), untracked: [...untracked].filter(Boolean).sort() }
+    document: {
+      rows: rows.sort((a, b) => a.report_date.localeCompare(b.report_date)),
+      untracked: [...untracked].filter(Boolean).sort(),
+      skipped
+    }
   };
 }

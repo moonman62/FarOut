@@ -12,7 +12,7 @@ import { readXlsSheets } from "../xls.js";
 import { parseStockSheets } from "../registrar.js";
 import { contractName, CONTRACT_ROOTS, firstNoticeDay } from "../contracts.js";
 import {
-  advanceSourceCursor, frontContract, ingestSignal, registeredRowBefore, rootOpenInterest, upsertContractStub,
+  advanceSourceCursor, frontContract, ingestSignal, registeredRowBefore, openInterestOn, upsertContractStub,
   upsertInboxRow, upsertRegisteredStock
 } from "../repo.js";
 import {
@@ -139,7 +139,7 @@ export function store(db, record) {
 
   // Both kinds read the stack before any delivery has to happen, so both are anticipatory. The stack
   // and its denominator are both metal-wide, so the read hangs off the root's front contract.
-  const openInterest = rootOpenInterest(db, document.root, day);
+  const openInterest = openInterestOn(db, document.root, day);
   const prior = registeredRowBefore(db, document.root, day, FUTURES_REGISTERED_DRAIN_SESSIONS);
   const cover = coverSignal({ registered: document.registered, openInterest });
   const drain = drainSignal(document.registered, prior);

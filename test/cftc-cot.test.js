@@ -40,6 +40,25 @@ test("discovery is one candidate, carrying the as-of date, and stops at the curs
   assert.equal(done.polled, 0);
 });
 
+test("a replayed candidate reads weeks it already stored", () => {
+  const db = openDb(":memory:", { mode: "live" });
+  try {
+    const first = parse(ZIP, { external_id: "2026-12-11" }, { db });
+    const record = {
+      candidate: { external_id: "2026-12-11", subject: "publication", form: "CFTC-COT", accepted_at: "2026-12-11T20:30:00.000Z" },
+      source: { ...descriptor }, parsed: first, fetchedAt: "2026-12-11T21:00:00.000Z",
+      rawPath: null, rawSha256: null, sourceUrl: "u"
+    };
+    store(db, record);
+    const quiet = parse(ZIP, { external_id: "2026-12-11" }, { db });
+    assert.equal(quiet.document.rows.length, 0, "a plain re-parse filters what is stored");
+    const replay = parse(ZIP, { external_id: "2026-12-11", refetch: true }, { db });
+    assert.ok(replay.document.rows.length >= 3, "a replay reads it again so signals can regenerate");
+  } finally {
+    db.close();
+  }
+});
+
 test("a parsed archive yields the three roots", () => {
   const result = parse(ZIP, { external_id: "2026-12-11" }, {});
   assert.equal(result.ok, true);

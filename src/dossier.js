@@ -4,7 +4,7 @@ import { APP_NAME, AIX2, METHODOLOGY_VERSION } from "./config.js";
 import {
   actorsBelowCohortFloor, allActorsWithEvidence, countUnpricedDays, dataMeta, isWatched,
   latestRunForTicker, listNotes, priceHistory, getIssuer, signalsForIssuer,
-  noticeSeries, registeredSeries, rootOpenInterest
+  noticeSeries, registeredSeries, openInterestOn
 } from "./repo.js";
 import { scoreSignal, scoreIssuer, round } from "./scoring.js";
 import { coverText, ratioText } from "../public/ui.js";
@@ -47,7 +47,7 @@ function enrich(signal, actorById, issuer, now, { version, peers }) {
  * cover carries its own state because the reports do not supply paper interest.
  */
 function contractFacts(db, issuer, now) {
-  const openInterest = rootOpenInterest(db, issuer.contract_root, now.toISOString().slice(0, 10));
+  const openInterest = openInterestOn(db, issuer.contract_root, now.toISOString().slice(0, 10));
   const series = registeredSeries(db, issuer.contract_root, { days: 30 });
   const latest = series[0] ?? null;
   const cover = latest ? registeredCover(latest.registered, openInterest) : { days: null, state: "unavailable" };

@@ -27,3 +27,7 @@ open-interest series for the tracked markets.
 - A row already stored is not written twice.
 - An unknown market is noted.
 - A zip with no tracked market throws.
+
+## Live run
+
+2026-12-14: pnpm ingest --source=cftc-cot fetched ut_disagg_txt_2026.zip direct from CFTC (200, 2.4 MB), parsed 3 markets over 49 weeks, stored 294 observations and 147 open-interest prints, 0 rejects. pnpm cot:probe printed the same archive read-only afterwards.
