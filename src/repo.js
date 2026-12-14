@@ -752,6 +752,60 @@ export function contractOpenInterest(db, ticker) {
   return Number.isFinite(value) && value > 0 ? value : null;
 }
 
+/** One cohort observation: a category's long and short book against the report's open interest. */
+export function upsertCotObservation(db, root, reportDate, category, { long, short, oi, units = null }) {
+  db.prepare(`
+    INSERT INTO cot_observation(root, report_date, category, long, short, oi, units)
+    VALUES(?,?,?,?,?,?,?)
+    ON CONFLICT(root, report_date, category) DO UPDATE SET
+      long = excluded.long, short = excluded.short, oi = excluded.oi, units = excluded.units`)
+    .run(String(root).toUpperCase(), reportDate, category, Number(long), Number(short), Number(oi), units);
+}
+
+export function upsertOpenInterest(db, root, day, oi) {
+  db.prepare(`INSERT INTO metal_open_interest(root, d, oi) VALUES(?,?,?)
+    ON CONFLICT(root, d) DO UPDATE SET oi = excluded.oi`).run(String(root).toUpperCase(), day, Number(oi));
+}
+
+/** The report a root already holds, so a re-fetch of the same week stores nothing new. */
+export function latestCotReport(db, root) {
+  return db.prepare("SELECT MAX(report_date) AS d FROM cot_observation WHERE root = ?")
+    .get(String(root).toUpperCase())?.d ?? null;
+}
+
+/** A category's stored shares inside the baseline window, oldest first. */
+export function cotHistory(db, root, category, { since, limit = 200 } = {}) {
+  const rows = db.prepare(`SELECT report_date, long, short, oi FROM cot_observation
+    WHERE root = ? AND category = ? AND report_date >= ? ORDER BY report_date DESC LIMIT ?`)
+    .all(String(root).toUpperCase(), category, since, limit);
+  return rows.reverse().map((row) => ({ ...row }));
+}
+
+export function cotObservation(db, root, reportDate) {
+  const rows = db.prepare("SELECT category, long, short, oi, units FROM cot_observation WHERE root = ? AND report_date = ?")
+    .all(String(root).toUpperCase(), reportDate);
+  return Object.fromEntries(rows.map((row) => [row.category, { ...row }]));
+}
+
+/** Open interest on a day, or the newest print at or before it. */
+export function openInterestOn(db, root, day) {
+  const row = db.prepare(`SELECT oi FROM metal_open_interest WHERE root = ? AND d <= ? ORDER BY d DESC LIMIT 1`)
+    .get(String(root).toUpperCase(), day);
+  return row ? Number(row.oi) : null;
+}
+
+/** The open-interest reading `weeks` reports before `day`, for the surge leg. */
+export function openInterestBefore(db, root, day, weeks) {
+  const row = db.prepare(`SELECT d, oi FROM metal_open_interest WHERE root = ? AND d < ?
+    ORDER BY d DESC LIMIT 1 OFFSET ?`).get(String(root).toUpperCase(), day, weeks - 1);
+  return row ? { d: row.d, oi: Number(row.oi) } : null;
+}
+
+/** The newest open-interest day per root, for the go-live age check. */
+export function newestOpenInterest(db) {
+  return db.prepare("SELECT root, MAX(d) AS d FROM metal_open_interest GROUP BY root").all().map((row) => ({ ...row }));
+}
+
 /** One signal by its row key, for a source that derives rows from its own identity. */
 export function signalByRowKey(db, rowKey) {
   const row = db.prepare(`${SIGNAL_SELECT} WHERE s.row_key = ?`).get(String(rowKey));

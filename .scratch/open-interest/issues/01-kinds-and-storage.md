@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 Blocked by: none
 
 # COT kinds, percentiles and the root series

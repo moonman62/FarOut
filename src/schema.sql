@@ -32,6 +32,28 @@ CREATE TABLE IF NOT EXISTS issuers (
   contract_open_interest REAL
 );
 
+-- Cohort positions per metal root, from the CFTC report. Report-wide figures only: the old/other
+-- column groups are the same report split three ways and would triple-count.
+CREATE TABLE IF NOT EXISTS cot_observation (
+  root TEXT NOT NULL,
+  report_date TEXT NOT NULL,
+  category TEXT NOT NULL,
+  long REAL NOT NULL,
+  short REAL NOT NULL,
+  oi REAL NOT NULL,
+  units TEXT,
+  PRIMARY KEY (root, report_date, category)
+);
+
+-- Paper interest per metal root. Cover divides registered stock by it, so it belongs to the root and
+-- not to a delivery month.
+CREATE TABLE IF NOT EXISTS metal_open_interest (
+  root TEXT NOT NULL,
+  d TEXT NOT NULL,
+  oi REAL NOT NULL,
+  PRIMARY KEY (root, d)
+);
+
 -- The physical series behind a contract, written before any classification so signals rebuild.
 CREATE TABLE IF NOT EXISTS registered_stock (
   ticker TEXT NOT NULL REFERENCES issuers(ticker) ON DELETE CASCADE,
