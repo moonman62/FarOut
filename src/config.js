@@ -359,6 +359,9 @@ export const COT_MARKETS = Object.freeze({
   SI: "SILVER - COMMODITY EXCHANGE INC.",
   HG: "COPPER- #1 - COMMODITY EXCHANGE INC."
 });
+// A scan gets two OCR attempts; a third try is a human decision (`--force`).
+export const OCR_MAX_ATTEMPTS = 2;
+
 // COMEX publishes the physical reports the lens reads. The host 403s this machine by egress IP, so
 // the archive is a first-class route, not an emergency one — but a snapshot older than the bound is
 // refused rather than stored as if it were today's.

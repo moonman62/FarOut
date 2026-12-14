@@ -42,7 +42,8 @@
     "smoke": "node --disable-warning=ExperimentalWarning scripts/smoke.js",
     "comex:probe": "node --disable-warning=ExperimentalWarning scripts/comex-probe.js",
     "cot:backfill": "node --disable-warning=ExperimentalWarning scripts/cot-backfill.js",
-    "cot:probe": "node --disable-warning=ExperimentalWarning scripts/cot-probe.js"
+    "cot:probe": "node --disable-warning=ExperimentalWarning scripts/cot-probe.js",
+    "ocr": "node --disable-warning=ExperimentalWarning scripts/ocr.js"
   },
   "dependencies": {
     "pdfjs-dist": "5.4.624"

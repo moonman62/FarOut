@@ -208,6 +208,19 @@ continues. Rejection codes are documented in `docs/DATA.md` (`malformed_xml`, `n
 Never edit or delete a signal row to force a reparse: the row key makes re-ingest idempotent, and
 the inbox is the audit trail of what was tried.
 
+### Scanned disclosures (OCR)
+
+A PTR with no text layer stores as `needs_ocr` and stops. `pnpm ocr [--limit N]` refetches the oldest
+of them and reads them locally with `tesseract`; two attempts is the budget and `--force` resets it.
+
+1. Install both tools once per machine: `winget install UB-Mannheim.TesseractOCR oschwartz10612.Poppler`.
+   Without them the command names what is missing and nothing else changes.
+2. `pnpm ocr --dry-run` lists what would be read. Keep `--limit` low the first time; local OCR on a
+   degraded scan is slow and not always right.
+3. An OCR that finds no row returns `ocr_no_rows` with the page confidence. At two attempts the
+   document is for a human to read; the inbox keeps the reason and the document URL.
+4. An OCR-parsed row is second-hand text. Treat a low confidence page as a lead, not as a print.
+
 ### Unresolved filers
 
 An unmatched or ambiguous House filer appears in the Filings page identity queue and in

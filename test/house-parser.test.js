@@ -56,12 +56,18 @@ test("the document-text seam returns positioned text for an electronic PTR", asy
   assert.ok(pages[0].items.every((item) => Number.isFinite(item.x) && Number.isFinite(item.y)));
 });
 
+const OCR_OFF = async () => {
+  const err = new Error("OCR needs tesseract and pdftoppm; missing tesseract.");
+  err.code = "ocr_unavailable";
+  throw err;
+};
+
 test("a report with no text layer is typed needs_ocr, not an empty parse", async () => {
-  const result = await source().parse(SCAN, candidate("9116257", { state_dst: "TN01" }));
+  const result = await source().parse(SCAN, candidate("9116257", { state_dst: "TN01" }), { ocr: OCR_OFF });
   assert.equal(result.ok, false);
   assert.equal(result.needsOcr, true);
   assert.equal(result.rejection.code, "needs_ocr");
-  assert.match(result.rejection.message, /text layer/i);
+  assert.match(result.rejection.message, /tesseract/);
 });
 
 test("a password-protected PDF rejects typed", async () => {
@@ -164,9 +170,9 @@ test("a text layer with a table header but no rows rejects typed", async () => {
       ]
     }]
   };
-  const result = await source().parse(NORMAL, candidate("20034201"), { extractText: fakeExtractor(headerOnly.pages) });
+  const result = await source().parse(NORMAL, candidate("20034201"), { extractText: fakeExtractor(headerOnly.pages), ocr: OCR_OFF });
   assert.equal(result.ok, false);
-  assert.equal(result.rejection.code, "no_rows");
+  assert.equal(result.needsOcr, true);
 });
 
 test("the parser is independent of the extractor: synthetic items parse rows", async () => {

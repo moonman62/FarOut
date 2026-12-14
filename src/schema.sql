@@ -277,6 +277,10 @@ CREATE TABLE IF NOT EXISTS filings_inbox (
   state TEXT NOT NULL DEFAULT 'fetched' CHECK (state IN ('fetched','parsed','needs_ocr','rejected','superseded','deleted')),
   provenance_floor REAL,
   reject_reason TEXT,
+  -- How many times an OCR pass has tried this scan; two failures is a document to read by hand.
+  ocr_attempts INTEGER NOT NULL DEFAULT 0,
+  -- The mean confidence of the OCR that read this scan; null means a text layer.
+  ocr_confidence REAL,
   note TEXT,
   raw_path TEXT,
   raw_sha256 TEXT,
