@@ -7,8 +7,9 @@
 /** Signed net position as a percentage of open interest. Negative means net short. */
 export function netShare(long, short, oi) {
   const paper = Number(oi);
-  if (!Number.isFinite(paper) || paper <= 0) return null;
-  return ((Number(long) - Number(short)) / paper) * 100;
+  const book = Number(long) - Number(short);
+  if (!Number.isFinite(paper) || paper <= 0 || !Number.isFinite(book)) return null;
+  return (book / paper) * 100;
 }
 
 /**

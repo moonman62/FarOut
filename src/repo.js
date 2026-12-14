@@ -806,6 +806,25 @@ export function newestOpenInterest(db) {
   return db.prepare("SELECT root, MAX(d) AS d FROM metal_open_interest GROUP BY root").all().map((row) => ({ ...row }));
 }
 
+/**
+ * The front contract of a root on a day: the nearest month whose delivery month has not opened yet.
+ * Cohort signals are root-level, so they need one month to hang off, and the front month is the one a
+ * squeeze trades.
+ */
+export function frontContract(db, root, onDay) {
+  const rows = db.prepare(`SELECT ticker, contract_month FROM issuers
+    WHERE subject_class = 'contract' AND contract_root = ?`).all(String(root).toUpperCase());
+  const live = rows.map((row) => {
+    const match = /^([A-Z])(\d{2})$/.exec(String(row.contract_month).toUpperCase());
+    if (!match) return null;
+    const month = "FGHJKMNQUVXZ".indexOf(match[1]) + 1;
+    if (!month) return null;
+    return { ticker: row.ticker, key: `${2000 + Number(match[2])}-${String(month).padStart(2, "0")}-01` };
+  }).filter((row) => row && row.key.slice(0, 7) >= String(onDay).slice(0, 7))
+    .sort((a, b) => a.key.localeCompare(b.key));
+  return live[0]?.ticker ?? null;
+}
+
 /** One signal by its row key, for a source that derives rows from its own identity. */
 export function signalByRowKey(db, rowKey) {
   const row = db.prepare(`${SIGNAL_SELECT} WHERE s.row_key = ?`).get(String(rowKey));

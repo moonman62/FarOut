@@ -11,10 +11,16 @@
 // is on its own host and gets its own pace.
 
 import {
-  COT_API_URL, COT_MARKETS, COT_PACE_MS, COT_RATIO_TIERS, COT_USER_AGENT
+  COI_SURGE_WEEKS, COT_API_URL, COT_BASELINE_YEARS, COT_MARKETS, COT_MIN_OBSERVATIONS, COT_PACE_MS,
+  COT_RATIO_TIERS, COT_USER_AGENT
 } from "../config.js";
 import { etDate } from "../market-calendar.js";
-import { latestCotReport, upsertCotObservation, upsertInboxRow, upsertOpenInterest } from "../repo.js";
+import {
+  cotHistory, cotObservation, frontContract, ingestSignal, latestCotReport, openInterestBefore,
+  upsertCotObservation, upsertInboxRow, upsertOpenInterest
+} from "../repo.js";
+import { classifyCohort } from "../cohort-signals.js";
+import { physicalSignal } from "../physical-signal.js";
 import { parseDisagg } from "../cot.js";
 import { readZipEntry } from "../zip.js";
 
@@ -174,13 +180,56 @@ export function store(db, record) {
     }
     upsertOpenInterest(db, row.root, row.report_date, row.oi);
   }
+
+  // Classify only after the row is stored, so a percentile sees the report it is judging.
+  const publication = String(record.candidate.accepted_at ?? day).slice(0, 10);
+  const emitted = [];
+  let held = 0;
+  let homeless = 0;
+  for (const row of document.rows) {
+    const ticker = frontContract(db, row.root, row.report_date);
+    if (!ticker) { homeless += 1; continue; }
+    const since = new Date(Date.parse(`${row.report_date}T00:00:00Z`) - COT_BASELINE_YEARS * 365 * 86_400_000).toISOString().slice(0, 10);
+    const histories = {
+      swap: cotHistory(db, row.root, "swap", { since }),
+      m_money: cotHistory(db, row.root, "m_money", { since })
+    };
+    const priorOi = openInterestBefore(db, row.root, row.report_date, COI_SURGE_WEEKS);
+    const { facts, held: heldHere } = classifyCohort({ row, histories, priorOi });
+    held += heldHere;
+    for (const facts_ of facts) {
+      const signal = physicalSignal({
+        source: record.source, facts: facts_, contract: ticker, day: row.report_date,
+        informedAt: row.report_date, observedAt: `${publication}T20:30:00.000Z`, publication,
+        anticipatory: 1, sourceKind: "cftc_cot", sourceUrl: record.sourceUrl,
+        title: facts_.kind === "open_interest_surge"
+          ? "Open interest surged"
+          : facts_.kind === "dealer_net_short_extreme" ? "Swap dealers net short extreme" : "Managed money net long extreme",
+        detail: `${row.root}: open interest ${row.oi}, `
+          + (facts_.kind === "open_interest_surge"
+            ? `up ${(facts_.surge * 100).toFixed(1)}% over ${COI_SURGE_WEEKS} reports.`
+            : `${(facts_.share).toFixed(1)}% net share against a ${facts_.percentile.toFixed(1)}% three-year 90th percentile.`),
+        excerpt: { root: row.root, report_date: row.report_date, oi: row.oi, share: facts_.share ?? null, percentile: facts_.percentile ?? null }
+      });
+      ingestSignal(db, signal);
+      emitted.push(signal);
+    }
+  }
+
   const markets = [...new Set(document.rows.map((row) => row.root))];
   const note = `${markets.length} tracked market(s) over ${new Set(document.rows.map((row) => row.report_date)).size} report(s), `
-    + `${observations} observation(s)`
+    + `${observations} observation(s), ${emitted.length} signal(s)`
+    + `${held ? `, ${held} leg(s) held under the ${COT_MIN_OBSERVATIONS}-observation floor` : ""}`
+    + `${homeless ? `, ${homeless} row(s) with no live contract` : ""}`
     + `${markets.length ? `: ${markets.join(", ")}` : ""}`
     + `${document.untracked.length ? `; ${document.untracked.length} untracked market(s)` : ""}.`;
   upsertInboxRow(db, base, "parsed", { note, periodOfReport: day });
-  return { state: "parsed", rejection: null, row_keys: [], alert_days: [] };
+  return {
+    state: "parsed",
+    rejection: null,
+    row_keys: emitted.map((signal) => signal.external_id),
+    alert_days: [...new Set(emitted.map((signal) => signal.ticker))].map((ticker) => ({ ticker, day }))
+  };
 }
 
 export function documentUrl(item) {
