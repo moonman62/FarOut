@@ -878,6 +878,7 @@ export function noticeSeries(db, ticker, { days = 30 } = {}) {
 export function doctorFacts(db) {
   const count = (sql) => db.prepare(sql).get().n;
   return {
+    scans: count("SELECT COUNT(*) n FROM filings_inbox WHERE state = 'needs_ocr'"),
     mode: getMetaValue(db, "source") ?? "unknown",
     active: count("SELECT COUNT(*) n FROM universe WHERE delisted_at IS NULL"),
     aliases: count("SELECT COUNT(*) n FROM ticker_aliases"),

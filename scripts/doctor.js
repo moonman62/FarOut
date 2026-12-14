@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { openDb } from "../src/db.js";
 import { DB_PATH, MODE } from "../src/config.js";
 import { doctorFacts } from "../src/repo.js";
+import { ocrTools } from "../src/ocr.js";
 
 const hard = [];
 const warn = [];
