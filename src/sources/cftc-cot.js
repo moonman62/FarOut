@@ -21,7 +21,7 @@ import {
   upsertCotObservation, upsertInboxRow, upsertOpenInterest
 } from "../repo.js";
 import { classifyCohort } from "../cohort-signals.js";
-import { physicalSignal } from "../physical-signal.js";
+import { rejectFuturesDocument, writeFuturesDocument, writeFuturesNote } from "../futures-write.js";
 import { parseDisagg } from "../cot.js";
 import { readZipEntry } from "../zip.js";
 
@@ -154,89 +154,85 @@ export function parse(bytes, item, context = {}) {
 /** Store the observation rows and the open-interest series, then one inbox row. */
 export function store(db, record) {
   const day = String(record.candidate.external_id);
-  const base = {
-    accession: day,
-    cik: null,
-    subject: SUBJECT,
-    formType: record.candidate.form ?? "CFTC-COT",
-    filedAt: record.candidate.accepted_at ?? null,
-    fetchedAt: record.fetchedAt,
-    rawPath: record.rawPath ?? null,
-    rawSha256: record.rawSha256 ?? null,
-    sourceUrl: record.sourceUrl,
-    sourceId: record.source.id,
-    provenanceFloor: record.source.provenance_floor
-  };
-
   if (!record.parsed?.ok) {
-    const why = record.parsed?.rejection ?? { code: "malformed_archive", message: "unreadable archive" };
-    upsertInboxRow(db, base, "rejected", { rejectReason: `${why.code}: ${why.message}`, periodOfReport: day });
-    throw new Error(`The ${day} COT archive was rejected (${why.code}); the cursor was not moved.`);
+    rejectFuturesDocument(db, record, { day });
   }
 
   const document = record.parsed.document;
   let observations = 0;
-  for (const row of document.rows) {
-    for (const [category, side] of Object.entries(row.categories)) {
-      upsertCotObservation(db, row.root, row.report_date, category, { ...side, oi: row.oi, units: row.units });
-      observations += 1;
+  const writeSeries = () => {
+    for (const row of document.rows) {
+      for (const [category, side] of Object.entries(row.categories)) {
+        upsertCotObservation(db, row.root, row.report_date, category, { ...side, oi: row.oi, units: row.units });
+        observations += 1;
+      }
+      upsertOpenInterest(db, row.root, row.report_date, row.oi);
     }
-    upsertOpenInterest(db, row.root, row.report_date, row.oi);
-  }
+  };
+  writeSeries();
 
   // Classify only after the row is stored, so a percentile sees the report it is judging.
   const publication = String(record.candidate.accepted_at ?? day).slice(0, 10);
-  const emitted = [];
+  const observedAt = nyToUtc(publication, "15:30");
   let held = 0;
   let homeless = 0;
+  const byContract = new Map();
+
   for (const row of document.rows) {
     const ticker = frontContract(db, row.root, row.report_date);
     if (!ticker) { homeless += 1; continue; }
-    const since = new Date(Date.parse(`${row.report_date}T00:00:00Z`) - COT_BASELINE_YEARS * 365 * 86_400_000).toISOString().slice(0, 10);
+    const since = new Date(Date.parse(`${row.report_date}T00:00:00Z`) - COT_BASELINE_YEARS * 365 * 86_400_000)
+      .toISOString().slice(0, 10);
     const histories = {
-      swap: cotHistory(db, row.root, "swap", { since }),
-      m_money: cotHistory(db, row.root, "m_money", { since })
+      swap: cotHistory(db, row.root, "swap", { since, until: row.report_date }),
+      m_money: cotHistory(db, row.root, "m_money", { since, until: row.report_date })
     };
     const priorOi = openInterestBefore(db, row.root, row.report_date, COI_SURGE_WEEKS);
     const { facts, held: heldHere } = classifyCohort({ row, histories, priorOi });
     held += heldHere;
+    const specs = byContract.get(ticker) ?? [];
     for (const fact of facts) {
-      const signal = physicalSignal({
-        source: record.source, facts: fact, contract: ticker, day: row.report_date,
-        informedAt: row.report_date, observedAt: nyToUtc(publication, "15:30"), publication,
-        anticipatory: 1, sourceKind: "cftc_cot", sourceUrl: record.sourceUrl,
-        title: fact.kind === "open_interest_surge"
-          ? "Open interest surged"
-          : fact.kind === "dealer_net_short_extreme" ? "Swap dealers net short extreme" : "Managed money net long extreme",
+      specs.push({
+        kind: fact.kind,
+        ratio: fact.ratio,
+        informedAt: row.report_date,
+        publication,
         detail: `${row.root}: open interest ${row.oi}, `
           + (fact.kind === "open_interest_surge"
             ? `up ${(fact.surge * 100).toFixed(1)}% over ${COI_SURGE_WEEKS} reports.`
             : `${(fact.share).toFixed(1)}% net share against a ${fact.percentile.toFixed(1)}% three-year 90th percentile.`),
         excerpt: { root: row.root, report_date: row.report_date, oi: row.oi, share: fact.share ?? null, percentile: fact.percentile ?? null }
       });
-      ingestSignal(db, signal);
-      emitted.push(signal);
     }
+    if (specs.length) byContract.set(ticker, specs);
+  }
+
+  const results = [];
+  for (const [contract, facts] of byContract) {
+    results.push(writeFuturesDocument(db, record, {
+      day, contract, facts, informedAt: day, observedAt, publication, sourceKind: "cftc_cot"
+    }));
   }
 
   const markets = [...new Set(document.rows.map((row) => row.root))];
   const skippedParts = Object.entries(document.skipped ?? {}).filter(([, count]) => count).map(([why, count]) => `${count} ${why}`);
+  const signalCount = results.reduce((sum, result) => sum + result.row_keys.length, 0);
   const note = `${markets.length} tracked market(s) over ${new Set(document.rows.map((row) => row.report_date)).size} report(s), `
-    + `${observations} observation(s), ${emitted.length} signal(s)`
+    + `${observations} observation(s), ${signalCount} signal(s)`
     + `${held ? `, ${held} row(s) held under the ${COT_MIN_OBSERVATIONS}-observation floor` : ""}`
     + `${homeless ? `, ${homeless} row(s) with no live contract` : ""}`
     + `${markets.length ? `: ${markets.join(", ")}` : ""}`
     + `${skippedParts.length ? `; skipped ${skippedParts.join(", ")}` : ""}`
     + `${document.untracked.length ? `; ${document.untracked.length} untracked market(s)` : ""}.`;
-  upsertInboxRow(db, base, "parsed", { note, periodOfReport: day });
+  writeFuturesNote(db, record, { day, note });
+
   return {
     state: "parsed",
     rejection: null,
-    row_keys: emitted.map((signal) => signal.external_id),
-    alert_days: [...new Set(emitted.map((signal) => signal.ticker))].map((ticker) => ({ ticker, day }))
+    row_keys: results.flatMap((result) => result.row_keys),
+    alert_days: results.flatMap((result) => result.alert_days)
   };
 }
-
 export function documentUrl(item) {
   return `${COT_API_URL}/fut_disagg_txt_${String(item?.external_id ?? "").slice(0, 4)}.zip`;
 }

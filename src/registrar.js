@@ -7,6 +7,7 @@
 // count that changes would otherwise silently shift the totals.
 
 import { MONTH_CODES, contractKey } from "./contracts.js";
+import { metalRootForReport } from "./metals.js";
 import { usDate } from "./dates.js";
 
 const ROOT_BY_METAL = { GOLD: "GC", SILVER: "SI", COPPER: "HG" };
@@ -60,7 +61,7 @@ export function parseStockSheets(sheets, { expected = null, day } = {}) {
     const title = rows.map((row) => cell(row, 0)).find(Boolean) ?? "untitled";
     return rejection("no_metal", `The stock workbook names no tracked metal (title "${title}").`);
   }
-  const root = ROOT_BY_METAL[metal];
+  const root = metalRootForReport(metal);
   if (expected && root !== expected) return rejection("wrong_metal", `The workbook is ${metal}, expected ${expected}.`);
 
   const reportDate = headerDate(rows, "report date");

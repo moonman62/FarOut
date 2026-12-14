@@ -20,7 +20,9 @@ import {
   contractStub, ingestSignal, noticeSeries, openInterestOn, upsertContractStub, upsertDeliveryNotice, upsertInboxRow
 } from "../repo.js";
 import { insideDeliveryWindow, queueBuildSignal, unstoppedSignal } from "../physicals.js";
-import { physicalSignal } from "../physical-signal.js";
+import {
+  rejectFuturesDocument, writeEmptyFuturesDocument, writeFuturesDocument, writeFuturesNote
+} from "../futures-write.js";
 import { sourceFields } from "./contract.js";
 
 const SUBJECT = "publication";
@@ -112,71 +114,54 @@ export function store(db, record) {
   // keeps its own date and the request is only a note; the inbox accession stays the requested day.
   const requested = String(item.external_id);
   const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
-  const base = {
-    accession: requested,
-    cik: null,
-    subject: SUBJECT,
-    formType: item.form ?? "COMEX-NOTICES",
-    filedAt: item.accepted_at ?? null,
-    fetchedAt: record.fetchedAt,
-    rawPath: record.rawPath ?? null,
-    rawSha256: record.rawSha256 ?? null,
-    sourceUrl: record.sourceUrl,
-    sourceId: record.source.id,
-    provenanceFloor: record.source.provenance_floor
-  };
-
   if (!record.parsed?.ok) {
-    const why = record.parsed?.rejection ?? { code: "malformed_document", message: "unreadable report" };
-    upsertInboxRow(db, base, "rejected", { rejectReason: `${why.code}: ${why.message}`, periodOfReport: requested });
-    // Thrown, not returned: a rejected day must keep its cursor so the next run retries it.
-    throw new Error(`The ${requested} notice report was rejected (${why.code}); the cursor was not moved.`);
+    rejectFuturesDocument(db, record, { day: requested });
   }
   const document = record.parsed.document;
   const day = document.business_date;
   const late = day === requested ? "" : ` (requested ${requested})`;
+  const routeNote = `${route}${late}`;
 
   if (document.empty) {
-    // The inbox has no `skipped` state; an empty publication is a parsed document with an empty note.
-    upsertInboxRow(db, base, "parsed", { note: `no notices published for ${day} (${route})${late}.`, periodOfReport: day });
-    return { state: "parsed", rejection: null, row_keys: [] };
-  }
-  if (document.business_date !== day) {
-    throw new Error(`The report is dated ${document.business_date} but ${day} was fetched; the cursor was not moved.`);
+    return writeEmptyFuturesDocument(db, record, { day, note: `no notices published for ${day} (${routeNote}).` });
   }
 
-  for (const row of document.rows) {
-    upsertContractStub(db, { ticker: row.contract, name: contractName(row.contract), root: row.root, month: row.month, firstNoticeDay: firstNoticeDay(row.contract, { previousTradingDay }) });
-    upsertDeliveryNotice(db, row.contract, day, row);
-  }
-
-  // The notice kinds fire only inside the delivery window; outside it the tape is still stored, and
-  // the note says how many rows were suppressed so a quiet lens is explained rather than mysterious.
+  // The notice kinds fire only inside the delivery window; outside it the tape is still stored, and the
+  // note says how many rows were suppressed so a quiet lens is explained rather than mysterious.
   let suppressed = 0;
   let noNoticeDay = 0;
-  const emitted = [];
+  const writeSeries = () => {
+    for (const row of document.rows) {
+      upsertContractStub(db, {
+        ticker: row.contract, name: contractName(row.contract), root: row.root, month: row.month,
+        firstNoticeDay: firstNoticeDay(row.contract, { previousTradingDay })
+      });
+      upsertDeliveryNotice(db, row.contract, day, row);
+    }
+  };
+
+  // One write per contract: a read hangs off the contract it is about.
+  const byContract = new Map();
   for (const row of document.rows) {
-    const fnd = contractStub(db, row.contract)?.contract_first_notice_day ?? firstNoticeDay(row.contract, { previousTradingDay });
-    if (!fnd) {
-      noNoticeDay += 1;
-      continue;
-    }
-    if (!insideDeliveryWindow(day, fnd)) {
-      suppressed += 1;
-      continue;
-    }
+    const fnd = contractStub(db, row.contract)?.contract_first_notice_day
+      ?? firstNoticeDay(row.contract, { previousTradingDay });
+    if (!fnd) { noNoticeDay += 1; continue; }
+    if (!insideDeliveryWindow(day, fnd)) { suppressed += 1; continue; }
+
     const openInterest = openInterestOn(db, row.root, day);
     // Queue building is a day-one read: after the first notice day of a contract's life the count is a
     // running total, not a queue being opened.
     const factsList = [unstoppedSignal(row)];
     if (noticeSeries(db, row.contract).length === 1) factsList.push(queueBuildSignal({ notices: row.notices, openInterest }));
+
+    const specs = byContract.get(row.contract) ?? [];
     for (const facts of factsList) {
       if (!facts) continue;
-      const signal = physicalSignal({
-        source: record.source, facts, contract: row.contract, day,
-        observedAt: `${day}T22:00:00.000Z`, publication: day, sourceKind: "comex_notice",
-        sourceUrl: record.sourceUrl,
-        title: facts.kind === "notice_unstopped" ? "Delivery notices left unmatched" : "Delivery queue building",
+      specs.push({
+        kind: facts.kind,
+        ratio: facts.ratio,
+        informedAt: day,
+        publication: day,
         detail: facts.kind === "notice_unstopped"
           ? `${row.contract}: ${facts.unmatched} of ${row.notices} notices unmatched (${(facts.share * 100).toFixed(1)}%), `
             + `${row.stopped} stopped, first notice day ${fnd}.`
@@ -184,25 +169,37 @@ export function store(db, record) {
             + `(${(facts.share * 100).toFixed(1)}%), first notice day ${fnd}.`,
         excerpt: { notices: row.notices, stopped: row.stopped, open_interest: openInterest, first_notice_day: fnd }
       });
-      ingestSignal(db, signal);
-      emitted.push(signal);
     }
+    byContract.set(row.contract, specs);
   }
 
   const untracked = document.untracked.map((entry) => entry.contract);
   const stopped = document.rows.reduce((sum, row) => sum + row.stopped, 0);
   const issued = document.rows.reduce((sum, row) => sum + row.notices, 0);
-  upsertInboxRow(db, base, "parsed", {
-    note: `${document.rows.length} tracked contract(s), ${issued} notice(s), ${stopped} stopped, ${emitted.length} signal(s), `
-      + `${suppressed} row(s) outside the delivery window${noNoticeDay ? `, ${noNoticeDay} with no first notice day` : ""}, via ${route}${late}`
-      + `${untracked.length ? `; untracked: ${untracked.join("; ")}` : ""}.`,
-    periodOfReport: day
-  });
+  const signalCount = [...byContract.values()].reduce((sum, specs) => sum + specs.length, 0);
+
+  let first = true;
+  const results = [];
+  for (const [contract, facts] of byContract) {
+    results.push(writeFuturesDocument(db, record, {
+      day, contract, facts, observedAt: `${day}T22:00:00.000Z`, publication: day, anticipatory: 0,
+      sourceKind: "comex_notice",
+      onAccept: first ? writeSeries : () => {}
+    }));
+    first = false;
+  }
+
+  const note = `${document.rows.length} tracked contract(s), ${issued} notice(s), ${stopped} stopped, `
+    + `${signalCount} signal(s), ${suppressed} row(s) outside the delivery window`
+    + `${noNoticeDay ? `, ${noNoticeDay} with no first notice day` : ""}, via ${routeNote}`
+    + `${untracked.length ? `; untracked: ${untracked.join("; ")}` : ""}.`;
+  writeFuturesNote(db, record, { day, note });
+
   return {
     state: "parsed",
     rejection: null,
-    row_keys: emitted.map((signal) => signal.external_id),
-    alert_days: [...new Set(emitted.map((signal) => signal.ticker))].map((ticker) => ({ ticker, day }))
+    row_keys: results.flatMap((result) => result.row_keys),
+    alert_days: results.flatMap((result) => result.alert_days)
   };
 }
 

@@ -17,7 +17,7 @@ import {
 import { fetch as fetchArchive } from "../src/sources/cftc-cot.js";
 import { parseDisagg } from "../src/cot.js";
 import { netShare, percentile } from "../src/cohort.js";
-import { moneyLong, swapShort } from "../src/cohort-signals.js";
+import { classifyCohort, moneyLong, swapShort } from "../src/cohort-signals.js";
 import { readZipEntry } from "../src/zip.js";
 
 const label = (root) => COT_MARKETS[root] ?? root;
@@ -58,14 +58,25 @@ export async function probeCot({ weeks = 4, years = 2, log = console.log, fetchI
     const mine = rows.filter((row) => row.root === root);
     const latest = mine.at(-1);
     if (!latest) { log(`${root}: no row in the archive`); continue; }
-    const swap = mine.map((row) => swapShort(row.categories.swap, row.oi)).filter((v) => v != null);
-    const money = mine.map((row) => moneyLong(row.categories.m_money, row.oi)).filter((v) => v != null);
+    const history = mine.slice(0, -1);
+    // The probe asks the production classifier, so it can never disagree with the nightly.
+    const priorOi = mine[mine.length - 1 - COI_SURGE_WEEKS] ?? null;
+    const { facts, held } = classifyCohort({
+      row: latest,
+      histories: {
+        swap: history.filter((row) => row.categories.swap),
+        m_money: history.filter((row) => row.categories.m_money)
+      },
+      priorOi: priorOi ? { oi: priorOi.oi } : null
+    });
+
+    const swap = history.map((row) => swapShort(row.categories.swap, row.oi)).filter((v) => v != null);
+    const money = history.map((row) => moneyLong(row.categories.m_money, row.oi)).filter((v) => v != null);
     const nowSwap = swapShort(latest.categories.swap, latest.oi);
     const nowMoney = moneyLong(latest.categories.m_money, latest.oi);
     const swapBaseline = swap.length >= COT_MIN_OBSERVATIONS ? percentile(swap, COT_PERCENTILE) : null;
     const moneyBaseline = money.length >= COT_MIN_OBSERVATIONS ? percentile(money, COT_PERCENTILE) : null;
-    const index = mine.length - 1;
-    const prior = mine[index - COI_SURGE_WEEKS];
+    const prior = mine[mine.length - 1 - COI_SURGE_WEEKS];
     const surge = prior && latest.oi >= COI_MIN_BASE ? (latest.oi - prior.oi) / prior.oi : null;
 
     log(`${root} ${label(root)}`);
@@ -76,12 +87,9 @@ export async function probeCot({ weeks = 4, years = 2, log = console.log, fetchI
     const producerShare = producer ? netShare(producer.long, producer.short, latest.oi) : null;
     log(`  producers and merchants ${producerShare?.toFixed(1) ?? "n/a"}% net long`);
     log(`  surge ${surge == null ? "n/a" : `${(surge * 100).toFixed(1)}%`} against ${COI_SURGE_WEEKS} weeks back`);
-    const wouldFire = [];
-    if (swapBaseline != null && nowSwap != null && nowSwap >= swapBaseline) wouldFire.push("dealer_net_short_extreme");
-    if (moneyBaseline != null && nowMoney != null && nowMoney >= moneyBaseline) wouldFire.push("managed_money_net_long_extreme");
-    if (surge != null && surge >= COI_SURGE_RATIO) wouldFire.push("open_interest_surge");
-    fired += wouldFire.length;
-    log(`  ${recent.has(latest.report_date) ? "" : "(stale) "}${wouldFire.length ? `would fire: ${wouldFire.join(", ")}` : "nothing fires"}`);
+    fired += facts.length;
+    const wouldFire = facts.map((fact) => fact.kind);
+    log(`  ${recent.has(latest.report_date) ? "" : "(stale) "}${wouldFire.length ? `would fire: ${wouldFire.join(", ")}` : `nothing fires${held ? ` (${held} held)` : ""}`}`);
   }
 
   log(`weeks in archive ${dates.length}, newest ${dates.at(-1)}; ${fired} kind(s) would fire`);

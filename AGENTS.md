@@ -43,9 +43,9 @@ Command semantics, recovery and go-live order live in `docs/RUNBOOK.md` and `doc
 ## Layout
 
 - `src/router.js` is hand-rolled; add routes in `src/routes/*.js` and register in `src/routes/index.js`.
-- All SQL belongs in `src/repo.js`; `scripts/check-syntax.js` fails a script that keeps its own. The seeder and the e2e inspector are the named exemptions. Pure math belongs in `src/scoring.js` and stays I/O-free.
+- All SQL belongs in `src/repo.js`; a caller asks for a named read in `src/reads.js` rather than composing statements. `scripts/check-syntax.js` fails a script that keeps its own SQL. The seeder and the e2e inspector are the named exemptions. Pure math belongs in `src/scoring.js` and stays I/O-free.
 - DDL is `src/schema.sql`; migrations are column maps in `src/db.js` and must move with it. A new column belongs in both.
-- `src/config.js` holds tunables and both kind catalogues; a weight change bumps `METHODOLOGY_VERSION`.
+- `src/metals.js` is the one record per traded metal (root, workbook, market, wording); adding a metal is a row there plus a spec note. `src/config.js` holds tunables and both kind catalogues; a weight change bumps `METHODOLOGY_VERSION`.
 - `src/db.js` opens a mode database and stamps `demo`/`source`/`as_of`; payloads read those, never hardcode them.
 - Sources are modules behind `src/sources/contract.js`: descriptor plus discover/fetch/parse/store, registered in `src/sources/index.js`. Add a source there and in the descriptor's allowed kinds; never edit the jobs or branch on a source id in scoring.
 - `src/intake.js` is source-agnostic: it writes bytes by the source's declared document kind and dispatches that source's parser. A document with no text layer stores as `needs_ocr`; `src/outcome.js` owns how every outcome counts.

@@ -49,12 +49,12 @@ test("past the floor an extreme book fires on the front contract with both dates
     upsertContractStub(db, { ticker: "GCZ26", name: "Gold December 2026", root: "GC", month: "Z26", firstNoticeDay: "2026-11-30" });
     seedHistory(db);
     store(db, record(db));
-    const signal = db.prepare("SELECT ticker, kind, informed_at, observed_at, anticipatory, ratio FROM signals ORDER BY informed_at DESC, id DESC").get();
+    const signal = db.prepare("SELECT ticker, kind, informed_at, observed_at, anticipatory, ratio FROM signals ORDER BY informed_at ASC, id ASC").get();
     assert.ok(signal, "gold's dealer book is 58% short against a 10% line");
     assert.equal(signal.ticker, "GCZ26", "hung on the front contract");
     assert.equal(signal.kind, "dealer_net_short_extreme");
-    assert.equal(signal.informed_at, "2026-12-08");
-    assert.equal(signal.observed_at, "2026-12-11T20:30:00.000Z");
+    assert.equal(signal.informed_at, "2026-11-24", "informed at the as-of Tuesday");
+    assert.equal(signal.observed_at, "2026-12-11T20:30:00.000Z", "observed at the Friday publication");
     assert.equal(signal.anticipatory, 1);
     assert.ok(signal.ratio > 1);
   } finally {

@@ -18,7 +18,7 @@ import {
 import {
   FUTURES_REGISTERED_DRAIN_SESSIONS, coverSignal, drainSignal, withdrawalSignal
 } from "../physicals.js";
-import { physicalSignal } from "../physical-signal.js";
+import { rejectFuturesDocument, writeFuturesDocument } from "../futures-write.js";
 import { sourceFields } from "./contract.js";
 
 const ROOTS = Object.keys(COMEX_STOCK_FILES);
@@ -92,50 +92,19 @@ export function parse(bytes, item) {
 }
 
 /** The inbox row shape both the stored and the rejected paths start from. */
-function rejectionBase(item, record) {
-  return {
-    accession: String(item.external_id),
-    cik: null,
-    subject: item.subject,
-    formType: item.form ?? "COMEX-STOCKS",
-    filedAt: item.accepted_at ?? null,
-    fetchedAt: record.fetchedAt,
-    rawPath: record.rawPath ?? null,
-    rawSha256: record.rawSha256 ?? null,
-    sourceUrl: record.sourceUrl,
-    sourceId: record.source.id,
-    provenanceFloor: record.source.provenance_floor
-  };
-}
-
 /** Write the day the workbook describes, then derive both kinds from the series. */
 export function store(db, record) {
   const item = record.candidate;
+  const requested = String(item.external_id).split("|")[1] ?? String(item.external_id);
   if (!record.parsed?.ok) {
-    const why = record.parsed?.rejection ?? { code: "malformed_document", message: "unreadable workbook" };
-    upsertInboxRow(db, rejectionBase(item, record), "rejected", { rejectReason: `${why.code}: ${why.message}` });
-    // Thrown, not returned: a rejected day must keep its cursor so the next run retries it.
-    throw new Error(`The ${item.root} workbook was rejected (${why.code}); the cursor was not moved.`);
+    rejectFuturesDocument(db, record, { day: requested });
   }
   const document = record.parsed.document;
   const day = document.activity_date;
   const route = item.route === "archive" ? `archive, snapshot ${item.snapshot_date}` : "cme direct";
   // A fixed filename can only serve the newest snapshot, which runs a day behind on the archive. The
   // file keeps its own activity date; the request is a note and the next run rewrites the newer day.
-  const late = document.matches_expected ? "" : ` (requested ${String(item.external_id).split("|")[1]})`;
-  const base = rejectionBase(item, record);
-
-  upsertContractStub(db, {
-    ticker: document.contract,
-    name: contractName(document.contract),
-    root: document.root,
-    month: document.contract.slice(2),
-    firstNoticeDay: firstNoticeDay(document.contract, { previousTradingDay })
-  });
-  upsertRegisteredStock(db, document.root, day, document);
-  advanceSourceCursor(db, record.source.id, item.subject, {
-    externalId: day, accepted_at: item.accepted_at ?? null, at: record.fetchedAt
-  });
+  const late = document.matches_expected ? "" : ` (requested ${requested})`;
 
   // Both kinds read the stack before any delivery has to happen, so both are anticipatory. The stack
   // and its denominator are both metal-wide, so the read hangs off the root's front contract.
@@ -145,10 +114,11 @@ export function store(db, record) {
   const drain = drainSignal(document.registered, prior);
   const strongest = [cover, drain].filter(Boolean).sort((a, b) => b.ratio - a.ratio)[0] ?? null;
   const metal = CONTRACT_ROOTS[document.root];
+  // The series lands before the read: a root with no stub yet needs its front month written first.
+  writeSeries();
   const ticker = frontContract(db, document.root, day);
-  // The report dates itself; the candidate day is only when we asked.
   const observedAt = `${document.report_date}T22:00:00.000Z`;
-  const emitted = [];
+  const facts = [];
 
   // A root with no listed month has nothing to hang a read on; the series still stores.
   if (strongest && ticker) {
@@ -156,41 +126,58 @@ export function store(db, record) {
     if (cover) legs.push(`cover ${cover.cover.days.toFixed(2)} days`);
     if (drain) legs.push(`registered down ${(drain.change * 100).toFixed(1)}% over ${FUTURES_REGISTERED_DRAIN_SESSIONS} sessions`);
     const paper = openInterest == null ? "cover unavailable" : `${openInterest} open contracts`;
-    const signal = physicalSignal({
-      source: record.source, facts: strongest, contract: ticker, day,
-      observedAt, publication: document.report_date, informedAt: day, anticipatory: 1,
-      sourceKind: "comex_registrar", sourceUrl: record.sourceUrl,
+    facts.push({
+      kind: strongest.kind,
+      ratio: strongest.ratio,
       title: `Registered ${metal} cover thin`,
       detail: `${metal}: ${legs.join("; ")}; ${document.registered} registered, ${paper}, `
         + `report of ${day} published ${document.report_date}.`,
       excerpt: { registered: document.registered, withdrawn: document.withdrawn, open_interest: openInterest, prior: prior?.registered ?? null }
     });
-    ingestSignal(db, signal);
-    emitted.push(signal.external_id);
   }
 
   const withdrawal = withdrawalSignal(document);
   if (withdrawal && ticker) {
-    const signal = physicalSignal({
-      source: record.source, facts: withdrawal, contract: ticker, day,
-      observedAt, publication: document.report_date, informedAt: day, anticipatory: 1,
-      sourceKind: "comex_registrar", sourceUrl: record.sourceUrl,
+    facts.push({
+      kind: withdrawal.kind,
+      ratio: withdrawal.ratio,
       title: `Registered ${metal} withdrawn`,
       detail: `${metal}: ${document.withdrawn} withdrawn against ${document.registered} registered `
         + `(${(withdrawal.share * 100).toFixed(1)}%), report of ${day} published ${document.report_date}.`,
       excerpt: { registered: document.registered, withdrawn: document.withdrawn }
     });
-    ingestSignal(db, signal);
-    emitted.push(signal.external_id);
   }
 
-  upsertInboxRow(db, base, "parsed", {
-    note: `${metal} as of ${day}: ${document.registered} registered, ${document.withdrawn} withdrawn, `
-      + `${openInterest == null ? "no open interest" : `open interest ${openInterest}`}, `
-      + `${emitted.length} signal(s)${ticker ? "" : ", no live contract"}, via ${route}${late}.`,
-    periodOfReport: day
+  const note = `${metal} as of ${day}: ${document.registered} registered, ${document.withdrawn} withdrawn, `
+    + `${openInterest == null ? "no open interest" : `open interest ${openInterest}`}, `
+    + `${facts.length} signal(s)${ticker ? "" : ", no live contract"}, via ${route}${late}.`;
+
+  if (!ticker) {
+    // Nothing to hang a read on; the row is still recorded so the day is not lost.
+    return writeFuturesDocument(db, record, {
+      day, contract: null, facts: [], observedAt, publication: document.report_date,
+      sourceKind: "comex_registrar", note
+    });
+  }
+
+  return writeFuturesDocument(db, record, {
+    day, contract: ticker, facts, observedAt, publication: document.report_date,
+    sourceKind: "comex_registrar", note
   });
-  return { state: "parsed", rejection: null, row_keys: emitted, alert_days: ticker ? [{ ticker, day }] : [] };
+
+  function writeSeries() {
+    upsertContractStub(db, {
+      ticker: document.contract,
+      name: contractName(document.contract),
+      root: document.root,
+      month: document.contract.slice(2),
+      firstNoticeDay: firstNoticeDay(document.contract, { previousTradingDay })
+    });
+    upsertRegisteredStock(db, document.root, day, document);
+    advanceSourceCursor(db, record.source.id, item.subject, {
+      externalId: day, accepted_at: item.accepted_at ?? null, at: record.fetchedAt
+    });
+  }
 }
 
 export function documentUrl(item) {

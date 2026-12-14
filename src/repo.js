@@ -2,6 +2,7 @@
 
 import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
 import { parseContractKey } from "./contracts.js";
+import { metal } from "./metals.js";
 import { clamp, entryPrice, isPriced } from "./scoring.js";
 
 const mapIssuer = (r) => ({
@@ -614,6 +615,18 @@ export function topSignalTitle(db, ticker) {
   return db.prepare("SELECT title FROM signals WHERE ticker = ? ORDER BY strength DESC, observed_at DESC LIMIT 1").get(String(ticker).toUpperCase())?.title ?? null;
 }
 
+/** The same title for many tickers in one statement, ordered so the first hit per ticker wins. */
+export function topSignalTitles(db, tickers) {
+  const keys = [...new Set(tickers.map((ticker) => String(ticker).toUpperCase()))];
+  if (!keys.length) return new Map();
+  const rows = db.prepare(`SELECT ticker, title FROM signals
+    WHERE ticker IN (${keys.map(() => "?").join(", ")})
+    ORDER BY ticker, strength DESC, observed_at DESC`).all(...keys);
+  const titles = new Map();
+  for (const row of rows) if (!titles.has(row.ticker)) titles.set(row.ticker, row.title);
+  return titles;
+}
+
 export function ingestSignal(db, signal) {
   db.prepare(`
     INSERT INTO signals(external_id, ticker, actor_id, lens, kind, direction, title, detail, strength,
@@ -727,7 +740,7 @@ export function upsertIssuerStub(db, { ticker, name, cik, floatShares = 0, float
  */
 export function upsertContractStub(db, { ticker, name, root, month, firstNoticeDay = null }) {
   const key = String(ticker).toUpperCase();
-  const industry = { GC: "Gold", SI: "Silver", HG: "Copper" }[String(root).toUpperCase()] ?? "Unknown";
+  const industry = metal(root)?.label ?? "Unknown";
   db.prepare(`
     INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
       price, price_5d_ago, description, subject_class, contract_root, contract_month,
