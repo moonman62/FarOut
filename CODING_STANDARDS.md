@@ -22,9 +22,11 @@ Read during review, not implementation.
 - `pnpm check` and `pnpm smoke` before commit; the hook enforces the former.
 - UI changes start as a prototype on `prototype/<name>` and merge only after approval.
 - Deleting a helper means deleting its CSS and call sites in the same commit.
-- Multi-line edits go through the editor one hunk at a time; a regex replace is for a single line. A `-replace` that matches nothing fails silently.
+- Multi-line edits go through the editor one hunk at a time; a regex replace is for a single line. A `-replace` that matches nothing fails silently, so re-read the target and say so before moving on.
 - A new hook needs a caller test. A new refetch or replay path needs an idempotency test.
 - A ticket's status and checkboxes move in the commit that lands the work.
+- A pass that touches more than three modules, or writes an ADR, runs `/code-review` over the diff before merge. The author's own checks are not a review.
+- An architecture candidate lands as a ticket with a stated scope; its card is not done until that scope closes. Name the remainder in a new ticket rather than in prose.
 - A source ticket is not done until one run against the real host is recorded in the ticket under a `## Live run` heading: the command, then the probe line showing what answered. Green fixtures are not evidence that the host works, and review checks the heading exists.
 
 ## Unknowns
