@@ -2,6 +2,7 @@
 
 import { LIVE_METHODOLOGY_VERSION, METHODOLOGY_VERSION } from "./config.js";
 import { parseContractKey } from "./contracts.js";
+import { metal } from "./metals.js";
 import { clamp, entryPrice, isPriced } from "./scoring.js";
 
 const mapIssuer = (r) => ({
@@ -727,7 +728,7 @@ export function upsertIssuerStub(db, { ticker, name, cik, floatShares = 0, float
  */
 export function upsertContractStub(db, { ticker, name, root, month, firstNoticeDay = null }) {
   const key = String(ticker).toUpperCase();
-  const industry = { GC: "Gold", SI: "Silver", HG: "Copper" }[String(root).toUpperCase()] ?? "Unknown";
+  const industry = metal(root)?.label ?? "Unknown";
   db.prepare(`
     INSERT INTO issuers(ticker, name, sector, industry, cik, market_cap, float_shares, avg_volume,
       price, price_5d_ago, description, subject_class, contract_root, contract_month,

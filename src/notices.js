@@ -10,6 +10,7 @@
 // retry.
 
 import { codeForMonthName } from "./contracts.js";
+import { metalRootForReport } from "./metals.js";
 import { usDate } from "./dates.js";
 
 const ROOT_BY_PRODUCT = [

@@ -4,6 +4,8 @@
 // January becomes front, or a signal would silently move to another contract mid-flight.
 
 /** CME month codes, one letter each, in calendar order. */
+import { METALS } from "./metals.js";
+
 export const MONTH_CODES = Object.freeze({
   F: 1, G: 2, H: 3, J: 4, K: 5, M: 6, N: 7, Q: 8, U: 9, V: 10, X: 11, Z: 12
 });
