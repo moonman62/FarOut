@@ -104,7 +104,7 @@ function labelValue(items, label) {
 // fixed fractions of the page width; the parser still anchors rows on the printed dates.
 // Bands hang off each row's own date anchor instead of a page fraction: OCR puts the header on three
 // lines and misplaces two of its labels, so a single header row is not available to measure from.
-export function ocrBands(anchor, width) {
+function ocrBands(anchor, width) {
   return {
     id: [0, width * 0.12],
     owner: [0, width * 0.12],
@@ -128,7 +128,7 @@ const HEADER_TOKENS = {
 
 const normalised = (text) => String(text ?? "").toUpperCase().replace(/[^A-Z]/g, "");
 
-export function fuzzyHeaderColumns(items) {
+function fuzzyHeaderColumns(items) {
   const near = (a, b) => Math.abs(a.y - b.y) <= 70;
   // A scan's header spans a few lines, so the row is a y band rather than one line. The owner label is
   // optional: "OFFICE TELEPHONE" sits in the same block and never matches the word "Owner".
