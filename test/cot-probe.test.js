@@ -16,7 +16,8 @@ test("the probe prints each tracked market and never writes", async () => {
     assert.match(output, new RegExp(`${root} .*(GOLD|SILVER|COPPER)`));
   }
   assert.match(output, /open interest \d+/);
-  assert.match(output, /baseline held, 3 weeks/, "the fixture is under the floor");
+  assert.match(output, /baseline held, 2 weeks/, "the rows before the latest are the history");
+  assert.match(output, /nothing fires \(2 held\)/, "both legs are held under the floor");
   assert.match(output, /weeks in archive 3/);
   assert.match(output, /producers and merchants/);
 });
