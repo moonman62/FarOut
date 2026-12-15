@@ -1,5 +1,7 @@
 # Agent notes
 
+New here, or taking over: read `HANDOVER.md` first — open work, gates and the traps that bite silently.
+
 ## Run
 
 ```

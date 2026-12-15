@@ -33,6 +33,6 @@ The company-page sentence, the relabelled poster figures, the `How it works` pag
 
 | Slice | State |
 |---|---|
-| 01 | done — R3 pass (`SLICES/01/REVIEW-R3-s01.md`) |
-| 02 | next |
+| 01 | done — R3 pass (`SLICES/01/REVIEW-R3-s01.md`); human playthrough still owed |
+| 02 | next — brief not written, mock outstanding |
 | 03 | not started |

@@ -1,16 +1,12 @@
-Open the desk on a front door and five primary links
+Add the handover
 
-The first screen was the most technical page on the desk. `#/` is now a
-front door: one sentence, three doors by question, the strongest three
-names, then the map.
+The next agent has no session memory, so the state, the gates, the open
+queue and the traps that cost time here are written down instead of
+hoped for.
 
-- the front door is `views/home.js`; rows come from the shared
-  `views/tape-row.js`, so a row cannot read two ways in two places
-- the header keeps five primary links; the reference pages move to a
-  footer nav carried by every page, including the 404
-- retired hashes resolve through an alias table; `/api/v1/*` is untouched
-- `DESIGN.md` is amended: the front door is the one page allowed a
-  sentence, and the exemption stops there
-- the probe walks the new routes, the aliases and a 404
-
-Reviewed R1-R3 (intent/SLICES/01); R1 and R2 failed, R3 passed.
+- `HANDOVER.md`: state, read-first list, open work order, how ideas are
+  gated, silent traps, what the commands do and do not prove, loose ends
+- `AGENTS.md` points at it first
+- the slice table and the intent sign-off record that the human
+  playthrough is still owed, so nobody reads R3 as a human pass
+- the reveal screenshots are kept as the record of what was revealed

@@ -68,3 +68,4 @@ Every line here needs `[user]`.
 - Date: 2026-12-14
 - By: user
 - Answer: door and navigation chosen on the card; language delegated to research and decided from it (GOV.UK, ONS, dashboard practice, NN/g). Structure proceeds settled.
+- Playthrough: owed. Slice 01 was revealed and passed R3; the user has not reported on it, so A01–A03 stay open.
