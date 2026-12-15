@@ -1,11 +1,4 @@
-Make the intent artifact pass its own validator
+Correct the slice status line
 
-A new agent will run the build-loop checks, so the artifact has to
-validate rather than surprise them.
-
-- every structure node carries the source its [conv] claims rest on
-- n4 is marked flat, because its forks live inside the cells
-- SLICES.md becomes the table the validator reads: name, outcome, done
-  test, mock, status
-- A01 resolves on the record: the sentence is in DESIGN.md and in a test
-- the blocked token and the stale canvas are cleared
+Neither 02 nor 03 has a brief yet; saying they "have contracts" sends
+the next agent looking for files that do not exist.

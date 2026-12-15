@@ -43,7 +43,7 @@ It is **not** investment advice and the interface must keep saying so (`AGENTS.m
    `src/dossier.js` into one `readDossierInputs` in `src/reads.js`.
 3. `intent/SLICES.md` slices 02 (the words: header glosses, band words, footer labels, remaining
    coinages elsewhere in the UI) and 03 (company-page sentence, `How it works`, empty and failed voice).
-   Both have contracts; neither has a mock yet. Slice 02 is the next one.
+   Both are outlined there and neither has a brief or a mock yet. Slice 02 is next.
 4. Owed, unticketed: the 60-day ledger read, and the twelve-month FINRA backfill.
 
 `intent/ASSUMPTIONS.md` holds three guesses (A01 the front-door sentence, A02 three strong names,
