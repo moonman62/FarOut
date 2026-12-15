@@ -1,12 +1,4 @@
-Add the handover
+Sharpen two handover lines
 
-The next agent has no session memory, so the state, the gates, the open
-queue and the traps that cost time here are written down instead of
-hoped for.
-
-- `HANDOVER.md`: state, read-first list, open work order, how ideas are
-  gated, silent traps, what the commands do and do not prove, loose ends
-- `AGENTS.md` points at it first
-- the slice table and the intent sign-off record that the human
-  playthrough is still owed, so nobody reads R3 as a human pass
-- the reveal screenshots are kept as the record of what was revealed
+The doctor warning is a real queue, not noise, and the first move needs
+the URL the desk actually answers on.

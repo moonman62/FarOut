@@ -91,7 +91,8 @@ A03 the word "Latest"). They stay open until the user reacts.
   and missing expected text. It is screenshot-only; the model route has no vision, so review computes
   geometry rather than looking. `scripts/peek.mjs <url> [width]` and `scripts/mock-check.mjs <file…>`
   print overflow, target heights and page text for hand checks.
-- `pnpm doctor` — read-only go-live checks. Currently warns on 66 unresolved filers.
+- `pnpm doctor` — read-only go-live checks. It warns on the unresolved filer queue; that warning is real,
+  not noise.
 - `pnpm api:probe` does not exist; use `pnpm smoke` plus a real fetch.
 - Nothing proves a human understands the page. Ask for the playthrough.
 
@@ -107,6 +108,6 @@ A03 the word "Latest"). They stay open until the user reacts.
 ## First three moves
 
 1. `pnpm check` and `pnpm ui:probe` on a clean tree; both must pass before you believe anything.
-2. Open the desk (`pnpm start`) and ask the user to play the front door if they have not — the build is
-   waiting on that reaction before slice 02.
+2. Open the desk (`pnpm start`, then `http://127.0.0.1:8787/#/home`) and ask the user to play the
+   front door if they have not — the build is waiting on that reaction before slice 02.
 3. Take the next ticket or slice 02 from the list above, mock first.
