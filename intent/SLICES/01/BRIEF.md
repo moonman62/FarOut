@@ -23,6 +23,8 @@ Land on `#/` and see what the desk is, where to go, and what is strongest right 
 
 `pnpm ui:probe` walks `home`, every renamed route and every alias at both themes and widths with no console error and no overflow; the footer carries all five reference destinations on a page that is not home; `#/opportunities` lands on the ranked list.
 
+Atomic: one pass — the route table, the front door and the footer land together and cannot be split and still be usable.
+
 ## Reaction
 
 Kept as built. R1 and R2 failed on six navigation and craft points, all closed; R3 passed with no fails. Human playthrough still owed at the reveal.

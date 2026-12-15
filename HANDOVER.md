@@ -95,6 +95,8 @@ A03 the word "Latest"). They stay open until the user reacts.
   not noise.
 - `pnpm api:probe` does not exist; use `pnpm smoke` plus a real fetch.
 - Nothing proves a human understands the page. Ask for the playthrough.
+- `intent/` validates: `node <build-loop skill>/scripts/validate-intent.mjs intent/ --strict`. Re-run it
+  after touching `STRUCTURE.md` and redraw the canvas with the same script's sibling `canvas.mjs`.
 
 ## Known loose ends
 

@@ -1,6 +1,6 @@
 # A01 — the front door may carry a sentence, and only there
 
-- **Status:** open
+- **Status:** resolved
 - **Fix if wrong:** the front door leaf and the `DESIGN.md` amendment reopen; the rest of the tree holds.
 - **Depends:** `intent/SLICES/01/`
 
@@ -10,7 +10,7 @@
 
 ## Resolution
 
-Open until the user reacts to the reveal. The sentence stays inside one line, above the scores, and the exemption is written into `DESIGN.md` as a named exception with a boundary.
+Settled in the build, not by a card: `DESIGN.md` rule 1 now names the exemption and its boundary, `test/api.test.js` asserts the stylesheet carries `.lede` and that it is the only body copy, and review R3 accepted the page with the sentence in place. 2026-12-15.
 
 # A02 — the strongest three is the right count for the front door
 

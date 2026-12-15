@@ -61,7 +61,7 @@ Every line here needs `[user]`.
 
 ## Assumptions index
 
-`[assumed:<id>]` rows live in `ASSUMPTIONS.md`. `[blocked]` lines name the leaves they hold.
+`[assumed:<id>]` rows live in `ASSUMPTIONS.md`. A blocked leaf names the assumption holding it on its own line.
 
 ## Sign-off
 
